@@ -29,9 +29,11 @@ type InterfaceAccess struct {
 	ShowArchivedList *bool
 	// AutoAllowTools mirrors Electron tool auto-allow (interaction store).
 	AutoAllowTools        *bool
+	ShellIntegration      *bool
 	OnSetShowArchivedList func(bool) (bool, error)
 	OnSetViewTabs         func(bool) (bool, error)
 	OnSetAutoAllowTools   func(bool) (bool, error)
+	OnSetShellIntegration func(bool) (bool, error)
 	OnSave                func()
 	LastAction            string
 	Err                   string
@@ -140,6 +142,9 @@ func interfacePane(c *ui.Context, m Model, fg, muted ui.Color) {
 	} else if hostViewTabs && viewTabsField.Kind != store.FieldBool {
 		ui.Text(c, providerCopy("会话视图标签：此 Host 的设置类型不受支持。", "Conversation view tabs: this Host's field type is unsupported.")).FillWidth().FontSize(theme.InterfaceSize(12)).TextColor(muted)
 	}
+	bodyLocalToggle(c, "interface-shell-integration", providerCopy("Shell 集成", "Shell integration"), providerCopy("让本地终端的 Shell 报告命令边界和退出码，用于命令分隔、错误标记与命令导航。关闭后按原样启动 Shell。", "Let local terminal shells report command boundaries and exit codes for separators, error marks and command navigation. When off, shells start exactly as before."), a.ShellIntegration, a.OnSetShellIntegration == nil, fg, muted, func(next bool) {
+		setInterfaceAccepted(c, failure, a.ShellIntegration, next, a.OnSetShellIntegration)
+	})
 	bodyLocalToggle(c, "interface-archive", providerCopy("显示底部归档管理区", "Show the archive manager"), providerCopy("选择“隐藏已归档”时，在侧栏底部显示可折叠的“已归档”管理区。关闭后仍可从视图选项查看全部或仅归档会话，并取消归档或删除。", "When archived sessions are hidden, show a collapsible Archived area at the bottom of the sidebar. When off, you can still view all or only archived sessions from the view options and unarchive or delete them."), a.ShowArchivedList, a.OnSetShowArchivedList == nil, fg, muted, func(next bool) {
 		setInterfaceAccepted(c, failure, a.ShowArchivedList, next, a.OnSetShowArchivedList)
 	})

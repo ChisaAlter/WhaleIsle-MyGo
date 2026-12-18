@@ -15,6 +15,7 @@ func paneStripPanel(active uint64) *Panel {
 		panes:  []*terminalPane{{id: 1}, {id: 2}},
 		groups: []*terminalGroup{{id: 1, panes: []uint64{1, 2}}},
 		active: active,
+		nextID: 2,
 	}
 }
 

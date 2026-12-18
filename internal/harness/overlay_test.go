@@ -30,8 +30,8 @@ func TestPrepareWritesOverlaysAndJunctions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(patches) != 9 { // 4 builtin + remote + plugin views + route-a + proactive + host-safety
-		t.Fatalf("got %d patches, want 9: %v", len(patches), patches)
+	if len(patches) != 10 { // 4 builtin + remote + plugin views + route-a + proactive + captain + host-safety
+		t.Fatalf("got %d patches, want 10: %v", len(patches), patches)
 	}
 	joined := strings.Join(patches, "\n")
 	if strings.Contains(joined, "desktop-dsh-market.patch.yml") || strings.Contains(joined, "pluginui") {
@@ -88,8 +88,8 @@ func TestPrepareOptionalPlugins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(patches) != 10 { // 4 builtin + dshbot + whale + plugin views + route-a + proactive + host-safety, no remote
-		t.Fatalf("got %d patches, want 10", len(patches))
+	if len(patches) != 11 { // 4 builtin + dshbot + whale + plugin views + route-a + proactive + captain + host-safety, no remote
+		t.Fatalf("got %d patches, want 11", len(patches))
 	}
 	joined := strings.Join(patches, "\n")
 	if !strings.Contains(joined, "desktop-dshbot.patch.yml") || !strings.Contains(joined, "desktop-dsh-whale.patch.yml") {

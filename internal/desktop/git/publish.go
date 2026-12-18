@@ -84,7 +84,7 @@ func OriginURL(root string) (string, error) {
 }
 
 func OriginURLContext(ctx context.Context, root string) (string, error) {
-	return localReadCommandContext(ctx, root, "remote", "get-url", "origin")
+	return localReadCommandContext(ctx, root, "remote", "get-url", "--end-of-options", "origin")
 }
 
 // PreparePublish validates an explicit review without modifying local or remote data.
