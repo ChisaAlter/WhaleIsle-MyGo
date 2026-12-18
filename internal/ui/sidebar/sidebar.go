@@ -147,7 +147,10 @@ type Model struct {
 	OnMoveWorkspaceSessionBefore func(string, string, string)
 	OnMoveLocalSessionBefore     func(uint64, string, string, string)
 
-	Projects         projects.Model
+	Projects projects.Model
+	// Legacy is the read-only legacy-project import section; rendered only
+	// when the controller reports legacy data.
+	Legacy           projects.LegacyModel
 	HideArchivedList bool
 	// Account is the bottom account seat (avatar, name, menu). The shell fills
 	// it from the account details snapshot and the sign-out flow; the zero value
@@ -566,6 +569,7 @@ func ViewPtr(c *ui.Context, m *Model) {
 							sessionSearchResultsView(c, *m, fg, muted)
 							// Project 功能已改版，侧栏区块暂时下线；恢复时取消注释。
 							// projects.View(c, m.Projects)
+							projects.LegacyView(c, m.Legacy)
 						})
 					} else {
 						filter := browseArchiveFilter(*m)
@@ -578,6 +582,7 @@ func ViewPtr(c *ui.Context, m *Model) {
 							workspaceListFeedbackWithRows(c, *m, hasGroups || len(archivedItems) > 0, fg, muted)
 							// Project 功能已改版，侧栏区块暂时下线；恢复时取消注释。
 							// projects.View(c, m.Projects)
+							projects.LegacyView(c, m.Legacy)
 							if showArchived {
 								archivedSectionPtr(c, m, archivedItems, sectionInk, muted)
 							}

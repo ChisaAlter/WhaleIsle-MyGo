@@ -13,10 +13,12 @@ import (
 	"github.com/egoist/mygo/ui"
 	projectctl "whaleisle/internal/app/project"
 	"whaleisle/internal/config"
+	"whaleisle/internal/desktop/captain"
 	desktopcomponents "whaleisle/internal/desktop/components"
 	"whaleisle/internal/desktop/deeplink"
 	"whaleisle/internal/desktop/importer"
 	"whaleisle/internal/desktop/mediapreview"
+	"whaleisle/internal/desktop/pluginrpc"
 	"whaleisle/internal/desktop/previewprocess"
 	"whaleisle/internal/desktop/sshremote"
 	"whaleisle/internal/desktop/taskcontrol"
@@ -76,6 +78,7 @@ func (s *mainState) bindProjectModel(win *mygo.Window, m *frame.Model) {
 		return
 	}
 	m.Projects = s.projectManager().BindModel(projectWindowRef(win), m.ThemeID, m.SystemDark)
+	s.bindProjectLegacy(win, m)
 	s.bindProjectWorkspaceReturn(win, m)
 }
 
@@ -537,3 +540,69 @@ func (d mainProjectDeps) openAuthorizedFile(win any, req projectctl.AuthorizedFi
 }
 
 var _ = time.Second
+
+// legacyController is the lazy singleton owning the read-only legacy-project
+// import section. It is plugin-free: the catalog reader scans files under
+// DSH_HOME directly, so the section works with ProjectEnabled off.
+func (s *mainState) legacyController() *projectctl.LegacyController {
+	if s == nil {
+		return nil
+	}
+	s.initCtrlMu.Lock()
+	defer s.initCtrlMu.Unlock()
+	if s.legacyCtl == nil {
+		s.legacyCtl = projectctl.NewLegacyController(
+			paths.DshHome,
+			func() *captain.Service { return s.assistantService().CaptainService() },
+			func() pluginrpc.DshbotBackend {
+				s.mu.Lock()
+				ep := s.bootStatus.Endpoint
+				s.mu.Unlock()
+				return s.assistantService().BotBackend(ep)
+			},
+			func() []projectctl.LegacyBotTarget {
+				var out []projectctl.LegacyBotTarget
+				for _, bot := range s.captainRosterData(s.assistantService()).bots {
+					out = append(out, projectctl.LegacyBotTarget{ID: bot.ID, Name: bot.Name, SessionID: bot.SessionID})
+				}
+				return out
+			},
+		)
+	}
+	return s.legacyCtl
+}
+
+func (s *mainState) bindProjectLegacy(win *mygo.Window, m *frame.Model) {
+	if m == nil {
+		return
+	}
+	ctl := s.legacyController()
+	if ctl != nil && !ctl.Loaded() {
+		ctl.Load()
+	}
+	if ctl == nil || !ctl.HasLegacyData() {
+		return
+	}
+	s.mu.Lock()
+	if s.legacyState == nil {
+		s.legacyState = &projects.LegacyState{}
+	}
+	state := s.legacyState
+	s.mu.Unlock()
+	model := ctl.Model(state, m.ThemeID, m.SystemDark, state.Expanded, func() {
+		state.Expanded = !state.Expanded
+		if state.Expanded {
+			ctl.Load()
+		}
+		if win != nil {
+			win.Update(func() {})
+		}
+	})
+	model.OnOpenItem = func(number int) {
+		botID, uid := ctl.ResolveItem(number)
+		if uid != "" {
+			s.openCaptainItem(win, botID, uid)
+		}
+	}
+	m.ProjectsLegacy = model
+}
