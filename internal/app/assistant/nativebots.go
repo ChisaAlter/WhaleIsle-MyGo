@@ -99,6 +99,9 @@ func (s *Service) activateNativeBots(service *bots.Service) error {
 	// wake or turn delivers them. Best-effort like the plugin's — a reconcile
 	// failure must not disable the whole native path.
 	_, _ = service.ReconcileInbox()
+	// Room runtime reconcile (group-member-runtime.js fresh-boot semantics):
+	// in-flight member turns died with the process — never resumed as live.
+	_ = service.ReconcileRoomRuntimes()
 	return nil
 }
 
@@ -178,7 +181,27 @@ func (s *Service) DispatchBotsFromHost(ctx context.Context, action, sessionID st
 		return backend.DispatchBridged(ctx, action, "", payload)
 	}
 	item, ok := backend.Service().ItemBySession(sessionID)
-	if !ok || item.Kind == "room" {
+	if ok && item.Kind == "room" {
+		// Room protocol actions are room-scoped: the room session itself is
+		// the principal. Anything else stays refused for rooms.
+		if !strings.HasPrefix(action, "room/") {
+			return nil, errors.New("this session is not a registered bot")
+		}
+		return backend.DispatchBridged(ctx, action, item.ID, payload)
+	}
+	if !ok {
+		// Group member sessions carry no catalog item; ownership is encoded
+		// in the deterministic session id (group-member-runtime.js
+		// decodeMemberIdentity). Decode it and derive the room principal —
+		// the payload never decides which room this is.
+		if roomSessionID, _, decoded := bots.GroupMemberSessionIdentity(sessionID); decoded {
+			if room, found := backend.Service().ItemBySession(roomSessionID); found && room.Kind == "room" {
+				if !strings.HasPrefix(action, "room/") {
+					return nil, errors.New("this session is not a registered bot")
+				}
+				return backend.DispatchBridged(ctx, action, room.ID, payload)
+			}
+		}
 		return nil, errors.New("this session is not a registered bot")
 	}
 	return backend.DispatchBridged(ctx, action, item.ID, payload)

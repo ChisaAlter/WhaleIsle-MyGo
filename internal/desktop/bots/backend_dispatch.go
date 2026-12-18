@@ -481,6 +481,111 @@ func (b *Backend) DispatchBridged(ctx context.Context, action, botID string, pay
 		b.NoteAgentStatus(item.SessionID, strings.TrimSpace(in.Status))
 		return map[string]any{"ok": true}, nil
 
+	case "room/dispatch":
+		// The llm/stream interception decision (catalog.js roomDispatchChunks
+		// + lib/index.js:509-548). The bridge renders the reply into stream
+		// chunks verbatim.
+		var in struct {
+			Events []map[string]any `json:"events"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		return b.svc.RoomDispatch(item.SessionID, in.Events)
+
+	case "room/member-prepare":
+		// ask_participant validation + composition. The member cwd is Host
+		// state: resolved here from the bot's canonical home session through
+		// the Host wire (group-member-runtime.js resolveGroupMemberCwd).
+		var in struct {
+			BotID       string           `json:"botId"`
+			Instruction string           `json:"instruction"`
+			ThreadID    string           `json:"threadId"`
+			Protocol    *GroupProtocol   `json:"groupProtocol"`
+			Events      []map[string]any `json:"events"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		prepare := b.svc.PrepareMemberTurn(item.SessionID, strings.TrimSpace(in.BotID), in.Instruction, strings.TrimSpace(in.ThreadID), in.Protocol, "", in.Events)
+		if !prepare.OK {
+			return prepare, nil
+		}
+		cwd := b.memberCwd(ctx, prepare.BotID)
+		if cwd == "" {
+			prepare.OK = false
+			prepare.Error = fmt.Sprintf("Bot %s canonical Session has no cwd.", prepare.Name)
+			return prepare, nil
+		}
+		prepare = b.svc.PrepareMemberTurn(item.SessionID, strings.TrimSpace(in.BotID), in.Instruction, strings.TrimSpace(in.ThreadID), in.Protocol, cwd, in.Events)
+		return prepare, nil
+
+	case "room/member-settle":
+		var in MemberTurnSettle
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		in.RoomID = item.ID
+		in.RoomSessionID = item.SessionID
+		if err := b.svc.SettleMemberTurn(in); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+
+	case "room/inflight-begin":
+		var in RoomInFlight
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		if err := b.svc.BeginInFlight(item.ID, in); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+
+	case "room/inflight-end":
+		var in struct {
+			BotID string `json:"botId"`
+			Epoch int    `json:"epoch"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		if err := b.svc.EndInFlight(item.ID, strings.TrimSpace(in.BotID), in.Epoch); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+
+	case "room/member-state":
+		var in struct {
+			BotID     string       `json:"botId"`
+			Status    string       `json:"status"`
+			SessionID string       `json:"sessionId"`
+			ThreadID  string       `json:"threadId"`
+			Error     *MemberError `json:"error"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		if err := b.svc.SetMemberState(item.ID, strings.TrimSpace(in.BotID), strings.TrimSpace(in.Status), strings.TrimSpace(in.SessionID), strings.TrimSpace(in.ThreadID), in.Error); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+
+	case "room/member-complete":
+		// The member-session llm/stream gate (lib/index.js:511-514):
+		// isRoomMemberTurnComplete over the member session's own events.
+		var in struct {
+			Events []map[string]any `json:"events"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		typed := make([]roomEvent, len(in.Events))
+		for i, event := range in.Events {
+			typed[i] = roomEvent(event)
+		}
+		return map[string]any{"complete": IsRoomMemberTurnComplete(typed)}, nil
+
 	case "routine/trigger":
 		return nil, invalid("routine/trigger is sessionless and must not carry a bot principal")
 	}

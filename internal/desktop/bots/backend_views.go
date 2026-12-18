@@ -285,24 +285,196 @@ func (b *Backend) DshbotControlTask(ctx context.Context, command dshapi.DshbotTa
 	return out, nil
 }
 
+// DshbotCreateRoom ports the room half of profile-ops.js bot/create:
+// validate + journal the room item, then create the canonical session with
+// the dshbot-room preset; a session failure rolls the catalog entry back.
 func (b *Backend) DshbotCreateRoom(ctx context.Context, cmd dshapi.DshbotRoomCreateCommand) (dshapi.DshbotRoomCreateResult, error) {
-	return dshapi.DshbotRoomCreateResult{}, deferred("room creation")
+	var out dshapi.DshbotRoomCreateResult
+	if err := pluginrpc.ValidateDshbotRoomCreate(cmd); err != nil {
+		out.Rejected = true
+		return out, err
+	}
+	title := ""
+	input := ProfileInput{
+		ID:           cmd.ID,
+		Kind:         "room",
+		Name:         cmd.Draft.Name,
+		Title:        &title,
+		Description:  cmd.Draft.Description,
+		WorkspaceID:  cmd.Draft.WorkspaceID,
+		SessionID:    cmd.SessionID,
+		MemberBotIDs: append([]string(nil), cmd.Draft.MemberBotIDs...),
+		MaxRounds:    cmd.Draft.MaxRounds,
+		MaxSpeaks:    cmd.Draft.MaxSpeaks,
+	}
+	saved, err := b.svc.SaveProfile(input, 0)
+	if err != nil {
+		out.Rejected = true
+		return out, err
+	}
+	out.Attempted = true
+	client, err := b.hostClient()
+	if err == nil {
+		_, err = EnsureProfileSession(ctx, client, &saved, cmd.Draft.ScratchCwd, b.ResolveWorkspace)
+	}
+	if err != nil {
+		_ = b.svc.DeleteBot(saved.ID)
+		return out, err
+	}
+	out.Catalog = b.roomCatalog()
+	for _, row := range out.Catalog.Items {
+		if row.ID == saved.ID {
+			out.Item = row
+			break
+		}
+	}
+	return out, nil
 }
 
+// DshbotRoomEdit is the native read side of the room editor: full catalog,
+// the selected room row, its raw profile and the section ordering.
 func (b *Backend) DshbotRoomEdit(ctx context.Context, id string) (dshapi.DshbotRoomEditStatus, error) {
-	return dshapi.DshbotRoomEditStatus{}, deferred("room edit")
+	var out dshapi.DshbotRoomEditStatus
+	item, ok := b.svc.Item(id)
+	if !ok || item.Kind != "room" {
+		return out, wrapSentinel(ErrNotFound, "room %s", id)
+	}
+	out.Catalog = b.roomCatalog()
+	for _, row := range out.Catalog.Items {
+		if row.ID == id {
+			out.Item = row
+			break
+		}
+	}
+	out.Profile = rawProfile(&item)
+	for _, section := range b.svc.Sections() {
+		out.Sections = append(out.Sections, section.ID)
+	}
+	return out, nil
 }
 
+// DshbotSaveRoomEdit applies the whole-profile room update. The plugin's
+// endpoint accepts a raw profile; the seam carries the typed values and the
+// native owner re-validates membership and limits in SaveProfile.
 func (b *Backend) DshbotSaveRoomEdit(ctx context.Context, cmd dshapi.DshbotRoomEditCommand) (dshapi.DshbotRoomEditResult, error) {
-	return dshapi.DshbotRoomEditResult{}, deferred("room edit")
+	var out dshapi.DshbotRoomEditResult
+	id := cmd.Expected.Item.ID
+	current, ok := b.svc.Item(id)
+	if !ok || current.Kind != "room" {
+		return out, wrapSentinel(ErrNotFound, "room %s", id)
+	}
+	input := ProfileInput{
+		ID:           id,
+		Kind:         "room",
+		Name:         current.Name,
+		Description:  current.Description,
+		WorkspaceID:  current.WorkspaceID,
+		SessionID:    current.SessionID,
+		MemberBotIDs: append([]string(nil), cmd.Values.MemberBotIDs...),
+		MaxRounds:    cmd.Values.MaxRounds,
+		MaxSpeaks:    cmd.Values.MaxSpeaks,
+	}
+	if cmd.Values.Text != nil {
+		input.Name = cmd.Values.Text.Name
+		input.Description = cmd.Values.Text.Description
+	}
+	out.Attempted = true
+	if _, err := b.svc.SaveProfile(input, 0); err != nil {
+		return out, err
+	}
+	// Title + session rename follow the display name (profile-ops.js:700-705);
+	// failures are warnings, never fatal.
+	warnings := []string{}
+	if cmd.Values.Text != nil {
+		if client, err := b.hostClient(); err == nil {
+			if fresh, ok := b.svc.Item(id); ok {
+				if err := RenameManagedSession(ctx, client, &fresh); err != nil {
+					warnings = append(warnings, fmt.Sprintf("Room was saved, but the Session rename failed: %v", err)) // detail-ok: partial-success operation warning detail
+				}
+			}
+		}
+	}
+	status, err := b.DshbotRoomEdit(ctx, id)
+	if err != nil {
+		return out, err
+	}
+	out.Status = status
+	out.Warnings = warnings
+	return out, nil
 }
 
+// DshbotRoomRuntime renders the room runtime view from the journaled member
+// states (group-member-runtime.js groupMemberRuntimeSnapshot — process-local
+// in the plugin, durable here).
 func (b *Backend) DshbotRoomRuntime(ctx context.Context, id string) (dshapi.DshbotRoomRuntime, error) {
-	return dshapi.DshbotRoomRuntime{}, deferred("room runtime")
+	var out dshapi.DshbotRoomRuntime
+	item, ok := b.svc.Item(id)
+	if !ok || item.Kind != "room" {
+		return out, wrapSentinel(ErrNotFound, "room %s", id)
+	}
+	out.Catalog = b.roomCatalog()
+	for _, row := range out.Catalog.Items {
+		if row.ID == id {
+			out.Room = row
+			break
+		}
+	}
+	runtime := b.svc.RoomRuntimeState(id)
+	for _, memberID := range item.MemberBotIDs {
+		member := dshapi.DshbotRoomRuntimeMember{
+			RoomSessionID: item.SessionID,
+			BotID:         memberID,
+			SessionID:     GroupMemberSessionID(item.SessionID, memberID),
+			Status:        "idle",
+		}
+		if state, ok := runtime.Members[memberID]; ok && state.Status != "" {
+			member.Status = state.Status
+			if state.SessionID != "" {
+				member.SessionID = state.SessionID
+			}
+			if state.LastError != nil {
+				raw, _ := json.Marshal(state.LastError)
+				member.LastError = raw
+			}
+		}
+		for _, candidate := range b.svc.Items() {
+			if candidate.ID == memberID {
+				member.Name = DirectoryBotLabel(&candidate)
+				break
+			}
+		}
+		out.Members = append(out.Members, member)
+	}
+	return out, nil
 }
 
+// DshbotGroupRuntime is the roster-summary runtime read (pluginrpc
+// group/runtime): room identity plus per-member live status.
 func (b *Backend) DshbotGroupRuntime(ctx context.Context, roomID string) (dshapi.DshbotGroupRuntimeResult, error) {
-	return dshapi.DshbotGroupRuntimeResult{}, deferred("room runtime")
+	var out dshapi.DshbotGroupRuntimeResult
+	item, ok := b.svc.Item(roomID)
+	if !ok || item.Kind != "room" {
+		return out, wrapSentinel(ErrNotFound, "room %s", roomID)
+	}
+	out.RoomID = item.ID
+	out.SessionID = item.SessionID
+	runtime := b.svc.RoomRuntimeState(roomID)
+	for _, memberID := range item.MemberBotIDs {
+		member := dshapi.DshbotGroupRuntimeMember{
+			RoomSessionID: item.SessionID,
+			BotID:         memberID,
+			SessionID:     GroupMemberSessionID(item.SessionID, memberID),
+			Status:        "idle",
+		}
+		if state, ok := runtime.Members[memberID]; ok && state.Status != "" {
+			member.Status = state.Status
+			if state.SessionID != "" {
+				member.SessionID = state.SessionID
+			}
+		}
+		out.Members = append(out.Members, member)
+	}
+	return out, nil
 }
 
 func (b *Backend) DshbotCommand(ctx context.Context, endpoint string, payload any, out any) error {

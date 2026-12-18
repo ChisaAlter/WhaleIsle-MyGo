@@ -289,9 +289,6 @@ func (b *Backend) roomCatalog() dshapi.DshbotRoomCatalog {
 	items := b.svc.Items()
 	out := dshapi.DshbotRoomCatalog{Revision: b.revision()}
 	for i := range items {
-		if items[i].Kind != "room" {
-			continue
-		}
 		out.Items = append(out.Items, dshapi.DshbotRoomItem{
 			DshbotCatalogItem: catalogItemOf(&items[i]),
 			Description:       items[i].Description,
