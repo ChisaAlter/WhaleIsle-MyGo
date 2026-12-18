@@ -103,7 +103,7 @@ func checkBranchNameContext(ctx context.Context, root, name string) error {
 	if !supportedBranchName(name) {
 		return errors.New("Branch name contains characters the desktop cannot pass to git safely.")
 	}
-	if name == "" || strings.TrimSpace(name) != name || strings.HasPrefix(name, "-") || strings.ContainsAny(name, "\x00\r\n\t") {
+	if _, ok := safeRefArg(name); !ok {
 		return errors.New("enter a valid branch name")
 	}
 	checked, err := selectedText(ctx, root, "", "check-ref-format", "--branch", name)
@@ -149,9 +149,9 @@ func SwitchBranchContext(ctx context.Context, root, name string) (string, error)
 			if err := checkBranchNameContext(ctx, root, branch.LocalName); err != nil {
 				return "", err
 			}
-			return selectedText(ctx, root, "", "switch", "--ignore-other-worktrees", "--track", "-c", branch.LocalName, name)
+			return selectedText(ctx, root, "", "switch", "--ignore-other-worktrees", "--track", "-c", branch.LocalName, "--end-of-options", name)
 		}
-		return selectedText(ctx, root, "", "switch", "--ignore-other-worktrees", "--no-guess", name)
+		return selectedText(ctx, root, "", "switch", "--ignore-other-worktrees", "--no-guess", "--end-of-options", name)
 	}
 	return "", errors.New("branch is no longer available; refresh the branch list")
 }
