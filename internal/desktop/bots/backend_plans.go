@@ -210,7 +210,7 @@ func planStepReviewable(store CaptainPlanStore, itemUID string) (bool, string) {
 	}
 	item, err := store.Get(itemUID)
 	if err != nil {
-		return false, "item unreadable: " + err.Error()
+		return false, "item unreadable: " + err.Error() // detail-ok: settle failure detail string, never view state
 	}
 	switch item.Status {
 	case captain.StatusNeedsYou, captain.StatusDone:
