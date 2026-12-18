@@ -108,7 +108,7 @@ func tabsView(c *ui.Context, m Model, st *State, t *design.Tokens) {
 		labels[0] = tr("tab.overview") + " " + itoa(needs)
 	}
 	chosen := selected
-	if captainTabs(c, &chosen, labels, t).Changed() {
+	if coss.Tabs(c, &chosen, labels, coss.TabsOptions{Variant: coss.TabsUnderline, Label: tr("pane.title"), Key: "captain-tabs"}).Changed() {
 		if chosen == 1 {
 			st.Tab = "items"
 		} else {
@@ -116,39 +116,6 @@ func tabsView(c *ui.Context, m Model, st *State, t *design.Tokens) {
 		}
 		st.CounterFilter = ""
 	}
-}
-
-// captainTabs renders the two underline tabs sized to their labels. It does
-// not use coss.Tabs because that kit component grows every tab equally,
-// whose grow distribution squeezes CJK labels below their measured width
-// inside fill-width parents and ellipsizes them (工作条目 painted as 工作...).
-func captainTabs(c *ui.Context, selected *int, labels []string, t *design.Tokens) ui.Element {
-	parts := ui.TabsBase(c, selected, len(labels))
-	list := parts.List.Gap(design.Sp(0.5)).AlignItems(ui.Center).PaddingY(design.Sp(1))
-	list.Label(tr("pane.title"))
-	list.Children(func() {
-		for i, l := range labels {
-			tab := parts.Tab(i).Height(30).PaddingX(design.Sp(2.5)-1).Gap(design.Sp(1.5)).Radius(design.RadiusMD).
-				Border(design.BorderWidth, ui.Transparent).Cursor(ui.CursorPointer).Justify(ui.Center)
-			on := i == *selected
-			fg := t.MutedForeground
-			if tab.Hovered() {
-				fg = t.MutedForeground
-				tab.Background(t.Accent)
-			}
-			if on {
-				fg = t.Foreground
-			}
-			tab.Children(func() {
-				ui.Text(c, l).FontSize(design.TextSM.Size).FixedLineHeight(design.TextSM.LineHeight).
-					FontWeight(design.WeightMedium).TextColor(fg).SingleLine()
-				if on {
-					ui.Box(c).Absolute().Left(-1).Right(-1).Bottom(-design.Sp(1) - 2).Height(2).Background(t.Primary)
-				}
-			})
-		}
-	})
-	return list
 }
 
 func itoa(n int) string {
