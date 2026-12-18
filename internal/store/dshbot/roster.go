@@ -233,3 +233,19 @@ func (s *Store) RowSessionID(id string) string {
 	}
 	return ""
 }
+
+// BotIDForSession returns the bot id whose authoritative catalog session id
+// matches, or "". Rooms are never bot principals, and room-member sessions are
+// not carried by the catalog, so neither can resolve here.
+func (s *Store) BotIDForSession(sessionID string) string {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return ""
+	}
+	for _, row := range s.Snapshot().Value.Rows {
+		if row.Kind == "bot" && strings.TrimSpace(row.SessionID) == sessionID {
+			return row.ID
+		}
+	}
+	return ""
+}

@@ -135,3 +135,25 @@ func TestOpenPreservesCorruptRosterAndLeavesNoTemp(t *testing.T) {
 		t.Fatalf("backups = %d, want 1", backups)
 	}
 }
+
+func TestBotIDForSession(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetFromDescribe(pluginrpc.DshbotDescribeResult{View: pluginrpc.DshbotSettingsView{Revision: 1, Value: pluginrpc.DshbotCatalogValue{Items: []pluginrpc.DshbotCatalogItem{
+		{ID: "bot-a", Kind: "bot", Name: "Alpha", SessionID: "session-bot-a"},
+		{ID: "room-1", Kind: "room", Name: "Room", SessionID: "session-room-1", MemberBotIDs: []string{"bot-a"}},
+	}}}}, false)
+	if got := s.BotIDForSession("session-bot-a"); got != "bot-a" {
+		t.Fatalf("bot lookup = %q", got)
+	}
+	if got := s.BotIDForSession("session-room-1"); got != "" {
+		t.Fatalf("room sessions are not bot principals: %q", got)
+	}
+	for _, sid := range []string{"", "session-user", "session-bot-missing"} {
+		if got := s.BotIDForSession(sid); got != "" {
+			t.Fatalf("session %q resolved to %q", sid, got)
+		}
+	}
+}

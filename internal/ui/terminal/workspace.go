@@ -5,6 +5,7 @@ import (
 	"strings"
 	"whaleisle/internal/desktop/terminalruntime"
 	"whaleisle/internal/errcopy"
+	"whaleisle/internal/state"
 	"whaleisle/internal/ui/theme"
 
 	myterm "github.com/egoist/mygo/plugins/terminal"
@@ -36,6 +37,8 @@ type terminalPane struct {
 	shellName        string
 	shellCommand     []string
 	customTitle      string
+	remoteTarget     *RemoteShellTarget
+	remote           *state.AsyncConn
 }
 
 type terminalGroup struct {
@@ -109,6 +112,40 @@ func (p *Panel) SetDefaultShell(shell terminalruntime.ShellOption) {
 	}
 	shell.Args = append([]string(nil), shell.Args...)
 	p.defaultShell = shell
+}
+
+// SetShellIntegration controls OSC 133 shell integration for future and
+// restarted panes. userDataRoot is the app-owned user-data directory; empty
+// leaves spawning unchanged even when enabled.
+func (p *Panel) SetShellIntegration(enabled bool, userDataRoot string) {
+	if p == nil {
+		return
+	}
+	p.shellIntegration = enabled
+	p.shellIntegrationRoot = strings.TrimSpace(userDataRoot)
+}
+
+func (p *Panel) integratedShellCommand(command []string) ([]string, []string, error) {
+	if p == nil || !p.shellIntegration {
+		return append([]string(nil), command...), nil, nil
+	}
+	root := p.shellIntegrationRoot
+	if root == "" {
+		return append([]string(nil), command...), nil, nil
+	}
+	argv, env, ok, err := terminalruntime.IntegratedCommand(command, root)
+	if err != nil || !ok {
+		return append([]string(nil), command...), nil, nil
+	}
+	return argv, env, nil
+}
+
+func (p *Panel) openShellTerminal(dark bool, command []string, onLink func(string) bool) (*myterm.Terminal, error) {
+	argv, env, err := p.integratedShellCommand(command)
+	if err != nil {
+		return nil, err
+	}
+	return openNativeTerminal(p.cwd, dark, argv, env, onLink)
 }
 
 // DefaultShell returns the shell preference used for future New and Split panes.
@@ -242,7 +279,7 @@ func (p *Panel) createPaneWithShell(dark, split, vertical bool, shell terminalru
 		shellName:    strings.TrimSpace(shell.Name),
 		shellCommand: cmd,
 	}
-	term, err := openNativeTerminal(p.cwd, dark, cmd, p.linkActivator(pane))
+	term, err := p.openShellTerminal(dark, cmd, p.linkActivator(pane))
 	if err != nil {
 		p.notice = errcopy.Sentence(err)
 		if len(p.panes) == 0 {
@@ -279,7 +316,12 @@ func (p *Panel) Restart(dark bool) {
 		pane.term = nil
 	}
 	pane.find.reset(nil)
-	pane.term, pane.err = openNativeTerminal(p.cwd, dark, pane.shellCommand, p.linkActivator(pane))
+	if pane.remoteTarget != nil {
+		pane.term = nil
+		p.startRemoteOpen(pane)
+	} else {
+		pane.term, pane.err = p.openShellTerminal(dark, pane.shellCommand, p.linkActivator(pane))
+	}
 	p.notice = ""
 	p.activate(pane.id)
 }
@@ -294,6 +336,9 @@ func (p *Panel) closePane(id uint64) {
 	}
 	wasFocused := p.focused == id || (p.focused != 0 && p.active == id)
 	pane.find.reset(nil)
+	if pane.remote != nil {
+		pane.remote.Cancel()
+	}
 	if pane.term != nil {
 		_ = closeNativeTerminal(pane.term)
 	}
