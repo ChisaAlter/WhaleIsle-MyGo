@@ -52,6 +52,7 @@ func (s *mainState) dispatchProactive(ctx context.Context, action string, payloa
 
 func (s *mainState) bindProactiveRunner(ctx context.Context, client *dsh.Client) {
 	s.assistantService().BindProactiveRunner(ctx, client)
+	s.assistantService().BindCaptainWorkRunner(ctx, client)
 }
 
 func (s *mainState) stopProactiveMonitor() {
@@ -455,4 +456,8 @@ func (d mainAssistantDeps) asstHostDeps() assistantctl.HostDeps {
 		SelectMainPanel:        d.s.selectMainPanel,
 		SetAssistantFlag:       d.s.setAssistantFlag,
 	}
+}
+
+func (s *mainState) dispatchCaptainFromHost(ctx context.Context, action, sessionID string, payload json.RawMessage) (any, error) {
+	return s.assistantService().DispatchCaptainFromHost(ctx, action, sessionID, payload)
 }
