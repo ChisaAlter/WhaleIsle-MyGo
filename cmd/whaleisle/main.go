@@ -89,6 +89,7 @@ import (
 	"whaleisle/internal/ui/assistant"
 	"whaleisle/internal/ui/boot"
 	browserpreviewui "whaleisle/internal/ui/browserpreview"
+	captainui "whaleisle/internal/ui/captain"
 	"whaleisle/internal/ui/chat"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/composer"
@@ -104,6 +105,7 @@ import (
 	scheduleui "whaleisle/internal/ui/schedule"
 	costui "whaleisle/internal/ui/sessioncost"
 	"whaleisle/internal/ui/settings"
+	"whaleisle/internal/ui/sidebar"
 	termui "whaleisle/internal/ui/terminal"
 	"whaleisle/internal/ui/theme"
 	usageui "whaleisle/internal/ui/usage"
@@ -434,24 +436,34 @@ type mainState struct {
 	schedulePanel         scheduleui.Panel
 	schedulePanelRendered bool
 
-	rightPaneTab       string
-	agentsPromptDraft  string
-	goalDraft          string
-	fileOpenWithApps   []files.OpenWithApp
-	fileOpenWithFor    string
-	diffPath           string
-	diffText           string
-	diffErr            string
-	planBoardOpen      bool
-	todoPanelCollapsed bool
-	chatPaneTab        string // "chat" | "trajectory"
-	trajSearch         string
-	trajSelectedID     string
-	trajActualDur      bool
-	trajTurnsFold      bool
-	trajCallsFold      bool
-	trajDetailTab      string
-	imageLightboxPath  string
+	captainUI               *captainui.State
+	captainBotID            string
+	captainVersionSeen      uint64
+	captainRosterCacheKey   captainRosterKey
+	captainRosterCache      captainRosterDerived
+	captainRosterCacheValid bool
+	captainItemsCacheKey    captainItemsKey
+	captainItemsCache       captainItemsDerived
+	captainItemsCacheValid  bool
+	captainCacheBuilds      int
+	rightPaneTab            string
+	agentsPromptDraft       string
+	goalDraft               string
+	fileOpenWithApps        []files.OpenWithApp
+	fileOpenWithFor         string
+	diffPath                string
+	diffText                string
+	diffErr                 string
+	planBoardOpen           bool
+	todoPanelCollapsed      bool
+	chatPaneTab             string // "chat" | "trajectory"
+	trajSearch              string
+	trajSelectedID          string
+	trajActualDur           bool
+	trajTurnsFold           bool
+	trajCallsFold           bool
+	trajDetailTab           string
+	imageLightboxPath       string
 
 	composerResize     composer.ResizeState
 	sessionCostState   costui.State
@@ -517,6 +529,8 @@ var state = mainState{fileEditViewMode: files.EditViewEdit}
 func desktopControlOps() installctrl.DesktopOps {
 	return installctrl.DesktopOps{
 		Proactive: state.dispatchProactive,
+		Captain:   state.dispatchCaptainFromHost,
+		Bots:      state.dispatchBotsFromHost,
 		Confirm:   state.confirmPluginSideEffect,
 		State: func(context.Context) (any, error) {
 			plugins := state.marketCoordinator().InstalledPluginLabels()
@@ -1119,7 +1133,8 @@ func (s *mainState) syncHarnessFromConfig() {
 		Remote:          cfg.RemoteWorkspaceEnabled,
 		SkipUserPlugins: cfg.SkipUserPlugins,
 		Whale:           cfg.WhaleAssistantEnabled,
-		Dshbot:          cfg.DshbotEnabled,
+		Dshbot:          cfg.DshbotEnabled && !cfg.NativeBotsEnabled,
+		NativeBots:      cfg.NativeBotsEnabled,
 	})
 }
 
@@ -2620,6 +2635,7 @@ type deferredColdStoreOps struct {
 	openIM           func(string) (*imstore.Store, error)
 	openAssistant    func(string) (*assiststore.Store, error)
 	openProactive    func(string)
+	openCaptain      func(string)
 	openCustomPanels func(string)
 	openDshbotRoster func(string) (*dshbotstore.Store, error)
 	loadSSHTunnel    func(string) (sshremote.TunnelConfig, error)
@@ -2639,6 +2655,9 @@ func (s *mainState) defaultDeferredColdStoreOps(ops *deferredColdStoreOps) defer
 	}
 	if resolved.openProactive == nil {
 		resolved.openProactive = s.openProactive
+	}
+	if resolved.openCaptain == nil {
+		resolved.openCaptain = s.openCaptain
 	}
 	if resolved.openCustomPanels == nil {
 		resolved.openCustomPanels = s.openCustomPanels
@@ -2683,6 +2702,16 @@ func (s *mainState) triggerDeferredColdStores(userData string, ops *deferredCold
 				}
 			},
 			func(ctx context.Context) { s.commitDeferredProactive(ctx, userData, resolved.openProactive) },
+			func(ctx context.Context) {
+				if ctx.Err() == nil {
+					resolved.openCaptain(userData)
+				}
+			},
+			func(ctx context.Context) {
+				if ctx.Err() == nil {
+					s.assistantService().OpenNativeBots(userData)
+				}
+			},
 			func(ctx context.Context) { resolved.openCustomPanels(userData) },
 			func(ctx context.Context) {
 				if roster, err := resolved.openDshbotRoster(userData); err != nil {
@@ -2874,7 +2903,8 @@ func startHarness(cfg config.Config) {
 			Remote:          cfg.RemoteWorkspaceEnabled,
 			SkipUserPlugins: cfg.SkipUserPlugins,
 			Whale:           cfg.WhaleAssistantEnabled,
-			Dshbot:          cfg.DshbotEnabled,
+			Dshbot:          cfg.DshbotEnabled && !cfg.NativeBotsEnabled,
+			NativeBots:      cfg.NativeBotsEnabled,
 		},
 		Workspace:   cfg.Workspace,
 		AutoRestart: cfg.HarnessAutoRestart,
@@ -5340,6 +5370,11 @@ func mainView(c *ui.Context) {
 					// is not ready: the strip, the sidebar's empty list and the
 					// composer cannot disagree about why there are no sessions.
 					hostReport := hoststate.Of(st)
+					remoteShellCache := ui.Local(c.Root(), "main-remote-shell-cache", func() remoteShellTargetCache { return remoteShellTargetCache{} })
+					var terminalRemoteShell *termui.RemoteShellTarget
+					if remotestore.IsGitMirrorPath(workspaceRoot, paths.DshHome()) {
+						terminalRemoteShell = remoteShellCache.targetFor(fileClient, workspaceRoot)
+					}
 					frameModel := ui.Local(c.Root(), "main-frame-model", func() frame.Model { return frame.Model{} })
 					*frameModel = frame.Model{
 						ModalOverlayActive:    modalOverlayActive,
@@ -5504,6 +5539,7 @@ func mainView(c *ui.Context) {
 						FilePaneWidth:        &filePaneWidth,
 						RightPaneOpen:        filesPaneOpen,
 						RightPaneTab:         &rightPaneTab,
+						Captain:              state.buildCaptainModel(win, asstSvc, themeID, systemDark),
 						AgentsPromptDraft:    &agentsPromptDraft,
 						OnOpenAgentPaneDocument: func(paneID string, owner *session.Store, token uint64, address session.AgentSessionAddress, path string) {
 							state.openAgentPaneDocument(paneID, owner, token, address, path)
@@ -5837,6 +5873,7 @@ func mainView(c *ui.Context) {
 						},
 						TerminalShellsNote:    termShellsNote,
 						TerminalShells:        termShells,
+						TerminalRemoteShell:   terminalRemoteShell,
 						TerminalDefaultShell:  termDefaultShell,
 						OnSelectTerminalShell: state.selectLocalTerminalShell,
 						CanAddSelectionToChat: sessions != nil && snap.SelectedID != "" && !activeDraft.Sending,
@@ -5867,7 +5904,14 @@ func mainView(c *ui.Context) {
 						OnOpenMarket: func() {
 							state.navigateMainRoute(routeMarket)
 						},
-						SidebarPlugins: state.sidebarPluginEntries(i18n.Locale()),
+						SidebarPlugins:   state.sidebarPluginEntries(i18n.Locale()),
+						SidebarTeammates: state.buildCaptainTeammates(asstSvc),
+						OnOpenTeammate: func(tm sidebar.Teammate) {
+							if tm.SessionID != "" {
+								sessions.Select(tm.SessionID)
+							}
+							state.openCaptainPane(win, tm.BotID)
+						},
 						OnOpenSidebarPlugin: func(id string) {
 							state.openInstalledPluginViewWithLabel(id, state.sidebarPluginLabel(id))
 						},
