@@ -90,13 +90,13 @@ func preparePushBranchContext(ctx context.Context, root, branch string) (PushPla
 			remote = remotes[0]
 		}
 	}
-	if remote == "" || strings.HasPrefix(remote, "-") {
+	if _, ok := safeRefArg(remote); !ok {
 		return PushPlan{}, errors.New("configure one unambiguous push remote, or publish this repository first")
 	}
 	if err := checkBranchNameContext(ctx, root, target); err != nil {
 		return PushPlan{}, err
 	}
-	urls, err := localReadCommandContext(ctx, root, "remote", "get-url", "--push", "--all", remote)
+	urls, err := localReadCommandContext(ctx, root, "remote", "get-url", "--push", "--all", "--end-of-options", remote)
 	if err != nil {
 		return PushPlan{}, err
 	}
@@ -142,7 +142,7 @@ func pushReviewed(root string, reviewed PushPlan) (string, error) {
 	if current != reviewed {
 		return "", errors.New("branch or push destination changed; review again")
 	}
-	return runGitCommand(root, DefaultCommandTimeout, combinedExecRunner, "push", "--set-upstream", current.Remote, "HEAD:refs/heads/"+current.Target)
+	return runGitCommand(root, DefaultCommandTimeout, combinedExecRunner, "push", "--set-upstream", "--end-of-options", current.Remote, "HEAD:refs/heads/"+current.Target)
 }
 
 type CommitPushResult struct {
