@@ -144,6 +144,7 @@ func ShowCommitDiff(ctx context.Context, root, hash, path string) (string, error
 		"--no-ext-diff",
 		"--no-textconv",
 		"--find-renames",
+		"--end-of-options",
 		hash,
 	}
 	if path != "" {

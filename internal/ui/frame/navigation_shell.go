@@ -94,7 +94,7 @@ func NavigationShellPtr(c *ui.Context, m *Model, content func()) {
 					centerTerminalColumnPtr(c, mp, content, func() {
 						termui.View(c, termui.Model{
 							Panel: mp.Terminal, ThemeID: mp.ThemeID, SystemDark: mp.SystemDark,
-							ShellsNote: mp.TerminalShellsNote, Shells: mp.TerminalShells,
+							ShellsNote: mp.TerminalShellsNote, Shells: mp.TerminalShells, RemoteShell: mp.TerminalRemoteShell,
 							DefaultShell: mp.TerminalDefaultShell, OnSelectDefaultShell: mp.OnSelectTerminalShell,
 							OnRestart: mp.OnRestartTerminal, OnClose: mp.OnCloseTerminal,
 							OnAddToChat: mp.OnAddSelectionToChat, CanAddToChat: mp.CanAddSelectionToChat,
