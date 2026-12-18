@@ -170,7 +170,10 @@ func preparePullRequestBranch(ctx context.Context, root string, push PushPlan, t
 	if p.Base == "" {
 		remote, _ := selectedText(ctx, root, "", "config", "--get", "branch."+push.Branch+".remote")
 		merge, _ := selectedText(ctx, root, "", "config", "--get", "branch."+push.Branch+".merge")
-		remoteURL, _ := selectedText(ctx, root, "", "remote", "get-url", remote)
+		remoteURL := ""
+		if _, ok := safeRefArg(remote); ok {
+			remoteURL, _ = selectedText(ctx, root, "", "remote", "get-url", "--end-of-options", remote)
+		}
 		upstreamHost, upstreamRepo, _ := repositoryIdentity(remoteURL)
 		upstream := strings.TrimPrefix(merge, "refs/heads/")
 		if strings.EqualFold(upstreamHost, p.Host) && strings.EqualFold(upstreamRepo, p.Repository) && upstream != "" && upstream != push.Target {
@@ -294,7 +297,7 @@ func createPullRequestReviewed(ctx context.Context, root string, p PullRequestPl
 	// reviewed push of this exact head to this exact remote branch.
 	remote, _ := selectedText(ctx, root, "", "config", "--get", "branch."+p.Push.Branch+".remote")
 	merge, _ := selectedText(ctx, root, "", "config", "--get", "branch."+p.Push.Branch+".merge")
-	pushedHead, _ := selectedText(ctx, root, "", "rev-parse", "--verify", "refs/remotes/"+p.Push.Remote+"/"+p.Push.Target)
+	pushedHead, _ := selectedText(ctx, root, "", "rev-parse", "--verify", "--end-of-options", "refs/remotes/"+p.Push.Remote+"/"+p.Push.Target)
 	if head == "" {
 		head = p.head
 	}

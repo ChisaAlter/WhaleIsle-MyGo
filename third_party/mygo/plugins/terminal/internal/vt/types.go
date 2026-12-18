@@ -195,6 +195,15 @@ type progressReport struct {
 	progress int8
 }
 
+// semanticPrompt is a GhosttyTerminalSemanticPrompt.
+type semanticPrompt struct {
+	size               uintptr
+	kind, promptKind   int32
+	hasExitCode        bool
+	exitCode           int32
+	command, errorText cString
+}
+
 // deviceAttributes is a GhosttyDeviceAttributes.
 type deviceAttributes struct {
 	conformance                        uint16
@@ -229,6 +238,7 @@ func layouts() map[string]layout {
 		cwr clipboardWriteReply
 		dn  desktopNotification
 		pr  progressReport
+		sp  semanticPrompt
 		da  deviceAttributes
 		fo  formatterOptions
 	)
@@ -280,8 +290,12 @@ func layouts() map[string]layout {
 		"GhosttyClipboardWriteReply":         {unsafe.Sizeof(cwr), map[string]uintptr{"result": unsafe.Offsetof(cwr.result), "remember": unsafe.Offsetof(cwr.remember)}},
 		"GhosttyTerminalDesktopNotification": {unsafe.Sizeof(dn), map[string]uintptr{"title": unsafe.Offsetof(dn.title), "body": unsafe.Offsetof(dn.body)}},
 		"GhosttyTerminalProgressReport":      {unsafe.Sizeof(pr), map[string]uintptr{"state": unsafe.Offsetof(pr.state), "progress": unsafe.Offsetof(pr.progress)}},
-		"GhosttyDeviceAttributes":            {unsafe.Sizeof(da), map[string]uintptr{"primary": 0, "secondary": unsafe.Offsetof(da.deviceType), "tertiary": unsafe.Offsetof(da.unitID)}},
-		"GhosttyRenderStateRowId":            {unsafe.Sizeof(RowID{}), map[string]uintptr{"bits": 0}},
+		"GhosttyTerminalSemanticPrompt": {unsafe.Sizeof(sp), map[string]uintptr{
+			"kind": unsafe.Offsetof(sp.kind), "prompt_kind": unsafe.Offsetof(sp.promptKind), "has_exit_code": unsafe.Offsetof(sp.hasExitCode),
+			"exit_code": unsafe.Offsetof(sp.exitCode), "command": unsafe.Offsetof(sp.command), "error": unsafe.Offsetof(sp.errorText),
+		}},
+		"GhosttyDeviceAttributes": {unsafe.Sizeof(da), map[string]uintptr{"primary": 0, "secondary": unsafe.Offsetof(da.deviceType), "tertiary": unsafe.Offsetof(da.unitID)}},
+		"GhosttyRenderStateRowId": {unsafe.Sizeof(RowID{}), map[string]uintptr{"bits": 0}},
 		"GhosttyFormatterTerminalOptions": {unsafe.Sizeof(fo), map[string]uintptr{
 			"emit": unsafe.Offsetof(fo.emit), "unwrap": unsafe.Offsetof(fo.unwrap), "trim": unsafe.Offsetof(fo.trim),
 			"extra": unsafe.Offsetof(fo.extra), "selection": unsafe.Offsetof(fo.selection),

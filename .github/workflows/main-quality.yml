@@ -338,6 +338,7 @@ jobs:
             ./internal/desktop/botnotify \
             ./internal/desktop/bridgealerts \
             ./internal/desktop/browserrecording \
+            ./internal/desktop/captain \
             ./internal/desktop/components \
             ./internal/desktop/credentialrefs \
             ./internal/desktop/deeplink \
@@ -557,6 +558,7 @@ jobs:
             ./internal/desktop/botnotify \
             ./internal/desktop/bridgealerts \
             ./internal/desktop/browserrecording \
+            ./internal/desktop/captain \
             ./internal/desktop/components \
             ./internal/desktop/credentialrefs \
             ./internal/desktop/deeplink \
