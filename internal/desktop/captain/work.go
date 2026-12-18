@@ -94,6 +94,12 @@ type Execution struct {
 	// restart can retry cleanup without consulting the filesystem.
 	RepoRoot     string `json:"repoRoot,omitempty"`
 	WorktreePath string `json:"worktreePath,omitempty"`
+
+	// Owner-action facts: Merged journals the accepted merge; Discarded
+	// marks the owner-discarded outcome. Both are terminal annotations on
+	// an already-settled execution, written by the owner actions only.
+	Merged    *MergedInfo `json:"merged,omitempty"`
+	Discarded bool        `json:"discarded,omitempty"`
 }
 
 // Terminal reports whether the execution reached a final state.
