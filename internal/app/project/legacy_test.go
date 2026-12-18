@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"whaleisle/internal/desktop/captain"
 	"whaleisle/internal/desktop/pluginrpc"
@@ -190,4 +191,35 @@ func TestLegacyControllerMemoryMigration(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("memory duplicated %d times", count)
 	}
+}
+
+func TestLegacyAsyncActionsFireOnChange(t *testing.T) {
+	waitChange := func(t *testing.T, ch chan struct{}, action func()) {
+		t.Helper()
+		action()
+		select {
+		case <-ch:
+		case <-time.After(5 * time.Second):
+			t.Fatal("OnChange did not fire within 5s of async completion")
+		}
+	}
+
+	t.Run("request", func(t *testing.T) {
+		ctl, _, _, _ := newTestLegacyController(t)
+		ch := make(chan struct{}, 1)
+		ctl.OnChange = func() { ch <- struct{}{} }
+		waitChange(t, ch, func() { ctl.ImportRequestAsync("p1", "r1", "bot-1") })
+	})
+	t.Run("all", func(t *testing.T) {
+		ctl, _, _, _ := newTestLegacyController(t)
+		ch := make(chan struct{}, 1)
+		ctl.OnChange = func() { ch <- struct{}{} }
+		waitChange(t, ch, func() { ctl.ImportAllAsync("p1", "bot-1") })
+	})
+	t.Run("memory", func(t *testing.T) {
+		ctl, _, _, _ := newTestLegacyController(t)
+		ch := make(chan struct{}, 1)
+		ctl.OnChange = func() { ch <- struct{}{} }
+		waitChange(t, ch, func() { ctl.ImportMemoryAsync("p1", "bot-1") })
+	})
 }

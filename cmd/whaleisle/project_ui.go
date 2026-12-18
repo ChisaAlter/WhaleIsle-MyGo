@@ -584,6 +584,11 @@ func (s *mainState) bindProjectLegacy(win *mygo.Window, m *frame.Model) {
 	if ctl == nil || !ctl.HasLegacyData() {
 		return
 	}
+	ctl.OnChange = func() {
+		if win != nil && !win.IsDestroyed() {
+			win.Invalidate()
+		}
+	}
 	s.mu.Lock()
 	if s.legacyState == nil {
 		s.legacyState = &projects.LegacyState{}

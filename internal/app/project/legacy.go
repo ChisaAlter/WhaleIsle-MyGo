@@ -27,6 +27,11 @@ type LegacyController struct {
 	Bots func() []LegacyBotTarget
 	// NowMs is the clock seam for tests.
 	NowMs func() int64
+	// OnChange notifies the shell that visible state changed after an async
+	// action completed — cmd/whaleisle wires it to the window invalidate.
+	// Memory migration never touches the captain service, so without this
+	// its notice would lag until the next unrelated repaint.
+	OnChange func()
 
 	mu             sync.Mutex
 	snapshot       projectlegacy.Snapshot
@@ -228,7 +233,11 @@ func (c *LegacyController) finish(notice, errText string) {
 	c.notice = notice
 	c.err = errText
 	c.rebuildImportedLocked()
+	onChange := c.OnChange
 	c.mu.Unlock()
+	if onChange != nil {
+		onChange()
+	}
 }
 
 // ImportRequest converts one legacy request. Runs synchronously; callers
