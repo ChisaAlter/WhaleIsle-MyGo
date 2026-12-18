@@ -142,7 +142,7 @@ func TestOpenDetailAndBack(t *testing.T) {
 	// The shell supplies the detail for the open uid; simulate it.
 	for _, it := range m.Snapshot.Items {
 		if it.UID == st.OpenUID {
-			m.Snapshot.Detail = &Detail{Item: it, Events: []Event{{Kind: "made", Actor: "bot", Text: "创建了工作项", At: testNow - 24 * 60 * 60 * 1000}}}
+			m.Snapshot.Detail = &Detail{Item: it, Events: []Event{{Kind: "made", Actor: "bot", Text: "创建了工作项", At: testNow - 24*60*60*1000}}}
 		}
 	}
 	tt.Frame()
@@ -164,8 +164,8 @@ func detailModel(t *testing.T, uid string) (Model, *State) {
 	for _, it := range m.Snapshot.Items {
 		if it.UID == uid {
 			m.Snapshot.Detail = &Detail{Item: it, Events: []Event{
-				{Kind: "made", Actor: "bot", Text: "创建了工作项", At: testNow - 24 * 60 * 60 * 1000},
-				{Kind: "status", Actor: "bot", Text: "状态变更为 等待跟进", At: testNow - 3 * 60 * 60 * 1000},
+				{Kind: "made", Actor: "bot", Text: "创建了工作项", At: testNow - 24*60*60*1000},
+				{Kind: "status", Actor: "bot", Text: "状态变更为 等待跟进", At: testNow - 3*60*60*1000},
 			}}
 		}
 	}
