@@ -25,7 +25,7 @@ func (s *Service) bindBotAvatarModel(m *dshbotstore.RoutineModel, ep harness.End
 	controls.Bind(k)
 	snapshot := controls.Snapshot(k).Value
 	viewCurrent := func() bool { return current() && controls.ViewCurrent(k, snapshot.Generation) }
-	rpc := s.safeHost().PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	read := func(ctx context.Context, live func() bool) (pluginrpc.DshbotCapabilityStatus, bool, error) {
 		return readBotCapabilityStatus(ctx, client, rpc, k.BotID, live)
 	}
@@ -183,8 +183,7 @@ func (s *Service) bindBotCapabilityModel(m *dshbotstore.RoutineModel, ep harness
 	controls := &s.assistantRoutines.Capabilities
 	snapshot := controls.Snapshot(k).Value
 	viewCurrent := func() bool { return current() && controls.ViewCurrent(k, snapshot.Generation) }
-	host := s.safeHost()
-	rpc := host.PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	read := func(ctx context.Context, live func() bool) (pluginrpc.DshbotCapabilityStatus, bool, error) {
 		client := s.routineClient(ep, k.BotID)
 		if client == nil || !live() {
@@ -284,7 +283,7 @@ func (s *Service) bindBotMemoryModel(m *dshbotstore.RoutineModel, ep harness.End
 	controls := &s.assistantRoutines.Memory
 	snapshot := controls.Snapshot(k).Value
 	viewCurrent := func() bool { return current() && controls.ViewCurrent(k, snapshot.Generation) }
-	rpc := s.safeHost().PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	// Check the existing Host settings authority. Unlike catalog mutations,
 	// upstream memory/replace checks only the independent track CAS revision.
 	readIdentity := func(ctx context.Context, stillCurrent func() bool) (pluginrpc.DshbotCatalogItem, bool, error) {
@@ -430,7 +429,7 @@ func (s *Service) bindBotMemoryReviewModel(m *dshbotstore.RoutineModel, ep harne
 	controls := &s.assistantRoutines.MemoryReview
 	snapshot := controls.Snapshot(k).Value
 	viewCurrent := func() bool { return current() && controls.ViewCurrent(k, snapshot.Generation) }
-	rpc := s.safeHost().PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	read := func(ctx context.Context, live func() bool) (pluginrpc.DshbotCapabilityStatus, bool, error) {
 		client := s.routineClient(ep, k.BotID)
 		if client == nil || !live() {
@@ -537,7 +536,7 @@ func (s *Service) bindBotNotifyModel(m *dshbotstore.RoutineModel, ep harness.End
 	controls.Bind(k)
 	snapshot := controls.Snapshot(k).Value
 	viewCurrent := func() bool { return current() && controls.ViewCurrent(k, snapshot.Generation) }
-	rpc := s.safeHost().PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	read := func(ctx context.Context, live func() bool) (pluginrpc.DshbotCapabilityStatus, bool, error) {
 		return readBotCapabilityStatus(ctx, client, rpc, k.BotID, live)
 	}
@@ -633,7 +632,7 @@ func (s *Service) bindBotObjectiveModel(m *dshbotstore.RoutineModel, ep harness.
 	controls := &s.assistantRoutines.Objective
 	snapshot := controls.Snapshot(k).Value
 	viewCurrent := func() bool { return current() && controls.ViewCurrent(k, snapshot.Generation) }
-	rpc := s.safeHost().PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	m.Objective = dshbotstore.BotObjectiveModel{
 		State:     snapshot,
 		HostLabel: ep.Origin,
@@ -716,7 +715,7 @@ func (s *Service) bindBotObjectiveConfigModel(m *dshbotstore.RoutineModel, ep ha
 	controls := &s.assistantRoutines.ObjectiveConfig
 	snapshot := controls.Snapshot(k).Value
 	viewCurrent := func() bool { return current() && controls.ViewCurrent(k, snapshot.Generation) }
-	rpc := s.safeHost().PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	read := func(ctx context.Context, live func() bool) (pluginrpc.DshbotCapabilityStatus, bool, error) {
 		client := s.routineClient(ep, k.BotID)
 		if client == nil || !live() {
@@ -823,7 +822,7 @@ func (s *Service) bindBotRouteModel(m *dshbotstore.RoutineModel, ep harness.Endp
 	controls.Bind(k)
 	snapshot := controls.Snapshot(k).Value
 	viewCurrent := func() bool { return current() && controls.ViewCurrent(k, snapshot.Generation) }
-	rpc := s.safeHost().PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	read := func(ctx context.Context, live func() bool) (pluginrpc.DshbotRouteStatus, bool, error) {
 		var out pluginrpc.DshbotRouteStatus
 		out.Options.WorkspaceLocked = true
@@ -986,7 +985,7 @@ func (s *Service) bindBotSenderPolicyModel(m *dshbotstore.RoutineModel, ep harne
 	controls.Bind(k)
 	snapshot := controls.Snapshot(k).Value
 	viewCurrent := func() bool { return current() && controls.ViewCurrent(k, snapshot.Generation) }
-	rpc := s.safeHost().PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	read := func(ctx context.Context, live func() bool) (pluginrpc.DshbotSenderPolicyStatus, bool, error) {
 		var out pluginrpc.DshbotSenderPolicyStatus
 		writable, authErr := checkWriteAuthority(ctx, client, live, "Bot view changed")
@@ -1108,7 +1107,7 @@ func (s *Service) bindBotTextProfileModel(m *dshbotstore.RoutineModel, ep harnes
 	controls.Bind(k)
 	snapshot := controls.Snapshot(k).Value
 	viewCurrent := func() bool { return current() && controls.ViewCurrent(k, snapshot.Generation) }
-	rpc := s.safeHost().PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	read := func(ctx context.Context, live func() bool) (pluginrpc.DshbotCapabilityStatus, bool, error) {
 		return readBotCapabilityStatus(ctx, client, rpc, k.BotID, live)
 	}
