@@ -48,7 +48,7 @@ func (s *Service) ResolveDshbot(ctx context.Context, ep harness.Endpoint, sessio
 	if botID == "" {
 		return nil, "", fmt.Errorf("%s", i18n.T(i18n.KeyCmdSelectRosterBotOrRoom))
 	}
-	cli := host.PluginRPCClient(ep)
+	cli := s.botBackend(ep)
 	catalog, err := cli.DshbotDescribeTyped(ctx, botID)
 	if err != nil {
 		return nil, "", err

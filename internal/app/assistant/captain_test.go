@@ -1,12 +1,15 @@
 package assistantctl
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
-
-	"encoding/json"
 	"strings"
 	"testing"
+	"time"
+
+	"whaleisle/internal/desktop/captain"
 	dshbotstore "whaleisle/internal/store/dshbot"
 )
 
@@ -114,5 +117,48 @@ func TestDispatchCaptainFromHostWithoutRosterFailsClosed(t *testing.T) {
 	payload := json.RawMessage(`{"command":{"ownerBotId":"bot-a","title":"x"}}`)
 	if _, err := svc.DispatchCaptainFromHost(t.Context(), "items/add", "session-bot-a", payload); err == nil {
 		t.Fatal("no roster means no bot mapping; the write must be refused")
+	}
+}
+
+func TestTurnCheckInjectsAuthenticSessionID(t *testing.T) {
+	dir := t.TempDir()
+	openBridgeRoster(t, dir)
+	svc := NewService(HostDeps{})
+	t.Cleanup(svc.SuspendAll)
+	svc.OpenCaptain(dir)
+	roster, err := dshbotstore.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.AttachDshbotRoster(roster)
+	service := svc.CaptainService()
+	if service == nil {
+		t.Fatal("captain service missing")
+	}
+	// Seed a needs_you item owned by bot-a so the gate has an obligation.
+	status := "needs_you"
+	question := "pick one"
+	if _, err := service.Apply(captain.Command{
+		Type: captain.CmdCreate, OwnerBotID: "bot-a", Title: &question, Status: &status, Text: &question,
+	}, captain.BotPrincipal("bot-a")); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now().UnixMilli() - 1000
+	check := func(payload string) captain.TurnCheck {
+		out, err := svc.DispatchCaptainFromHost(t.Context(), "turn/check", "session-bot-a", json.RawMessage(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(captain.TurnCheck)
+	}
+	// The forged sessionId never reaches the domain: both calls share the
+	// authentic session's interception budget.
+	first := check(fmt.Sprintf(`{"sessionId":"forged","turn":1,"turnStartedAt":%d,"text":"done"}`, started))
+	if len(first.Obligations) != 1 || first.Intercepts != 1 {
+		t.Fatalf("first = %+v", first)
+	}
+	second := check(fmt.Sprintf(`{"turn":1,"turnStartedAt":%d,"text":"done"}`, started))
+	if second.Intercepts != 2 {
+		t.Fatalf("forged session fragmentation: second = %+v", second)
 	}
 }
