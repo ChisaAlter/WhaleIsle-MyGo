@@ -116,6 +116,15 @@ type InboxMail struct {
 	Notepad         string               `json:"notepad,omitempty"`
 	WatchContent    string               `json:"watchContent,omitempty"`
 	SilentAllowed   bool                 `json:"silentAllowed,omitempty"`
+	// State is the native drain state machine: "" pending, "notified" (a
+	// relay wake carrying this mail was accepted by the Host), "claimed"
+	// (consumed into a turn at agent/pre-step). The plugin kept this in the
+	// process-local ownership ledger (inbox-drain.js); journaling it adds
+	// crash durability — ReconcileInbox resets notified/claimed to pending
+	// on startup, the same recovery the plugin's restorePendingInbox does.
+	State        string `json:"state,omitempty"`
+	ClaimSession string `json:"claimSession,omitempty"`
+	ClaimTurn    int    `json:"claimTurn,omitempty"`
 }
 
 // GroupHoldStamp is one room hold marker (index.js GroupHoldStampSchema).
@@ -164,13 +173,53 @@ type Item struct {
 	Inbox              []InboxMail               `json:"inbox,omitempty"`
 	ReadInitialized    bool                      `json:"readInitialized"`
 	LastSeenSeq        int                       `json:"lastSeenSeq"`
-	CreatedAt          int64                     `json:"createdAt"`
-	UpdatedAt          int64                     `json:"updatedAt"`
+	// WorkNotes is the durable analog of memory-review.js's process-local
+	// work ring (cap 20): settlement lines the next memory review sees.
+	WorkNotes []string `json:"workNotes,omitempty"`
+	// Activity is the mirrored session-activity state the bridge reports
+	// (profile-ops.js activityFor derives it live in the plugin; the native
+	// owner journals it so bot/activity is pure Go).
+	Activity ActivityMirror `json:"activity,omitempty"`
+	// ObjectiveControl is the user's control intent ("", "started", "paused");
+	// the bridge reconciles the Host goal service to it (objective.js port).
+	ObjectiveControl string          `json:"objectiveControl,omitempty"`
+	ObjectiveMirror  ObjectiveMirror `json:"objectiveMirror,omitempty"`
+	// WakePending marks a user-initiated wake the bridge must issue (task
+	// resume/retry) — tool-driven and settlement wakes execute inline in the
+	// bridge; only seam-originated ones need this journaled handoff. The
+	// bridge's drain poll clears it after the attempt either way, matching
+	// the plugin's one-shot wake semantics.
+	WakePending bool `json:"wakePending,omitempty"`
+	// ReviewTurns is the journaled memory-review cadence counter
+	// (memory-review.js state.turns — process-local in the plugin; journaling
+	// it only survives restarts, never skips a due review).
+	ReviewTurns int   `json:"reviewTurns,omitempty"`
+	CreatedAt   int64 `json:"createdAt"`
+	UpdatedAt   int64 `json:"updatedAt"`
 	// Revision is the native per-item optimistic-concurrency counter,
 	// incremented by every write that touches this item. The plugin's
 	// whole-catalog revision CAS is dropped: this service is the single
 	// in-process owner. UI callers pass ExpectedRevision like captain items.
 	Revision int `json:"revision"`
+}
+
+// ActivityMirror is the journaled per-bot activity state (profile-ops.js
+// activityFor). Seq mirrors the Host session event seq so lastSeenSeq
+// comparisons stay in the same units the plugin used.
+type ActivityMirror struct {
+	Seq       int      `json:"seq,omitempty"`
+	At        int64    `json:"at,omitempty"`
+	Preview   string   `json:"preview,omitempty"`
+	Attention []string `json:"attention,omitempty"`
+}
+
+// ObjectiveMirror is the last bridge-reported Host goal view for the bot
+// (objective.js goalViewFor). It is a mirror, not a truth source: the Host
+// goals service owns the live goal.
+type ObjectiveMirror struct {
+	Phase      string `json:"phase,omitempty"`
+	Activation string `json:"activation,omitempty"`
+	Rounds     int    `json:"rounds,omitempty"`
 }
 
 // Section is one sidebar grouping (index.js SectionSchema).

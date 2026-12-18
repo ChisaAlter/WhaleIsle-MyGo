@@ -94,6 +94,11 @@ func (s *Service) activateNativeBots(service *bots.Service) error {
 		return statErr
 	}
 	service.ActivateMemoryWrites()
+	// Startup reconcile (inbox-drain.js restorePendingInbox): entries stranded
+	// in notified/claimed by a process death return to pending so the next
+	// wake or turn delivers them. Best-effort like the plugin's — a reconcile
+	// failure must not disable the whole native path.
+	_, _ = service.ReconcileInbox()
 	return nil
 }
 
@@ -162,8 +167,9 @@ func (s *Service) DispatchBotsFromHost(ctx context.Context, action, sessionID st
 		}
 		return nil, errors.New(loadErr)
 	}
-	if action == "catalog" {
-		// Sessionless bridge cache feed; see Backend.DispatchBridged.
+	if action == "catalog" || action == "drain/pending" {
+		// Sessionless bridge cache feed and drain-poll listing; see
+		// Backend.DispatchBridged for the scope rationale.
 		return backend.DispatchBridged(ctx, action, "", payload)
 	}
 	item, ok := backend.Service().ItemBySession(sessionID)
