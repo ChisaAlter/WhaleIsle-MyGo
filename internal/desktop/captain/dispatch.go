@@ -130,6 +130,54 @@ func (s *Service) Dispatch(ctx context.Context, action string, payload json.RawM
 			return nil, fail(ErrCodeInvalidArgument, "dispatchId is required")
 		}
 		return s.GetWork(in.DispatchID)
+	case "turn/check":
+		// The turn-end obligation gate. The bridge listener passes the Host
+		// turn identity and the turn's assistant text; obligations come back
+		// for one steered intercept. Read-only for the journal: only the
+		// in-memory interception budget mutates.
+		var in struct {
+			Principal     Principal `json:"principal"`
+			SessionID     string    `json:"sessionId"`
+			Turn          int64     `json:"turn"`
+			TurnStartedAt int64     `json:"turnStartedAt"`
+			Text          string    `json:"text"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		if in.Principal.owner() {
+			return nil, fail(ErrCodeNotOwner, "the control plane never acts as the owner")
+		}
+		if in.Principal.Kind != "bot" || in.Principal.BotID == "" {
+			return nil, fail(ErrCodeNotOwner, "turn checks require a bot principal")
+		}
+		const limitTurnText = 16000
+		if len(in.Text) > limitTurnText {
+			in.Text = in.Text[len(in.Text)-limitTurnText:]
+		}
+		return s.CheckTurnEnding(in.SessionID, in.Turn, in.TurnStartedAt, in.Text, in.Principal.BotID), nil
+	case "decisions/read":
+		// Bots read their own ledger only; a payload botId is never honored —
+		// the derived principal is the scope.
+		var in struct {
+			Principal Principal `json:"principal"`
+			ItemUID   string    `json:"itemUid"`
+			Limit     int       `json:"limit"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		if in.Principal.owner() {
+			return nil, fail(ErrCodeNotOwner, "the control plane never acts as the owner")
+		}
+		if in.Principal.Kind != "bot" || in.Principal.BotID == "" {
+			return nil, fail(ErrCodeNotOwner, "decision reads require a bot principal")
+		}
+		uid := strings.TrimSpace(in.ItemUID)
+		return map[string]any{
+			"botId":     in.Principal.BotID,
+			"decisions": s.ListDecisions(in.Principal.BotID, uid, in.Limit),
+		}, nil
 	}
 	return nil, fmt.Errorf("captain: unknown action %q", action)
 }

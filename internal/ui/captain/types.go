@@ -87,6 +87,16 @@ type Detail struct {
 	Events []Event
 }
 
+// Decision is one ledger row of the overview's 决策记录 section.
+type Decision struct {
+	Actor      string
+	Decision   string
+	Evidence   string
+	Notes      string
+	ItemNumber int // 0 when the row is not item-scoped or the item is gone
+	At         int64
+}
+
 // Snapshot is everything the pane paints for one frame, rebuilt by the app
 // layer whenever the service or the selection changes.
 type Snapshot struct {
@@ -101,6 +111,9 @@ type Snapshot struct {
 	// ExecDetail is the open execution detail with its inspection.
 	Executions []Execution
 	ExecDetail *ExecDetail
+
+	// Decisions is the selected bot's recent ledger rows, newest first.
+	Decisions []Decision
 }
 
 // State is the pane's persistent interaction state, owned by the shell (one

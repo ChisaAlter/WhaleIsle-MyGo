@@ -96,6 +96,16 @@ func (s *Service) Apply(cmd Command, p Principal) (Result, error) {
 		}
 	}
 
+	// Owner decisions journal in the same transaction as the action they
+	// record, so the pre-mutation item snapshot is captured before execute.
+	var pre *Item
+	if p.owner() && cmd.UID != "" {
+		if existing, ok := s.items[strings.TrimSpace(cmd.UID)]; ok {
+			clone := *existing
+			pre = &clone
+		}
+	}
+
 	tx := &itemTx{service: s, now: s.now().UnixMilli(), actor: p}
 	result, err := tx.execute(cmd)
 	if err != nil {
@@ -105,7 +115,11 @@ func (s *Service) Apply(cmd Command, p Principal) (Result, error) {
 		return result, nil
 	}
 
+	decisionRows := ownerDecisionRowsLocked(s, cmd, p, pre, result, tx.now)
 	records := append([]record(nil), tx.records...)
+	for _, row := range decisionRows {
+		records = append(records, decisionRecord(row))
+	}
 	var receipt *storedReceipt
 	if cmd.RequestID != "" {
 		resultJSON, err := json.Marshal(result)
@@ -123,6 +137,9 @@ func (s *Service) Apply(cmd Command, p Principal) (Result, error) {
 	tx.publish()
 	if receipt != nil {
 		s.receipts[receipt.Principal+"\x00"+receipt.RequestID] = *receipt
+	}
+	for _, row := range decisionRows {
+		s.storeDecisionLocked(row)
 	}
 	s.version++
 	s.notifySubsLocked()

@@ -403,10 +403,22 @@ func (s *Service) markWorkMerged(dispatchID string, info *MergedInfo) error {
 	updated := *x
 	updated.Merged = info
 	updated.UpdatedAt = s.now().UnixMilli()
-	if err := s.commit(record{Type: "execution", Execution: &updated}); err != nil {
+	decision := Decision{
+		BotID:      x.BotID,
+		ItemUID:    x.ItemUID,
+		DispatchID: x.DispatchID,
+		Ts:         updated.UpdatedAt,
+		Actor:      "owner",
+		Phase:      "review",
+		Decision:   "merged",
+		Evidence:   clipDecisionText(fmt.Sprintf("branch=%s commit=%s", info.Branch, shortOid(info.CommitOid)), limitDecisionEv),
+	}
+	records := []record{{Type: "execution", Execution: &updated}, decisionRecord(decision)}
+	if err := s.commit(records...); err != nil {
 		return err
 	}
 	s.executions[dispatchID] = &updated
+	s.storeDecisionLocked(decision)
 	s.version++
 	s.notifySubsLocked()
 	return nil
@@ -425,10 +437,22 @@ func (s *Service) markWorkDiscarded(dispatchID string) error {
 	updated := *x
 	updated.Discarded = true
 	updated.UpdatedAt = s.now().UnixMilli()
-	if err := s.commit(record{Type: "execution", Execution: &updated}); err != nil {
+	decision := Decision{
+		BotID:      x.BotID,
+		ItemUID:    x.ItemUID,
+		DispatchID: x.DispatchID,
+		Ts:         updated.UpdatedAt,
+		Actor:      "owner",
+		Phase:      "review",
+		Decision:   "discarded",
+		Evidence:   clipDecisionText("dispatch="+x.DispatchID, limitDecisionEv),
+	}
+	records := []record{{Type: "execution", Execution: &updated}, decisionRecord(decision)}
+	if err := s.commit(records...); err != nil {
 		return err
 	}
 	s.executions[dispatchID] = &updated
+	s.storeDecisionLocked(decision)
 	s.version++
 	s.notifySubsLocked()
 	return nil

@@ -387,3 +387,25 @@ func TestEnglishLocale(t *testing.T) {
 }
 
 func registeredBoth(key string) bool { return i18n.Registered(key) }
+
+func TestOverviewDecisionsSection(t *testing.T) {
+	m, _ := fixtureModel()
+	m.Snapshot.Decisions = []Decision{
+		{Actor: "owner", Decision: "answered", Notes: "go with alpha", ItemNumber: 1, At: testNow - 5*60*1000},
+		{Actor: "worker:wd-1", Decision: "verified", Evidence: "cmd=go test ./... exit=0 ok", ItemNumber: 2, At: testNow - 60*60*1000},
+	}
+	tt := newTester(&m, 380, 900)
+	tt.Frame()
+	for _, label := range []string{"决策记录 2", "你 · 已答复 #1", "go with alpha", "worker:wd-1 · 已验证 #2"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("missing %q in decisions section", label)
+		}
+	}
+	// Empty ledger hides the section entirely.
+	m2, _ := fixtureModel()
+	tt2 := newTester(&m2, 380, 900)
+	tt2.Frame()
+	if _, ok := tt2.Find("决策记录"); ok {
+		t.Fatal("empty ledger must not render the section")
+	}
+}
