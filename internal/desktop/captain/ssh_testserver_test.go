@@ -179,12 +179,27 @@ func (s *sshTestServer) runLine(line string) (string, string, int) {
 			}
 			return stdout.String(), "unsupported printf form", 2
 		}
+		var extraEnv []string
+		if words[0] == "env" {
+			i := 1
+			for i < len(words) && strings.Contains(words[i], "=") {
+				extraEnv = append(extraEnv, words[i])
+				i++
+			}
+			if i >= len(words) {
+				return stdout.String(), "env missing command", 2
+			}
+			words = words[i:]
+		}
 		if cwd != "" {
 			if rel, err := filepath.Rel(s.home[:3], cwd); err == nil && strings.HasPrefix(rel, "..") {
 				_ = rel // cwd may live anywhere; the emulator is permissive
 			}
 		}
 		cmd := exec.Command(words[0], words[1:]...)
+		if len(extraEnv) > 0 {
+			cmd.Env = mergeTestEnv(os.Environ(), extraEnv)
+		}
 		if cwd != "" {
 			if info, err := os.Stat(cwd); err == nil && info.IsDir() {
 				cmd.Dir = cwd
@@ -344,4 +359,27 @@ func scannedLines(t *testing.T, path string) []string {
 
 func sshTestDialOptions() sshremote.DialOptions {
 	return sshremote.DialOptions{TrustOnFirstUse: true, HostKeyMode: sshremote.HostKeyOff}
+}
+
+// mergeTestEnv applies KEY=VAL overrides on top of base, replacing any
+// existing entries with the same key (case-insensitively on Windows-style
+// keys or exact match on POSIX) so cleared variables like GIT_SSH= take effect.
+func mergeTestEnv(base, overrides []string) []string {
+	overrideKeys := make(map[string]struct{}, len(overrides))
+	for _, kv := range overrides {
+		if k, _, ok := strings.Cut(kv, "="); ok {
+			overrideKeys[strings.ToUpper(k)] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(base)+len(overrides))
+	for _, kv := range base {
+		if k, _, ok := strings.Cut(kv, "="); ok {
+			if _, replaced := overrideKeys[strings.ToUpper(k)]; replaced {
+				continue
+			}
+		}
+		out = append(out, kv)
+	}
+	out = append(out, overrides...)
+	return out
 }
