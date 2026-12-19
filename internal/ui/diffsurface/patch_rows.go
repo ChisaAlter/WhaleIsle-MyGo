@@ -465,7 +465,7 @@ func paintHunkHeader(c *ui.Context, text string, index int, st diff.Style, fold 
 				}
 				ui.Text(c, " "+caption).Font("monospace").FontSize(fs).FixedLineHeight(hunkLineH).TextColor(st.Hunk).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			},
-		}).FillWidth().MinHeight(rowH).Padding(0).AlignItems(ui.Start).Tooltip(text)
+		}).FillWidth().MinHeight(rowH).Padding(0).AlignItems(ui.Center).Tooltip(text)
 		if toggle.Clicked() {
 			fold.onToggle(index)
 		}

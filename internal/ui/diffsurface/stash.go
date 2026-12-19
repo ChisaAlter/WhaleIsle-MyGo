@@ -216,49 +216,51 @@ func paintStashSection(c *ui.Context, m Model, fg, muted ui.Color) {
 			if item.Message != "" {
 				summary += " · " + item.Message
 			}
-			ui.Row(c.Key("stash-row-" + item.Ref)).FillWidth().MinWidth(0).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, summary).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Font("monospace").FontSize(fonttheme.InterfaceSize(11)).TextColor(fg).Tooltip(summary)
-				if coss.Button(c, word("查看差异", "View diff"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS, Key: "stash-diff-" + item.Ref}).Shrink(0).Clicked() {
-					w.CancelComparison()
-					w.BaseRef = ""
-					w.CommitRef = ""
-					w.CommitShortHash = ""
-					w.StashRef = item.Ref
-					if m.PathFilter != nil {
-						*m.PathFilter = ""
-					}
-					refreshWithForce(m, true)
-				}
-				if coss.Button(c, word("应用", "Apply"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS, Disabled: w.Operation != nil, Key: "stash-apply-" + item.Ref}).Shrink(0).Clicked() {
-					if !captionAdmitted(m) {
-						return
-					}
-					root, ref := m.WorkspaceRoot, item.Ref
-					beginGitOperation(c, w, word("正在应用暂存…", "Applying stash…"), func(ctx context.Context) gitOperationResult {
-						if _, err := git.ApplyStash(ctx, root, ref, false); err != nil {
-							return gitOperationResult{err: err}
+			ui.Column(c.Key("stash-row-" + item.Ref)).FillWidth().MinWidth(0).Gap(design.Sp(0.5)).Children(func() {
+				ui.Text(c, summary).FillWidth().MinWidth(0).SingleLine().Ellipsis("…").Font("monospace").FontSize(fonttheme.InterfaceSize(11)).TextColor(fg).Tooltip(summary)
+				ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Wrap().AlignItems(ui.Center).Children(func() {
+					if coss.Button(c, word("查看差异", "View diff"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS, Key: "stash-diff-" + item.Ref}).Shrink(0).Clicked() {
+						w.CancelComparison()
+						w.BaseRef = ""
+						w.CommitRef = ""
+						w.CommitShortHash = ""
+						w.StashRef = item.Ref
+						if m.PathFilter != nil {
+							*m.PathFilter = ""
 						}
-						return gitOperationResult{text: word("已应用暂存：", "Applied stash: ") + ref}
-					})
-				}
-				if coss.Button(c, word("弹出", "Pop"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS, Disabled: w.Operation != nil, Key: "stash-pop-" + item.Ref}).Shrink(0).Clicked() {
-					if !captionAdmitted(m) {
-						return
+						refreshWithForce(m, true)
 					}
-					root, ref := m.WorkspaceRoot, item.Ref
-					beginGitOperationWithSuccess(c, w, word("正在弹出暂存…", "Popping stash…"), func(ctx context.Context) gitOperationResult {
-						if _, err := git.ApplyStash(ctx, root, ref, true); err != nil {
-							return gitOperationResult{err: err}
+					if coss.Button(c, word("应用", "Apply"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS, Disabled: w.Operation != nil, Key: "stash-apply-" + item.Ref}).Shrink(0).Clicked() {
+						if !captionAdmitted(m) {
+							return
 						}
-						return gitOperationResult{text: word("已弹出暂存：", "Popped stash: ") + ref}
-					}, func(w *Workbench) {
-						w.reconcileStashRefAfterRemoval(ref)
-					})
-				}
-				if coss.Button(c, word("删除", "Drop"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS, Disabled: w.Operation != nil, Key: "stash-drop-" + item.Ref}).Shrink(0).Clicked() {
-					copyItem := item
-					w.StashDropTarget = &copyItem
-				}
+						root, ref := m.WorkspaceRoot, item.Ref
+						beginGitOperation(c, w, word("正在应用暂存…", "Applying stash…"), func(ctx context.Context) gitOperationResult {
+							if _, err := git.ApplyStash(ctx, root, ref, false); err != nil {
+								return gitOperationResult{err: err}
+							}
+							return gitOperationResult{text: word("已应用暂存：", "Applied stash: ") + ref}
+						})
+					}
+					if coss.Button(c, word("弹出", "Pop"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS, Disabled: w.Operation != nil, Key: "stash-pop-" + item.Ref}).Shrink(0).Clicked() {
+						if !captionAdmitted(m) {
+							return
+						}
+						root, ref := m.WorkspaceRoot, item.Ref
+						beginGitOperationWithSuccess(c, w, word("正在弹出暂存…", "Popping stash…"), func(ctx context.Context) gitOperationResult {
+							if _, err := git.ApplyStash(ctx, root, ref, true); err != nil {
+								return gitOperationResult{err: err}
+							}
+							return gitOperationResult{text: word("已弹出暂存：", "Popped stash: ") + ref}
+						}, func(w *Workbench) {
+							w.reconcileStashRefAfterRemoval(ref)
+						})
+					}
+					if coss.Button(c, word("删除", "Drop"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS, Disabled: w.Operation != nil, Key: "stash-drop-" + item.Ref}).Shrink(0).Clicked() {
+						copyItem := item
+						w.StashDropTarget = &copyItem
+					}
+				})
 			})
 		}
 	})

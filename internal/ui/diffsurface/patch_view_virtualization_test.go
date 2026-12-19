@@ -469,9 +469,13 @@ func TestPatchViewToggleWrapOnNarrowFileRemeasuresVisibleAndScrolledRows(t *test
 	defer w.ClosePane()
 
 	m := Model{WorkspaceRoot: root, Workbench: w, Text: &patch}
+	// Keep width at 420 so unwrapped rows fit while Split+Wrap wraps, and use
+	// height 520 so the narrow two-tier file header and workbench controls leave
+	// unclipped room for r0/r1 across Linux and Windows font metrics (40 wrapped
+	// rows still extend well beyond 520px and require ScrollToEnd for r38/r39).
 	tt := ui.NewTester(func(c *ui.Context) {
 		View(c, m)
-	}, 420, 320)
+	}, 420, 520)
 	tt.Frame()
 
 	// Toggle Wrap on via the toolbar button (calls bumpLayout).

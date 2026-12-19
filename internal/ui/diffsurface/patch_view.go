@@ -458,6 +458,7 @@ func paintVirtualizedPatchList(c *ui.Context, m Model, view *patchViewState, sou
 	textRows := func(i int) []string { return patchSelectableParagraphs(items[i]) }
 	view.draftReference.bind(m)
 	paintDraftReferenceStatus(c, &view.draftReference)
+	inv := c.Services().Invalidate
 	if view.Wrap {
 		ui.List(c, view.ensureList(), len(items)).
 			ItemKey(func(i int) any { return items[i].key }).
@@ -467,6 +468,15 @@ func paintVirtualizedPatchList(c *ui.Context, m Model, view *patchViewState, sou
 			Gap(0).
 			Padding(design.Sp(2), design.Sp(3), design.Sp(4), design.Sp(3)).
 			Selectable().
+			ObserveLayout(func(box ui.Rect) {
+				if box.W > 0 && box.W != view.viewportW {
+					view.viewportW = box.W
+					view.bumpLayout()
+					if inv != nil {
+						inv()
+					}
+				}
+			}).
 			Rows(func(row ui.ListRow) {
 				paintPatchListItem(row.Context, m, view, items[row.Index], st, 0)
 			})
@@ -475,10 +485,10 @@ func paintVirtualizedPatchList(c *ui.Context, m Model, view *patchViewState, sou
 	}
 	listW := max(view.viewportW, maxRowW+24)
 	rowMinW := max(listW-24, 0)
-	inv := c.Services().Invalidate
 	ui.ScrollHorizontal(c).Fill().MinHeight(0).ObserveLayout(func(box ui.Rect) {
 		if box.W > 0 && box.W != view.viewportW {
 			view.viewportW = box.W
+			view.bumpLayout()
 			if inv != nil {
 				inv()
 			}
@@ -604,17 +614,7 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 		if title == "" {
 			title = word("差异内容", "Diff contents")
 		}
-		header := ui.Row(c).MinWidth(0).Gap(design.Sp(1.5)).Padding(topPad, 0, 0, 0).AlignItems(ui.Center).Unselectable().Label(word("差异文件 ", "Diff file ") + title)
-		if !view.Wrap && view.viewportW > 24 {
-			header.Width(view.viewportW - 24)
-		} else {
-			header.FillWidth()
-		}
-		if view.navActive && view.navLayoutSeq == view.layoutSeq && view.navKey == item.key {
-			ring := true
-			coss.ApplyFocusRing(c, header, coss.FocusRingOptions{Radius: design.RadiusXS, Inset: true, Visible: &ring})
-		}
-		header.Children(func() {
+		paintHead := func() {
 			head := coss.Button(c, "", coss.ButtonOptions{
 				Variant:        coss.ButtonGhost,
 				Size:           coss.ButtonXS,
@@ -630,7 +630,8 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 					m.Workbench.Status = errcopy.Sentence(err)
 				}
 			}
-			paintPatchFileActions(c, m, f.Path)
+		}
+		paintToggle := func() {
 			fold := i18n.T(i18n.KeySurfacesDiffExpandAll)
 			if open {
 				fold = i18n.T(i18n.KeySurfacesDiffCollapseAll)
@@ -653,7 +654,46 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 				view.Closed[f.Path] = open
 				view.bumpLayout()
 			}
-		})
+		}
+		applyNavRing := func(el ui.Element) {
+			if view.navActive && view.navLayoutSeq == view.layoutSeq && view.navKey == item.key {
+				ring := true
+				coss.ApplyFocusRing(c, el, coss.FocusRingOptions{Radius: design.RadiusXS, Inset: true, Visible: &ring})
+			}
+		}
+		if patchFileHeaderUsesTwoTier(view) {
+			header := ui.Column(c).MinWidth(0).Gap(design.Sp(1)).Padding(topPad, 0, 0, 0).Unselectable().Label(word("差异文件 ", "Diff file ") + title)
+			if !view.Wrap && view.viewportW > 24 {
+				header.Width(view.viewportW - 24)
+			} else {
+				header.FillWidth()
+			}
+			applyNavRing(header)
+			header.Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
+					paintHead()
+					paintToggle()
+				})
+				if hasPatchFileActions(m, f.Path) {
+					ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Wrap().AlignItems(ui.Center).Children(func() {
+						paintPatchFileActions(c, m, f.Path)
+					})
+				}
+			})
+		} else {
+			header := ui.Row(c).MinWidth(0).Gap(design.Sp(1.5)).Padding(topPad, 0, 0, 0).AlignItems(ui.Center).Unselectable().Label(word("差异文件 ", "Diff file ") + title)
+			if !view.Wrap && view.viewportW > 24 {
+				header.Width(view.viewportW - 24)
+			} else {
+				header.FillWidth()
+			}
+			applyNavRing(header)
+			header.Children(func() {
+				paintHead()
+				paintPatchFileActions(c, m, f.Path)
+				paintToggle()
+			})
+		}
 
 	case patchItemSplitHeader:
 		minWidth := float32(0)
@@ -671,7 +711,7 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			collapsed: view.foldedHunks(fPath),
 			onToggle:  func(index int) { view.toggleHunk(fPath, index) },
 		}
-		hunkRow := ui.Row(c).MinWidth(0).Margin(design.Sp(2), 0, 0, diffHunksIndent).Gap(design.Sp(1)).AlignItems(ui.Center).Unselectable().Label(word("差异区块标题", "Diff hunk header"))
+		hunkRow := ui.Column(c).MinWidth(0).Margin(design.Sp(2), 0, 0, diffHunksIndent).Gap(design.Sp(0.5)).Unselectable().Label(word("差异区块标题", "Diff hunk header"))
 		if !view.Wrap && view.viewportW > 24+diffHunksIndent {
 			hunkRow.Width(view.viewportW - 24 - diffHunksIndent)
 		} else {
@@ -682,9 +722,7 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			coss.ApplyFocusRing(c, hunkRow, coss.FocusRingOptions{Radius: design.RadiusXS, Inset: true, Visible: &ring})
 		}
 		hunkRow.Children(func() {
-			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-				paintHunkHeader(c, item.line.Text, item.hunk, st, fold)
-			})
+			paintHunkHeader(c, item.line.Text, item.hunk, st, fold)
 			hunkHeaderActions(c, m, item)
 		})
 
@@ -746,6 +784,30 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			paintSplitCell(c, r.New, r.NewNumber, view.Wrap, minWidth, st, patchReferenceControl(c, m, view, item, splitDraftLine(r.New, r.NewNumber, false)), newJump)
 		})
 	}
+}
+
+func patchFileHeaderUsesTwoTier(view *patchViewState) bool {
+	if view == nil || view.viewportW <= 0 {
+		return true
+	}
+	scale := fonttheme.InterfaceSize(12) / 12
+	if scale < 1 {
+		scale = 1
+	}
+	return view.viewportW < 520*scale
+}
+
+func hasPatchFileActions(m Model, path string) bool {
+	w := m.Workbench
+	if w == nil || w.isReadOnlyDiffScope() || !safePatchPath(path) {
+		return false
+	}
+	for _, change := range w.Changes {
+		if change.Path == path {
+			return change.Unstaged() || change.Staged()
+		}
+	}
+	return false
 }
 
 // Staging belongs to the file being reviewed, not a context-only action on a
