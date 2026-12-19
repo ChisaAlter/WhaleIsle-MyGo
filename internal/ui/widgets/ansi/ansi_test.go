@@ -75,32 +75,88 @@ func TestAdaptiveBlueCyanContrastOnLightAndDarkDesignTokens(t *testing.T) {
 	} {
 		t.Run(scheme.name, func(t *testing.T) {
 			tok := design.Resolve(scheme.scheme, ui.Color{}, ui.Color{})
-			p := Palette{
-				Primary:    tok.CodeForeground,
-				Tertiary:   tok.MutedForeground,
-				Background: tok.Code,
-				DimBase:    tok.CodeForeground,
-				Business:   tok.Primary,
-				BrightBlue: tok.InfoForeground,
-				Cyan:       tok.InfoForeground,
-				BrightCyan: tok.Info,
+			magenta, brightMagenta := design.TW.Fuchsia700, design.TW.Fuchsia800
+			if tok.IsDark() {
+				magenta, brightMagenta = design.TW.Fuchsia400, design.TW.Fuchsia300
 			}
-			for _, tc := range []struct {
+			surfaces := []struct {
+				name    string
+				bg      ui.Color
+				primary ui.Color
+			}{
+				{name: "code", bg: tok.Code, primary: tok.CodeForeground},
+				{name: "muted", bg: tok.Muted, primary: tok.Foreground},
+			}
+			cases := []struct {
 				name string
 				raw  string
 			}{
+				{name: "sgr5_magenta", raw: "\x1b[35mmagenta\x1b[0m"},
 				{name: "sgr6_cyan", raw: "\x1b[36mcyan\x1b[0m"},
+				{name: "sgr7_white", raw: "\x1b[37mwhite\x1b[0m"},
 				{name: "sgr12_bright_blue", raw: "\x1b[94mblue\x1b[0m"},
+				{name: "sgr13_bright_magenta", raw: "\x1b[95mbright-magenta\x1b[0m"},
 				{name: "sgr14_bright_cyan", raw: "\x1b[96mbright-cyan\x1b[0m"},
-			} {
-				spans := Parse(tc.raw, p)[0]
-				if len(spans) != 1 {
-					t.Fatalf("%s: expected 1 span, got %+v", tc.name, spans)
+			}
+			for _, surface := range surfaces {
+				effBG := effectiveANSIBackground(surface.bg, surface.primary)
+				p := Palette{
+					Primary:       surface.primary,
+					Tertiary:      tok.MutedForeground,
+					Background:    surface.bg,
+					DimBase:       surface.primary,
+					Business:      tok.Primary,
+					BrightBlue:    tok.InfoForeground,
+					Cyan:          tok.InfoForeground,
+					BrightCyan:    tok.Info,
+					Magenta:       magenta,
+					BrightMagenta: brightMagenta,
 				}
-				ratio := design.Contrast(spans[0].Color, tok.Code)
-				if ratio < 4.5 {
-					t.Fatalf("%s on %s background %+v: fg=%+v contrast=%.2f < 4.5", tc.name, scheme.name, tok.Code, spans[0].Color, ratio)
+				for _, tc := range cases {
+					spans := Parse(tc.raw, p)[0]
+					if len(spans) != 1 {
+						t.Fatalf("%s on %s/%s: expected 1 span, got %+v", tc.name, scheme.name, surface.name, spans)
+					}
+					if tc.name == "sgr7_white" && spans[0].Color != surface.primary {
+						t.Fatalf("%s on %s/%s: got fg=%+v want primary=%+v", tc.name, scheme.name, surface.name, spans[0].Color, surface.primary)
+					}
+					ratio := design.Contrast(spans[0].Color, effBG)
+					if ratio < 4.5 {
+						t.Fatalf("%s on %s/%s background %+v (eff=%+v): fg=%+v contrast=%.2f < 4.5", tc.name, scheme.name, surface.name, surface.bg, effBG, spans[0].Color, ratio)
+					}
 				}
+
+				// Fallback when caller omits Magenta and BrightMagenta tokens.
+				fallbackPalette := p
+				fallbackPalette.Magenta = ui.Color{}
+				fallbackPalette.BrightMagenta = ui.Color{}
+				for _, tc := range []struct {
+					name string
+					raw  string
+				}{
+					{name: "fallback_sgr5_magenta", raw: "\x1b[35mmagenta\x1b[0m"},
+					{name: "fallback_sgr13_bright_magenta", raw: "\x1b[95mbright-magenta\x1b[0m"},
+				} {
+					spans := Parse(tc.raw, fallbackPalette)[0]
+					if len(spans) != 1 || spans[0].Color.A == 0 {
+						t.Fatalf("%s on %s/%s: expected opaque fallback span, got %+v", tc.name, scheme.name, surface.name, spans)
+					}
+					ratio := design.Contrast(spans[0].Color, effBG)
+					if ratio < 4.5 {
+						t.Fatalf("%s on %s/%s background %+v (eff=%+v): fg=%+v contrast=%.2f < 4.5", tc.name, scheme.name, surface.name, surface.bg, effBG, spans[0].Color, ratio)
+					}
+				}
+			}
+
+			// Explicit background pair preserves literal VGA ANSI colors.
+			pair := Parse("\x1b[35;47mpair\x1b[0m", Palette{
+				Primary:       tok.CodeForeground,
+				Background:    tok.Code,
+				Magenta:       magenta,
+				BrightMagenta: brightMagenta,
+			})[0]
+			if len(pair) != 1 || pair[0].Color != design.ANSIBasicPalette[5] || pair[0].Background != design.ANSIBasicPalette[7] {
+				t.Fatalf("explicit background pair on %s = %+v, want fg=%+v bg=%+v", scheme.name, pair, design.ANSIBasicPalette[5], design.ANSIBasicPalette[7])
 			}
 		})
 	}
