@@ -33,13 +33,14 @@ const (
 	officeHostVersion     = "0.2.2-rc.5"
 	envOfficeVerifyStrict = "WHALEISLE_OFFICE_VERIFY_STRICT"
 
-	officeTreeMaxEntries     = 150_000
-	officeHashMaxWorkers     = 4
-	officeHashChunkSize      = 512 * 1024
-	officeHashSmallFileLimit = 64 * 1024
-	officeHashMemoryBudget   = 16 << 20
-	officeHashWindowSize     = 32
-	officeTreeDiskCacheMax   = 16
+	officeTreeMaxEntries             = 150_000
+	officeHashMaxWorkers             = 4
+	officeHashChunkSize              = 512 * 1024
+	officeHashSmallFileLimit         = 64 * 1024
+	officeHashMemoryBudget           = 16 << 20
+	officeHashWindowSize             = 32
+	officeTreeDiskCacheMax           = 16
+	officeTreeDiskCacheSchemaVersion = 2
 )
 
 // Set only by the release build from the independently approved carrier hash.
@@ -222,30 +223,127 @@ type officeTreeScan struct {
 	totalBytes     int64
 }
 
+type officeAnchorStamp struct {
+	Size      int64 `json:"size"`
+	MtimeNano int64 `json:"mtimeNano"`
+}
+
+type officeAnchorFingerprint struct {
+	ReceiptSHA256   string            `json:"receiptSHA256"`
+	ManifestSHA256  string            `json:"manifestSHA256"`
+	Receipt         officeAnchorStamp `json:"receipt"`
+	Manifest        officeAnchorStamp `json:"manifest"`
+	PayloadDir      officeAnchorStamp `json:"payloadDir"`
+	PayloadRootHash string            `json:"payloadRootHash"`
+	NodeExe         officeAnchorStamp `json:"nodeExe"`
+	PythonExe       officeAnchorStamp `json:"pythonExe"`
+	NodeModulesDir  officeAnchorStamp `json:"nodeModulesDir"`
+	SitePackagesDir officeAnchorStamp `json:"sitePackagesDir"`
+	HasPnpm         bool              `json:"hasPnpm"`
+	PnpmMjs         officeAnchorStamp `json:"pnpmMjs"`
+}
+
+func statOfficeRegularAnchor(path string, requireNonEmpty bool) (officeAnchorStamp, bool) {
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() {
+		return officeAnchorStamp{}, false
+	}
+	if requireNonEmpty && st.Size() <= 0 {
+		return officeAnchorStamp{}, false
+	}
+	return officeAnchorStamp{Size: st.Size(), MtimeNano: st.ModTime().UnixNano()}, true
+}
+
+func statOfficeDirAnchor(path string) (officeAnchorStamp, bool) {
+	st, err := os.Lstat(path)
+	if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+		return officeAnchorStamp{}, false
+	}
+	return officeAnchorStamp{Size: st.Size(), MtimeNano: st.ModTime().UnixNano()}, true
+}
+
+// collectOfficeAnchorFingerprint captures a fixed-size O(1) metadata fingerprint
+// of the critical carrier anchors so L1/L2 warm starts do not walk the entire
+// primary-runtime tree before launching the Host.
+func collectOfficeAnchorFingerprint(receiptPath, payload, receiptSHA256, manifestSHA256 string, hasPnpm bool) (officeAnchorFingerprint, bool) {
+	fp := officeAnchorFingerprint{
+		ReceiptSHA256:  receiptSHA256,
+		ManifestSHA256: manifestSHA256,
+		HasPnpm:        hasPnpm,
+	}
+	var ok bool
+	if fp.Receipt, ok = statOfficeRegularAnchor(receiptPath, true); !ok {
+		return officeAnchorFingerprint{}, false
+	}
+	if fp.Manifest, ok = statOfficeRegularAnchor(filepath.Join(payload, "runtime.json"), true); !ok {
+		return officeAnchorFingerprint{}, false
+	}
+	if fp.PayloadDir, ok = statOfficeDirAnchor(payload); !ok {
+		return officeAnchorFingerprint{}, false
+	}
+	rootEntries, err := os.ReadDir(payload)
+	if err != nil {
+		return officeAnchorFingerprint{}, false
+	}
+	rootHash := sha256.New()
+	for _, entry := range rootEntries {
+		_, _ = io.WriteString(rootHash, entry.Name())
+		_, _ = rootHash.Write([]byte{0})
+	}
+	fp.PayloadRootHash = hex.EncodeToString(rootHash.Sum(nil))
+	if fp.NodeExe, ok = statOfficeRegularAnchor(filepath.Join(payload, "dependencies", "node", "bin", "node.exe"), true); !ok {
+		return officeAnchorFingerprint{}, false
+	}
+	if fp.PythonExe, ok = statOfficeRegularAnchor(filepath.Join(payload, "dependencies", "python", "python.exe"), true); !ok {
+		return officeAnchorFingerprint{}, false
+	}
+	if fp.NodeModulesDir, ok = statOfficeDirAnchor(filepath.Join(payload, "dependencies", "node", "node_modules")); !ok {
+		return officeAnchorFingerprint{}, false
+	}
+	if fp.SitePackagesDir, ok = statOfficeDirAnchor(filepath.Join(payload, "dependencies", "python", "Lib", "site-packages")); !ok {
+		return officeAnchorFingerprint{}, false
+	}
+	if hasPnpm {
+		if fp.PnpmMjs, ok = statOfficeRegularAnchor(filepath.Join(payload, "dependencies", "pnpm", "bin", "pnpm.mjs"), true); !ok {
+			return officeAnchorFingerprint{}, false
+		}
+	}
+	return fp, true
+}
+
 type verifiedOfficeRuntimeEntry struct {
 	receiptRaw     string
 	manifestRaw    string
+	anchors        officeAnchorFingerprint
 	treeMetaDigest string
 	entryCount     int
 	totalBytes     int64
 	assets         string
 }
 
-// persistedOfficeTreeEntry records a full-tree SHA-256 verification under the
-// (size, mtime) trust model established by session_runtime.go.
+// persistedOfficeTreeEntry records a full-tree SHA-256 verification together
+// with the O(1) critical-anchor fingerprint and full-tree metadata summary.
 //
-// Trust boundary: if a local attacker has write access to both the installation
-// directory and the user data directory and forges the original mtime and size
-// after mutating payload bytes, detection relies on OS directory ACLs or
-// WHALEISLE_OFFICE_VERIFY_STRICT=1 (which bypasses both L1 and L2 caches and
-// hashes every file byte unconditionally).
+// Trust boundary: on non-strict warm starts (L1/L2 fast path), critical anchors
+// (office-payload.json, runtime.json, primary-runtime root, node.exe,
+// python.exe, node_modules, site-packages, and declared pnpm.mjs) are checked
+// synchronously before Host launch, whereas single-file tampering inside deep
+// subdirectories is shifted from synchronous pre-launch blocking to a
+// non-blocking background full-tree metadata audit that invalidates L1 and L2
+// caches so the next start performs synchronous full re-verification. For high-
+// security environments requiring synchronous full-tree tamper interception on
+// every start, rely on OS directory ACLs or set WHALEISLE_OFFICE_VERIFY_STRICT=1
+// (which bypasses L1, L2, and O(1) anchor fast paths and hashes every file byte
+// unconditionally).
 type persistedOfficeTreeEntry struct {
-	TrustedTree    string `json:"trustedTree"`
-	PayloadPath    string `json:"payloadPath"`
-	ReceiptSHA256  string `json:"receiptSHA256"`
-	TreeMetaDigest string `json:"treeMetaDigest"`
-	EntryCount     int    `json:"entryCount"`
-	TotalBytes     int64  `json:"totalBytes"`
+	SchemaVersion  int                     `json:"schemaVersion"`
+	TrustedTree    string                  `json:"trustedTree"`
+	PayloadPath    string                  `json:"payloadPath"`
+	ReceiptSHA256  string                  `json:"receiptSHA256"`
+	TreeMetaDigest string                  `json:"treeMetaDigest"`
+	EntryCount     int                     `json:"entryCount"`
+	TotalBytes     int64                   `json:"totalBytes"`
+	Anchors        officeAnchorFingerprint `json:"anchors"`
 }
 
 var (
@@ -254,6 +352,10 @@ var (
 	officeTreeDiskMu      sync.Mutex
 	officeTreeDiskPath    string
 	officeTreeDiskEntries map[string]persistedOfficeTreeEntry
+
+	officeBgAuditMu        sync.Mutex
+	officeBgAuditScheduled = map[string]bool{}
+	officeBgAuditWG        sync.WaitGroup
 
 	// Test hook invoked whenever full-tree byte hashing executes.
 	onOfficeTreeHashCall atomic.Pointer[func(string)]
@@ -265,6 +367,10 @@ var (
 		},
 	}
 )
+
+func waitOfficeBackgroundAudits() {
+	officeBgAuditWG.Wait()
+}
 
 func officeVerifyStrict() bool {
 	v := strings.TrimSpace(os.Getenv(envOfficeVerifyStrict))
@@ -285,40 +391,48 @@ func officeTreeDiskKey(payloadPath, trustedTree string) string {
 	return filepath.Clean(payloadPath) + "\x00" + trustedTree
 }
 
-func lookupOfficeTreeDiskCache(payloadPath, trustedTree, receiptSHA256 string, scan officeTreeScan) bool {
+func loadOfficeTreeDiskCacheLocked(cachePath string) {
+	if officeTreeDiskPath == cachePath {
+		return
+	}
+	officeTreeDiskPath = cachePath
+	officeTreeDiskEntries = map[string]persistedOfficeTreeEntry{}
+	if raw, err := os.ReadFile(cachePath); err == nil {
+		var parsed map[string]persistedOfficeTreeEntry
+		if json.Unmarshal(raw, &parsed) == nil && parsed != nil {
+			officeTreeDiskEntries = parsed
+		}
+	}
+}
+
+func lookupOfficeTreeDiskCache(payloadPath, trustedTree string, anchors officeAnchorFingerprint) (persistedOfficeTreeEntry, string, bool) {
 	_, cachePath := officeTreeDiskCacheFile()
 	if cachePath == "" {
-		return false
+		return persistedOfficeTreeEntry{}, "", false
 	}
 	cleanPayload := filepath.Clean(payloadPath)
 	key := officeTreeDiskKey(cleanPayload, trustedTree)
 	officeTreeDiskMu.Lock()
 	defer officeTreeDiskMu.Unlock()
-	if officeTreeDiskPath != cachePath {
-		officeTreeDiskPath = cachePath
-		officeTreeDiskEntries = map[string]persistedOfficeTreeEntry{}
-		if raw, err := os.ReadFile(cachePath); err == nil {
-			var parsed map[string]persistedOfficeTreeEntry
-			if json.Unmarshal(raw, &parsed) == nil && parsed != nil {
-				officeTreeDiskEntries = parsed
-			}
-		}
-	}
+	loadOfficeTreeDiskCacheLocked(cachePath)
 	entry, ok := officeTreeDiskEntries[key]
 	if !ok {
-		return false
+		return persistedOfficeTreeEntry{}, "", false
 	}
-	return entry.TrustedTree == trustedTree &&
-		entry.PayloadPath == cleanPayload &&
-		entry.ReceiptSHA256 == receiptSHA256 &&
-		entry.TreeMetaDigest == scan.treeMetaDigest &&
-		entry.EntryCount == scan.entryCount &&
-		entry.TotalBytes == scan.totalBytes
+	if entry.SchemaVersion != officeTreeDiskCacheSchemaVersion ||
+		entry.TrustedTree != trustedTree ||
+		entry.PayloadPath != cleanPayload ||
+		entry.ReceiptSHA256 != anchors.ReceiptSHA256 ||
+		entry.TreeMetaDigest == "" ||
+		entry.Anchors != anchors {
+		return persistedOfficeTreeEntry{}, "", false
+	}
+	return entry, cachePath, true
 }
 
-func saveOfficeTreeDiskCache(payloadPath, trustedTree, receiptSHA256 string, scan officeTreeScan) {
+func saveOfficeTreeDiskCache(payloadPath, trustedTree string, scan officeTreeScan, anchors officeAnchorFingerprint) {
 	userData, cachePath := officeTreeDiskCacheFile()
-	if cachePath == "" || trustedTree == "" || receiptSHA256 == "" || scan.treeMetaDigest == "" {
+	if cachePath == "" || trustedTree == "" || anchors.ReceiptSHA256 == "" || scan.treeMetaDigest == "" {
 		return
 	}
 	// Never create UserDataDir during preflight before desktop initialization.
@@ -330,26 +444,19 @@ func saveOfficeTreeDiskCache(payloadPath, trustedTree, receiptSHA256 string, sca
 	key := officeTreeDiskKey(cleanPayload, trustedTree)
 	officeTreeDiskMu.Lock()
 	defer officeTreeDiskMu.Unlock()
-	if officeTreeDiskPath != cachePath {
-		officeTreeDiskPath = cachePath
-		officeTreeDiskEntries = map[string]persistedOfficeTreeEntry{}
-		if raw, err := os.ReadFile(cachePath); err == nil {
-			var parsed map[string]persistedOfficeTreeEntry
-			if json.Unmarshal(raw, &parsed) == nil && parsed != nil {
-				officeTreeDiskEntries = parsed
-			}
-		}
-	}
+	loadOfficeTreeDiskCacheLocked(cachePath)
 	if len(officeTreeDiskEntries) >= officeTreeDiskCacheMax {
 		clear(officeTreeDiskEntries)
 	}
 	officeTreeDiskEntries[key] = persistedOfficeTreeEntry{
+		SchemaVersion:  officeTreeDiskCacheSchemaVersion,
 		TrustedTree:    trustedTree,
 		PayloadPath:    cleanPayload,
-		ReceiptSHA256:  receiptSHA256,
+		ReceiptSHA256:  anchors.ReceiptSHA256,
 		TreeMetaDigest: scan.treeMetaDigest,
 		EntryCount:     scan.entryCount,
 		TotalBytes:     scan.totalBytes,
+		Anchors:        anchors,
 	}
 	encoded, err := json.Marshal(officeTreeDiskEntries)
 	if err != nil {
@@ -359,6 +466,78 @@ func saveOfficeTreeDiskCache(payloadPath, trustedTree, receiptSHA256 string, sca
 		return
 	}
 	_ = writeFileAtomic(cachePath, encoded, 0o600)
+}
+
+func deleteOfficeTreeDiskCache(cachePath, payloadPath, trustedTree, expectedMetaDigest string) {
+	if cachePath == "" {
+		return
+	}
+	cleanPayload := filepath.Clean(payloadPath)
+	key := officeTreeDiskKey(cleanPayload, trustedTree)
+	officeTreeDiskMu.Lock()
+	defer officeTreeDiskMu.Unlock()
+	loadOfficeTreeDiskCacheLocked(cachePath)
+	cur, ok := officeTreeDiskEntries[key]
+	if !ok || (expectedMetaDigest != "" && cur.TreeMetaDigest != expectedMetaDigest) {
+		return
+	}
+	delete(officeTreeDiskEntries, key)
+	encoded, err := json.Marshal(officeTreeDiskEntries)
+	if err != nil {
+		return
+	}
+	if st, err := os.Stat(filepath.Dir(cachePath)); err != nil || !st.IsDir() {
+		return
+	}
+	_ = writeFileAtomic(cachePath, encoded, 0o600)
+}
+
+func scheduleOfficeTreeBackgroundAudit(l1Key, cachePath, payload, trustedTree string, expected persistedOfficeTreeEntry) {
+	auditKey := l1Key + "\x00" + expected.TreeMetaDigest
+	officeBgAuditMu.Lock()
+	if officeBgAuditScheduled[auditKey] {
+		officeBgAuditMu.Unlock()
+		return
+	}
+	officeBgAuditScheduled[auditKey] = true
+	officeBgAuditWG.Add(1)
+	officeBgAuditMu.Unlock()
+
+	go func() {
+		defer officeBgAuditWG.Done()
+		endAudit := startuptrace.BeginWithDetail("runtime.verify.office.bg_audit")
+		status := "ok"
+		defer func() {
+			endAudit("status=" + status)
+		}()
+
+		invalidate := func() {
+			status = "invalidated"
+			if cur, ok := verifiedOfficeRuntimeCache.Load(l1Key); ok {
+				if entry, ok := cur.(verifiedOfficeRuntimeEntry); ok && entry.treeMetaDigest == expected.TreeMetaDigest {
+					verifiedOfficeRuntimeCache.Delete(l1Key)
+				}
+			}
+			deleteOfficeTreeDiskCache(cachePath, payload, trustedTree, expected.TreeMetaDigest)
+			officeBgAuditMu.Lock()
+			delete(officeBgAuditScheduled, auditKey)
+			officeBgAuditMu.Unlock()
+		}
+
+		r, err := openOfficeTreeRoot(payload)
+		if err != nil {
+			invalidate()
+			return
+		}
+		defer r.Close()
+		scan, err := scanOfficeTreeRoot(r)
+		if err != nil ||
+			scan.treeMetaDigest != expected.TreeMetaDigest ||
+			scan.entryCount != expected.EntryCount ||
+			scan.totalBytes != expected.TotalBytes {
+			invalidate()
+		}
+	}()
 }
 
 func openOfficeTreeRoot(source string) (*os.Root, error) {
@@ -515,7 +694,7 @@ func readOfficeTreeFile(ctx context.Context, r *os.Root, job officeHashJob, budg
 	}
 	defer file.Close()
 	actual, err := file.Stat()
-	if err != nil || !os.SameFile(job.file.info, actual) || actual.Size() != job.file.size {
+	if err != nil || !os.SameFile(job.file.info, actual) || actual.Size() != job.file.size || actual.ModTime().UnixNano() != job.file.mtimeNano {
 		setErr(errors.New("Office payload changed during verification"))
 		return
 	}
@@ -821,42 +1000,62 @@ func inspectOfficeRuntime(o PrepareOptions) (source, assets string, err error) {
 	var manifest officeManifest
 	manifestRaw, manifestErr := officeReadSmall(filepath.Join(payload, "runtime.json"), &manifest)
 	manifestSum := sha256.Sum256(manifestRaw)
-
-	r, err := openOfficeTreeRoot(payload)
-	if err != nil {
-		return "", "", errors.New("Office runtime: payload differs from the verified build receipt; use the exact candidate package")
-	}
-	defer r.Close()
-
-	endTreeStat := startuptrace.Begin("runtime.verify.office.tree_stat")
-	beforeScan, scanErr := scanOfficeTreeRoot(r)
-	endTreeStat()
-	if scanErr != nil {
-		return "", "", errors.New("Office runtime: payload differs from the verified build receipt; use the exact candidate package")
-	}
+	manifestSHA256 := hex.EncodeToString(manifestSum[:])
 
 	strict := officeVerifyStrict()
 	l1Key := filepath.Clean(parent) + "\x00" + filepath.Clean(o.VendorDir) + "\x00" + filepath.Clean(o.HarnessRoot) + "\x00" + trustedTree
-	if !strict && manifestErr == nil && hex.EncodeToString(manifestSum[:]) == receipt.RuntimeManifestSHA256 {
-		if cached, ok := verifiedOfficeRuntimeCache.Load(l1Key); ok {
-			if prior, ok := cached.(verifiedOfficeRuntimeEntry); ok &&
-				prior.receiptRaw == string(receiptRaw) &&
-				prior.manifestRaw == string(manifestRaw) &&
-				prior.treeMetaDigest == beforeScan.treeMetaDigest &&
-				prior.entryCount == beforeScan.entryCount &&
-				prior.totalBytes == beforeScan.totalBytes &&
-				prior.assets != "" {
-				cacheState = "memory"
-				return payload, prior.assets, nil
+
+	var (
+		beforeAnchors    officeAnchorFingerprint
+		hasBeforeAnchors bool
+		diskHit          bool
+		diskEntry        persistedOfficeTreeEntry
+		diskCachePath    string
+		beforeScan       officeTreeScan
+	)
+
+	if !strict && manifestErr == nil && manifestSHA256 == receipt.RuntimeManifestSHA256 {
+		endAnchorStat := startuptrace.Begin("runtime.verify.office.anchor_stat")
+		beforeAnchors, hasBeforeAnchors = collectOfficeAnchorFingerprint(receiptPath, payload, receiptSHA256, manifestSHA256, manifest.Pnpm != "")
+		endAnchorStat()
+		if hasBeforeAnchors {
+			if cached, ok := verifiedOfficeRuntimeCache.Load(l1Key); ok {
+				if prior, ok := cached.(verifiedOfficeRuntimeEntry); ok &&
+					prior.receiptRaw == string(receiptRaw) &&
+					prior.manifestRaw == string(manifestRaw) &&
+					prior.anchors == beforeAnchors &&
+					prior.assets != "" {
+					cacheState = "memory"
+					return payload, prior.assets, nil
+				}
+			}
+			if entry, cachePath, ok := lookupOfficeTreeDiskCache(payload, trustedTree, beforeAnchors); ok {
+				diskHit = true
+				diskEntry = entry
+				diskCachePath = cachePath
+				cacheState = "disk"
 			}
 		}
 	}
 
-	diskHit := false
-	if !strict && lookupOfficeTreeDiskCache(payload, trustedTree, receiptSHA256, beforeScan) {
-		diskHit = true
-		cacheState = "disk"
-	} else {
+	if !diskHit {
+		if strict && manifestErr == nil && manifestSHA256 == receipt.RuntimeManifestSHA256 {
+			beforeAnchors, hasBeforeAnchors = collectOfficeAnchorFingerprint(receiptPath, payload, receiptSHA256, manifestSHA256, manifest.Pnpm != "")
+		}
+		r, err := openOfficeTreeRoot(payload)
+		if err != nil {
+			return "", "", errors.New("Office runtime: payload differs from the verified build receipt; use the exact candidate package")
+		}
+		defer r.Close()
+
+		endTreeStat := startuptrace.Begin("runtime.verify.office.tree_stat")
+		var scanErr error
+		beforeScan, scanErr = scanOfficeTreeRoot(r)
+		endTreeStat()
+		if scanErr != nil {
+			return "", "", errors.New("Office runtime: payload differs from the verified build receipt; use the exact candidate package")
+		}
+
 		endTreeHash := startuptrace.Begin("runtime.verify.office.tree_hash")
 		actual, hashErr := hashOfficeTreeFiles(r, payload, beforeScan.files)
 		endTreeHash()
@@ -865,7 +1064,7 @@ func inspectOfficeRuntime(o PrepareOptions) (source, assets string, err error) {
 		}
 	}
 
-	if manifestErr != nil || hex.EncodeToString(manifestSum[:]) != receipt.RuntimeManifestSHA256 || manifest.Platform != "win32" ||
+	if manifestErr != nil || manifestSHA256 != receipt.RuntimeManifestSHA256 || manifest.Platform != "win32" ||
 		manifest.Arch != "x64" || !officeVersion.MatchString(manifest.DesktopVersion) || !officeVersion.MatchString(manifest.Node) ||
 		!officeVersion.MatchString(manifest.Python) || !officeHex.MatchString(manifest.PayloadDigest) || len(manifest.PythonPackages) == 0 || len(manifest.Components) != 0 {
 		return "", "", errors.New("Office runtime: unsupported or mismatched primary-runtime manifest")
@@ -896,32 +1095,35 @@ func inspectOfficeRuntime(o PrepareOptions) (source, assets string, err error) {
 		verifiedOfficeRuntimeCache.Store(l1Key, verifiedOfficeRuntimeEntry{
 			receiptRaw:     string(receiptRaw),
 			manifestRaw:    string(manifestRaw),
-			treeMetaDigest: beforeScan.treeMetaDigest,
-			entryCount:     beforeScan.entryCount,
-			totalBytes:     beforeScan.totalBytes,
+			anchors:        beforeAnchors,
+			treeMetaDigest: diskEntry.TreeMetaDigest,
+			entryCount:     diskEntry.EntryCount,
+			totalBytes:     diskEntry.TotalBytes,
 			assets:         assets,
 		})
+		scheduleOfficeTreeBackgroundAudit(l1Key, diskCachePath, payload, trustedTree, diskEntry)
 	} else {
-		// Re-check metadata and receipt/manifest bytes after full verification
-		// so concurrent mutations during hashing never populate a dirty cache.
-		afterScan, afterErr := scanOfficeTreeRoot(r)
+		// Re-check critical anchors and receipt/manifest bytes after full
+		// verification (individual file identity, size, and mtime were already
+		// checked inline during readOfficeTreeFile) so concurrent mutations
+		// never populate a dirty cache without paying a second full tree walk.
+		afterAnchors, afterAnchorsOK := collectOfficeAnchorFingerprint(receiptPath, payload, receiptSHA256, manifestSHA256, manifest.Pnpm != "")
 		afterReceipt, afterReceiptErr := os.ReadFile(receiptPath)
 		afterManifest, afterManifestErr := os.ReadFile(filepath.Join(payload, "runtime.json"))
-		if afterErr == nil && afterReceiptErr == nil && afterManifestErr == nil &&
-			afterScan.treeMetaDigest == beforeScan.treeMetaDigest &&
-			afterScan.entryCount == beforeScan.entryCount &&
-			afterScan.totalBytes == beforeScan.totalBytes &&
+		if hasBeforeAnchors && afterAnchorsOK && afterAnchors == beforeAnchors &&
+			afterReceiptErr == nil && afterManifestErr == nil &&
 			bytes.Equal(afterReceipt, receiptRaw) &&
 			bytes.Equal(afterManifest, manifestRaw) {
 			verifiedOfficeRuntimeCache.Store(l1Key, verifiedOfficeRuntimeEntry{
 				receiptRaw:     string(receiptRaw),
 				manifestRaw:    string(manifestRaw),
+				anchors:        afterAnchors,
 				treeMetaDigest: beforeScan.treeMetaDigest,
 				entryCount:     beforeScan.entryCount,
 				totalBytes:     beforeScan.totalBytes,
 				assets:         assets,
 			})
-			saveOfficeTreeDiskCache(payload, trustedTree, receiptSHA256, beforeScan)
+			saveOfficeTreeDiskCache(payload, trustedTree, beforeScan, afterAnchors)
 		}
 	}
 	return payload, assets, nil
