@@ -119,6 +119,12 @@ func (s *mainState) buildCaptainModel(win *mygo.Window, asstSvc *assistantctl.Se
 		OnCancel: func(uid string, revision int, reason string) {
 			asstSvc.ApplyCaptainOwner(assistantctl.CaptainCancelCommand(uid, revision, reason), invalidate)
 		},
+		OnPlanApprove: func(uid string) {
+			asstSvc.DecideRoomPlanForItem(uid, true, "", invalidate)
+		},
+		OnPlanReject: func(uid string, reason string) {
+			asstSvc.DecideRoomPlanForItem(uid, false, reason, invalidate)
+		},
 		OnComment: func(uid string, revision int, text string) {
 			asstSvc.ApplyCaptainOwner(assistantctl.CaptainCommentCommand(uid, revision, text), invalidate)
 		},
@@ -565,4 +571,22 @@ func captainExecutionView(x *captain.Execution, numbers map[string]int) captainu
 		view.BaseRef = x.Spec.BaseRef
 	}
 	return view
+}
+
+// openCaptainItem opens the Captain pane on the owning bot with the item
+// detail open — the target of the legacy import chips.
+func (s *mainState) openCaptainItem(win *mygo.Window, botID, uid string) {
+	s.mu.Lock()
+	if botID != "" {
+		s.captainBotID = botID
+	}
+	if s.captainUI != nil {
+		s.captainUI.OpenUID = uid
+	}
+	s.filesPaneOpen = true
+	s.rightPaneTab = "captain"
+	s.mu.Unlock()
+	if win != nil {
+		win.Update(func() {})
+	}
 }
