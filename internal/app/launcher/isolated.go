@@ -391,6 +391,11 @@ func protectedRepoAndUpstreamRoots() []string {
 
 // ValidateIsolatedTreeClean walks an existing directory tree without following
 // symlinks or junctions and rejects any link whose resolved target escapes root.
+// One exemption: links resolving inside the vendored Host runtime are accepted.
+// The Host loader deploys its packages as junctions under the profile's
+// node_modules pointing into the vendor tree — program assets, not user data —
+// so a restart after the first launch would otherwise lock the isolated
+// instance out of its own profile.
 func ValidateIsolatedTreeClean(root string) error {
 	root = strings.TrimSpace(root)
 	if root == "" {
@@ -410,6 +415,7 @@ func ValidateIsolatedTreeClean(root string) error {
 	if rootSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !rootSt.IsDir() {
 		return fmt.Errorf("isolated root %q must be a non-symlink directory", canonRoot)
 	}
+	vendorRoot := canonicalVendorRuntimeRoot()
 	queue := []string{canonRoot}
 	for len(queue) > 0 {
 		dir := queue[0]
@@ -435,7 +441,7 @@ func ValidateIsolatedTreeClean(root string) error {
 				if rerr != nil {
 					return fmt.Errorf("isolated entry %q has unresolvable link target: %w", entryPath, rerr)
 				}
-				if !pathWithinCanonicalRoot(canonRoot, resolved) {
+				if !pathWithinCanonicalRoot(canonRoot, resolved) && (vendorRoot == "" || !pathWithinCanonicalRoot(vendorRoot, resolved)) {
 					return fmt.Errorf("isolated entry %q escapes root %q (resolved %q)", entryPath, canonRoot, resolved)
 				}
 				continue
@@ -446,6 +452,26 @@ func ValidateIsolatedTreeClean(root string) error {
 		}
 	}
 	return nil
+}
+
+// canonicalVendorRuntimeRoot resolves the vendored Host runtime directory the
+// launch would actually use (env override or the deployment's own tree) into
+// canonical form, or "" when none can be pinned down — in which case no link
+// exemption applies and validation stays fully strict.
+func canonicalVendorRuntimeRoot() string {
+	dir := strings.TrimSpace(paths.VendorDir())
+	if dir == "" {
+		return ""
+	}
+	canon, err := ResolveCanonicalPath(dir)
+	if err != nil {
+		return ""
+	}
+	st, err := os.Stat(canon)
+	if err != nil || !st.IsDir() {
+		return ""
+	}
+	return canon
 }
 
 var (
