@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"whaleisle/internal/desktop/taskcontrol"
+	"whaleisle/internal/paths"
 )
 
 func TestQuitSkipsConfirmationOnlyForAnUninspectableHost(t *testing.T) {
@@ -284,6 +285,93 @@ func TestPostFinalizeRecoveryWindowResolution(t *testing.T) {
 		}
 		if len(dialogs) != 1 || dialogs[0].Parent != otherWin {
 			t.Fatalf("dialogs = %+v, want single dialog with Parent=%p", dialogs, otherWin)
+		}
+	})
+}
+
+func TestExternalHandoffReleasesProfileLockBeforeStartAndOnFailure(t *testing.T) {
+	t.Run("start sees profile lock already released", func(t *testing.T) {
+		profile := t.TempDir()
+		t.Setenv("WHALEISLE_ISOLATED", "")
+		t.Setenv(paths.EnvUserData, profile)
+
+		release, err := claimDesktopProfile()
+		if err != nil {
+			t.Fatalf("claimDesktopProfile: %v", err)
+		}
+		t.Cleanup(release)
+
+		s := &mainState{}
+		s.setProfileReleaser(release)
+
+		var startSawReleased bool
+		ok := runExternalHandoff(externalHandoff{
+			protect:      func(commit func() error) bool { return commit() == nil },
+			finalize:     func() { s.finalizeQuit(nil) },
+			clearOverlay: func() { s.clearClosingOverlay(nil) },
+			quit:         func() {},
+			preflight: func() error {
+				if dup, err := claimDesktopProfile(); err == nil {
+					dup()
+					return errors.New("profile lock was already released before preflight")
+				}
+				return nil
+			},
+			start: func() error {
+				probe, err := claimDesktopProfile()
+				if err != nil {
+					return err
+				}
+				probe()
+				startSawReleased = true
+				return nil
+			},
+		})
+		if !ok {
+			t.Fatal("expected external handoff to succeed")
+		}
+		if !startSawReleased {
+			t.Fatal("expected start() to observe profile lock already released")
+		}
+	})
+
+	t.Run("post-finalize start failure keeps profile lock released during reportFailure", func(t *testing.T) {
+		profile := t.TempDir()
+		t.Setenv("WHALEISLE_ISOLATED", "")
+		t.Setenv(paths.EnvUserData, profile)
+
+		release, err := claimDesktopProfile()
+		if err != nil {
+			t.Fatalf("claimDesktopProfile: %v", err)
+		}
+		t.Cleanup(release)
+
+		s := &mainState{}
+		s.setProfileReleaser(release)
+
+		var failureDialogSawReleased bool
+		ok := runExternalHandoff(externalHandoff{
+			protect:      func(commit func() error) bool { return commit() == nil },
+			finalize:     func() { s.finalizeQuit(nil) },
+			clearOverlay: func() { s.clearClosingOverlay(nil) },
+			reportFailure: func(error) {
+				probe, err := claimDesktopProfile()
+				if err != nil {
+					t.Errorf("profile lock still held during reportFailure: %v", err)
+					return
+				}
+				probe()
+				failureDialogSawReleased = true
+			},
+			quit:      func() {},
+			preflight: func() error { return nil },
+			start:     func() error { return errors.New("CreateProcess blocked") },
+		})
+		if ok {
+			t.Fatal("expected start failure to return false")
+		}
+		if !failureDialogSawReleased {
+			t.Fatal("expected profile lock to remain released during reportFailure")
 		}
 	})
 }
