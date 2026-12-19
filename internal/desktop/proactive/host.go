@@ -133,7 +133,7 @@ func (h Host) Run(ctx context.Context, task Task, progress func(string) error) (
 	}
 	if observed.found || e.Phase != "prepared" {
 		var list api.SessionListValue
-		if err := h.Client.Call(ctx, "session/list", map[string]any{"request": api.SessionListRequest{}}, &list); err != nil {
+		if err := h.Client.Call(ctx, "session/list", map[string]any{"_request": api.SessionListRequest{}}, &list); err != nil {
 			return RunResult{}, err
 		}
 		running := false

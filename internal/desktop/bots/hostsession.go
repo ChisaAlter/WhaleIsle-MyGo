@@ -104,7 +104,7 @@ func EnsureProfileSession(ctx context.Context, client *dsh.Client, item *Item, s
 	// planStableSession (session-hygiene.js:228-235): the lookup decides
 	// open vs create-exact; a lookup failure never starts a replacement.
 	var list api.SessionListValue
-	if err := client.Call(ctx, "session/list", map[string]any{"request": map[string]any{}}, &list); err != nil {
+	if err := client.Call(ctx, "session/list", map[string]any{"_request": map[string]any{}}, &list); err != nil {
 		return false, fmt.Errorf("could not check the managed Session registry; not starting a replacement Session: %w", err)
 	}
 	var existing *api.SessionListValueItemsItem
@@ -213,7 +213,7 @@ func ReconcileManagedSessions(ctx context.Context, client *dsh.Client, items []I
 		return report
 	}
 	var list api.SessionListValue
-	if err := client.Call(ctx, "session/list", map[string]any{"request": map[string]any{"includeHidden": true}}, &list); err != nil {
+	if err := client.Call(ctx, "session/list", map[string]any{"_request": map[string]any{}}, &list); err != nil {
 		report.LookupUnavailable = true
 		return report
 	}
@@ -323,7 +323,7 @@ func (b *Backend) memberCwd(ctx context.Context, botID string) string {
 		return ""
 	}
 	var list api.SessionListValue
-	if err := client.Call(ctx, "session/list", map[string]any{"request": map[string]any{}}, &list); err != nil {
+	if err := client.Call(ctx, "session/list", map[string]any{"_request": map[string]any{}}, &list); err != nil {
 		return ""
 	}
 	for i := range list.Items {
