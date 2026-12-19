@@ -103,6 +103,16 @@ func (w *Workbench) statusNotice() string {
 		return ""
 	}
 	s := *w.RepositoryStatus
+	switch s.Operation {
+	case git.OperationRebase:
+		return word("正在变基：请先解决冲突并继续，或中止变基。", "Rebase in progress: resolve conflicts and continue, or abort the rebase.")
+	case git.OperationMerge:
+		return word("正在合并：请先解决冲突并继续，或中止合并。", "Merge in progress: resolve conflicts and continue, or abort the merge.")
+	case git.OperationCherryPick:
+		return word("正在遴选：请先解决冲突并继续，或中止遴选。", "Cherry-pick in progress: resolve conflicts and continue, or abort the cherry-pick.")
+	case git.OperationRevert:
+		return word("正在回退：请先解决冲突并继续，或中止回退。", "Revert in progress: resolve conflicts and continue, or abort the revert.")
+	}
 	if s.Branch == "" {
 		return word("处于分离 HEAD 状态：请先创建并检出分支，才能执行推送和拉取请求操作。", "Detached HEAD: create and checkout a branch to enable push and pull request actions.")
 	}

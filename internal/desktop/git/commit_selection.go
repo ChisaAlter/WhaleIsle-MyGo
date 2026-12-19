@@ -586,7 +586,7 @@ func selectedPath(root, path string) error {
 	return nil
 }
 func requireOrdinaryCommitState(ctx context.Context, root string) error {
-	for _, name := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "rebase-merge", "rebase-apply", "sequencer"} {
+	for _, name := range operationGitPaths {
 		path, err := selectedText(ctx, root, "", "rev-parse", "--path-format=absolute", "--git-path", name)
 		if err != nil {
 			return err

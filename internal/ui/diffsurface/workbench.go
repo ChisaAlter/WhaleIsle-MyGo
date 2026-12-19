@@ -1,8 +1,11 @@
 package diffsurface
 
 import (
+	"strconv"
+
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/git"
+	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
@@ -46,6 +49,7 @@ type Workbench struct {
 	Changes                                   []git.Change
 	Staged                                    bool
 	AgainstHEAD                               bool
+	ConflictsOnly                             bool
 	Message, Status, ReviewToken, ReviewText  string
 	Loaded                                    bool
 	Branches                                  []git.Branch
@@ -109,6 +113,7 @@ func scopeDiff(m Model, path string, staged bool) {
 		m.Workbench.StashRef = ""
 		m.Workbench.Staged = staged
 		m.Workbench.AgainstHEAD = false
+		m.Workbench.ConflictsOnly = false
 	}
 	refreshWithForce(m, true)
 }
@@ -125,6 +130,7 @@ func returnToWorktreeDiff(m Model) {
 		m.Workbench.StashRef = ""
 		m.Workbench.Staged = false
 		m.Workbench.AgainstHEAD = true
+		m.Workbench.ConflictsOnly = false
 	}
 	refreshWithForce(m, true)
 }
@@ -195,6 +201,7 @@ func paintWorkbench(c *ui.Context, m Model, fg, muted ui.Color) {
 				returnToWorktreeDiff(m)
 			}
 		})
+		paintOperationBanner(c, m, fg, muted)
 		if w.CompareOpen || w.comparison != nil {
 			paintComparison(c, m, fg, muted)
 		}
@@ -251,20 +258,27 @@ func paintDiffScope(c *ui.Context, m Model) {
 		caption = w.StashRef
 	} else if w.BaseRef != "" {
 		caption = w.BaseRef + "…HEAD"
+	} else if w.ConflictsOnly {
+		caption = DiffLocale("conflict.filterOnly")
 	} else if w.Staged {
 		caption = word("已暂存", "Staged changes")
 	} else if !w.AgainstHEAD {
 		caption = word("未暂存", "Unstaged changes")
 	}
 	ui.MenuButton(c, caption, func(menu *ui.Menu) {
-		if menu.Item(word("工作区全部修改", "All worktree changes")).Checked(w.AgainstHEAD && !w.isReadOnlyDiffScope()).Chosen() {
+		if menu.Item(word("工作区全部修改", "All worktree changes")).Checked(w.AgainstHEAD && !w.ConflictsOnly && !w.isReadOnlyDiffScope()).Chosen() {
 			returnToWorktreeDiff(m)
 		}
-		if menu.Item(word("未暂存", "Unstaged changes")).Checked(!w.AgainstHEAD && !w.Staged && !w.isReadOnlyDiffScope()).Chosen() {
+		if menu.Item(word("未暂存", "Unstaged changes")).Checked(!w.AgainstHEAD && !w.Staged && !w.ConflictsOnly && !w.isReadOnlyDiffScope()).Chosen() {
 			scopeDiff(m, "", false)
 		}
-		if menu.Item(word("已暂存", "Staged changes")).Checked(!w.AgainstHEAD && w.Staged && !w.isReadOnlyDiffScope()).Chosen() {
+		if menu.Item(word("已暂存", "Staged changes")).Checked(!w.AgainstHEAD && w.Staged && !w.ConflictsOnly && !w.isReadOnlyDiffScope()).Chosen() {
 			scopeDiff(m, "", true)
+		}
+		if w.conflictedCount() > 0 || w.ConflictsOnly {
+			if menu.Item(DiffLocale("conflict.filterOnly")).Checked(w.ConflictsOnly && !w.isReadOnlyDiffScope()).Chosen() {
+				scopeConflictsOnly(m)
+			}
 		}
 		if len(w.Changes) > 0 {
 			menu.Separator()
@@ -275,4 +289,139 @@ func paintDiffScope(c *ui.Context, m Model) {
 			}
 		}
 	}).Key(m.WorkspaceRoot).MinHeight(28).Disabled(!w.Repository || w.Operation != nil)
+}
+
+func (w *Workbench) conflictedCount() int {
+	if w == nil {
+		return 0
+	}
+	count := 0
+	for _, change := range w.Changes {
+		if change.Conflicted() {
+			count++
+		}
+	}
+	if count == 0 && w.RepositoryStatus != nil && w.RepositoryStatus.ConflictedCount > 0 {
+		return w.RepositoryStatus.ConflictedCount
+	}
+	return count
+}
+
+func (w *Workbench) inProgressOperation() (git.OperationState, string) {
+	if w == nil || w.RepositoryStatus == nil {
+		return git.OperationNone, ""
+	}
+	return w.RepositoryStatus.Operation, w.RepositoryStatus.OperationSummary
+}
+
+func operationBannerTitle(op git.OperationState, summary string) string {
+	var base string
+	switch op {
+	case git.OperationMerge:
+		base = DiffLocale("conflict.op.merge")
+	case git.OperationRebase:
+		base = DiffLocale("conflict.op.rebase")
+	case git.OperationCherryPick:
+		base = DiffLocale("conflict.op.cherry")
+	case git.OperationRevert:
+		base = DiffLocale("conflict.op.revert")
+	default:
+		base = DiffLocale("conflict.badge")
+	}
+	if summary != "" {
+		return base + " (" + summary + ")"
+	}
+	return base
+}
+
+func scopeConflictsOnly(m Model) {
+	if m.PathFilter != nil {
+		*m.PathFilter = ""
+	}
+	if m.Workbench != nil {
+		m.Workbench.CancelComparison()
+		m.Workbench.BaseRef = ""
+		m.Workbench.CommitRef = ""
+		m.Workbench.CommitShortHash = ""
+		m.Workbench.StashRef = ""
+		m.Workbench.Staged = false
+		m.Workbench.AgainstHEAD = false
+		m.Workbench.ConflictsOnly = true
+	}
+	refreshWithForce(m, true)
+}
+
+func paintOperationBanner(c *ui.Context, m Model, fg, muted ui.Color) {
+	w := m.Workbench
+	if w == nil || !w.Repository {
+		return
+	}
+	op, summary := w.inProgressOperation()
+	conflicts := w.conflictedCount()
+	if op == git.OperationNone && conflicts == 0 {
+		return
+	}
+	tokens := design.For(c)
+	busy := w.Operation != nil
+	banner := ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1.5)).
+		Padding(design.Sp(1.5), design.Sp(2)).
+		Radius(design.RadiusMD).
+		Background(tokens.Warning.Alpha(0.10)).
+		Border(design.BorderWidth, tokens.Warning.Alpha(0.35)).
+		AlignItems(ui.Center).
+		Label(operationBannerTitle(op, summary))
+	banner.Children(func() {
+		coss.Badge(c, operationBannerTitle(op, summary), coss.BadgeOptions{
+			Variant: coss.BadgeWarning,
+			Size:    coss.BadgeMD,
+		})
+		detail := DiffLocale("conflict.readyToCont")
+		if conflicts > 0 {
+			detail = DiffLocaleFormat("conflict.remaining", map[string]string{
+				"count": strconv.Itoa(conflicts),
+			})
+		}
+		ui.Text(c, detail).FontSize(theme.InterfaceSize(12)).TextColor(fg).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		if conflicts > 0 {
+			if coss.Button(c, DiffLocale("conflict.filterOnly"), coss.ButtonOptions{
+				Variant: coss.ButtonOutline,
+				Size:    coss.ButtonXS,
+				Pressed: w.ConflictsOnly,
+				Key:     "conflict-banner-filter",
+			}).Shrink(0).Clicked() {
+				if w.ConflictsOnly {
+					returnToWorktreeDiff(m)
+				} else {
+					scopeConflictsOnly(m)
+				}
+			}
+		}
+		if op != git.OperationNone {
+			contDisabled := busy || conflicts > 0
+			contTip := ""
+			if conflicts > 0 {
+				contTip = word("请先解决全部冲突后再继续。", "Resolve all conflicts before continuing.")
+			}
+			contBtn := coss.Button(c, DiffLocale("conflict.continue"), coss.ButtonOptions{
+				Variant:  coss.ButtonDefault,
+				Size:     coss.ButtonXS,
+				Disabled: contDisabled,
+				Key:      "conflict-banner-continue",
+			}).Shrink(0)
+			if contTip != "" {
+				contBtn.Tooltip(contTip)
+			}
+			if contBtn.Clicked() {
+				continueGitOperation(c, m)
+			}
+			if coss.Button(c, DiffLocale("conflict.abort"), coss.ButtonOptions{
+				Variant:  coss.ButtonDestructiveOutline,
+				Size:     coss.ButtonXS,
+				Disabled: busy,
+				Key:      "conflict-banner-abort",
+			}).Shrink(0).Clicked() {
+				abortGitOperation(c, m)
+			}
+		}
+	})
 }

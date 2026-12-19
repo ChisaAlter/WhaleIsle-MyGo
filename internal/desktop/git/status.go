@@ -2,10 +2,33 @@ package git
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 )
+
+// OperationState identifies an in-progress multi-step Git repository operation.
+type OperationState string
+
+const (
+	OperationNone       OperationState = ""
+	OperationMerge      OperationState = "merge"
+	OperationRebase     OperationState = "rebase"
+	OperationCherryPick OperationState = "cherry-pick"
+	OperationRevert     OperationState = "revert"
+)
+
+var operationGitPaths = []string{
+	"MERGE_HEAD",
+	"REBASE_HEAD",
+	"rebase-merge",
+	"rebase-apply",
+	"CHERRY_PICK_HEAD",
+	"REVERT_HEAD",
+	"sequencer",
+}
 
 // RepositoryStatus is the local titlebar status. No fetch, account lookup or
 // change-request request runs as part of a status refresh.
@@ -15,14 +38,17 @@ type RepositoryStatus struct {
 	HasUpstream, IsDefault          bool
 	Ahead, Behind, AheadOfDefault   int
 	AheadUnreliable                 bool
+	Operation                       OperationState
+	OperationSummary                string
+	ConflictedCount                 int
 }
 
 func (s RepositoryStatus) CanPush() bool {
-	return s.IsRepo && s.Branch != "" && s.Behind == 0 && (s.Ahead > 0 || s.AheadUnreliable) && (s.HasUpstream || s.HasOrigin)
+	return s.IsRepo && s.Branch != "" && s.Operation == OperationNone && s.ConflictedCount == 0 && s.Behind == 0 && (s.Ahead > 0 || s.AheadUnreliable) && (s.HasUpstream || s.HasOrigin)
 }
 
 func (s RepositoryStatus) CanCreatePR() bool {
-	return s.IsRepo && s.Branch != "" && !s.Dirty && s.Behind == 0 && s.AheadOfDefault > 0 && (s.HasUpstream || s.HasOrigin)
+	return s.IsRepo && s.Branch != "" && s.Operation == OperationNone && s.ConflictedCount == 0 && !s.Dirty && s.Behind == 0 && s.AheadOfDefault > 0 && (s.HasUpstream || s.HasOrigin)
 }
 
 type statusTextRunner func(ctx context.Context, args ...string) (string, error)
@@ -99,6 +125,9 @@ func readRepositoryStatus(ctx context.Context, root string, run statusTextRunner
 				status.Behind, _ = strconv.Atoi(strings.TrimPrefix(counts[1], "-"))
 				sawCounts = true
 			}
+		case strings.HasPrefix(line, "u "):
+			status.Dirty = true
+			status.ConflictedCount++
 		case line != "" && !strings.HasPrefix(line, "#"):
 			status.Dirty = true
 		}
@@ -111,11 +140,12 @@ func readRepositoryStatus(ctx context.Context, root string, run statusTextRunner
 	var (
 		remotesText string
 		refsText    string
+		opPathsText string
 		configured  string
 		wg          sync.WaitGroup
 	)
 	prefetchMergeBase := status.Branch != "" && !status.HasUpstream
-	wg.Add(2)
+	wg.Add(3)
 	go func() {
 		defer wg.Done()
 		remotesText, _ = run(ctx, "remote")
@@ -123,6 +153,10 @@ func readRepositoryStatus(ctx context.Context, root string, run statusTextRunner
 	go func() {
 		defer wg.Done()
 		refsText, _ = run(ctx, "for-each-ref", "--format=%(refname)%09%(symref)%09.", "refs/heads", "refs/remotes")
+	}()
+	go func() {
+		defer wg.Done()
+		opPathsText, _ = run(ctx, operationGitPathArgs()...)
 	}()
 	if prefetchMergeBase {
 		wg.Add(1)
@@ -135,6 +169,7 @@ func readRepositoryStatus(ctx context.Context, root string, run statusTextRunner
 	if err := ctx.Err(); err != nil {
 		return status, err
 	}
+	status.Operation, status.OperationSummary = parseOperationStateFromPaths(opPathsText)
 
 	remotes := strings.Fields(remotesText)
 	primary := ""
@@ -217,4 +252,109 @@ func readRepositoryStatus(ctx context.Context, root string, run statusTextRunner
 		return status, err
 	}
 	return status, nil
+}
+
+func operationGitPathArgs() []string {
+	args := make([]string, 0, 2+len(operationGitPaths)*2)
+	args = append(args, "rev-parse", "--path-format=absolute")
+	for _, name := range operationGitPaths {
+		args = append(args, "--git-path", name)
+	}
+	return args
+}
+
+func parseOperationStateFromPaths(raw string) (OperationState, string) {
+	if strings.TrimSpace(raw) == "" {
+		return OperationNone, ""
+	}
+	lines := strings.Split(strings.TrimSpace(raw), "\n")
+	if len(lines) < len(operationGitPaths) {
+		return OperationNone, ""
+	}
+	paths := make(map[string]string, len(operationGitPaths))
+	for i, name := range operationGitPaths {
+		paths[name] = strings.TrimSpace(strings.TrimSuffix(lines[i], "\r"))
+	}
+	statExists := func(name string) bool {
+		p := paths[name]
+		if p == "" {
+			return false
+		}
+		_, err := os.Stat(p)
+		return err == nil
+	}
+	readTrim := func(p string) string {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(data))
+	}
+	if statExists("rebase-merge") {
+		dir := paths["rebase-merge"]
+		msgnum := readTrim(filepath.Join(dir, "msgnum"))
+		end := readTrim(filepath.Join(dir, "end"))
+		if msgnum != "" && end != "" {
+			return OperationRebase, msgnum + "/" + end
+		}
+		return OperationRebase, ""
+	}
+	if statExists("rebase-apply") {
+		dir := paths["rebase-apply"]
+		next := readTrim(filepath.Join(dir, "next"))
+		last := readTrim(filepath.Join(dir, "last"))
+		if next != "" && last != "" {
+			return OperationRebase, next + "/" + last
+		}
+		return OperationRebase, ""
+	}
+	if statExists("REBASE_HEAD") {
+		return OperationRebase, ""
+	}
+	if statExists("MERGE_HEAD") {
+		return OperationMerge, ""
+	}
+	if statExists("CHERRY_PICK_HEAD") {
+		return OperationCherryPick, sequencerSummary(paths["sequencer"])
+	}
+	if statExists("REVERT_HEAD") {
+		return OperationRevert, sequencerSummary(paths["sequencer"])
+	}
+	if statExists("sequencer") {
+		todo := readTrim(filepath.Join(paths["sequencer"], "todo"))
+		for _, line := range strings.Split(todo, "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			if strings.HasPrefix(line, "revert ") {
+				return OperationRevert, sequencerSummary(paths["sequencer"])
+			}
+			return OperationCherryPick, sequencerSummary(paths["sequencer"])
+		}
+		return OperationCherryPick, ""
+	}
+	return OperationNone, ""
+}
+
+func sequencerSummary(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "todo"))
+	if err != nil {
+		return ""
+	}
+	remaining := 0
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		remaining++
+	}
+	if remaining > 0 {
+		return strconv.Itoa(remaining)
+	}
+	return ""
 }

@@ -392,7 +392,7 @@ func shouldObserveGit(args []string) bool {
 		if strings.HasPrefix(a, "-") {
 			continue
 		}
-		return a == "commit" || a == "push" || a == "pull" || a == "fetch"
+		return a == "commit" || a == "push" || a == "pull" || a == "fetch" || a == "merge" || a == "rebase" || a == "cherry-pick" || a == "revert"
 	}
 	return false
 }
