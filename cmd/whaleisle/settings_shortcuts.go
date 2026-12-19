@@ -148,6 +148,12 @@ func watchShortcutDocumentStat(ctx context.Context, path string, onChange func()
 		}
 	}
 }
+
+// sharedNativeValues projects the stored shared preferences for the settings
+// editor, preserving conflicting legacy overrides so Editor.Issues() surfaces
+// them for one-click reset. Runtime dispatch goes through shortcutBindingValues
+// and shortcuts.Resolve, both of which fail closed on issues or fixed-binding
+// conflicts.
 func sharedNativeValues(prefs *shortcutprefs.Store) map[string]string {
 	values := map[string]string{}
 	byID := map[string]shortcutprefs.EffectiveShortcut{}

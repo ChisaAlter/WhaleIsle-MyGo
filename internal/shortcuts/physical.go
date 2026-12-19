@@ -200,6 +200,31 @@ func chordOverlapKey(c Chord) (mask uint8, code, secondCode string) {
 	return mask, PhysicalCode(c.Key), PhysicalCode(c.SecondKey)
 }
 
+func bindingOverlapKey(b shortcutprefs.Binding, platform string) (mask uint8, code, secondCode string) {
+	if b.Code == "" {
+		return 0, "", ""
+	}
+	primaryBit := modBitControl
+	if platform == "darwin" || platform == "macos" {
+		primaryBit = modBitMeta
+	}
+	for _, m := range b.Modifiers {
+		switch m {
+		case "primary":
+			mask |= primaryBit
+		case "control":
+			mask |= modBitControl
+		case "alt":
+			mask |= modBitAlt
+		case "shift":
+			mask |= modBitShift
+		case "meta":
+			mask |= modBitMeta
+		}
+	}
+	return mask, b.Code, b.SecondCode
+}
+
 func overlapKeysCollide(maskA uint8, codeA, secondA string, maskB uint8, codeB, secondB string) bool {
 	if codeA == "" || codeB == "" || maskA != maskB {
 		return false

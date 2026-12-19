@@ -62,11 +62,21 @@ var commands = []Command{
 	{"pane.fullscreen.toggle", "切换面板全屏", "Toggle pane fullscreen", "Mod+Alt+Enter"},
 }
 
+type fixedOverlapEntry struct {
+	id         string
+	zh         string
+	en         string
+	modMask    uint8
+	code       string
+	secondCode string
+}
+
 var (
 	platformCommands      []Command
 	platformIDs           []string
 	platformDefaults      map[string]string
 	platformDefaultChords map[string]Chord
+	platformFixedChords   []fixedOverlapEntry
 )
 
 func init() {
@@ -79,6 +89,32 @@ func init() {
 		platformDefaults[c.ID] = c.Default
 		if chord, err := Parse(c.Default); err == nil {
 			platformDefaultChords[c.ID] = chord
+		}
+	}
+	fixedLabels := make(map[string]Command, len(FixedCommands()))
+	for _, fc := range FixedCommands() {
+		fixedLabels[fc.ID] = fc
+	}
+	defs := FixedDefinitions()
+	platformFixedChords = make([]fixedOverlapEntry, 0, len(defs))
+	for _, fd := range defs {
+		zh, en := fd.ID, fd.ID
+		if fc, ok := fixedLabels[fd.ID]; ok {
+			zh, en = fc.ZH, fc.EN
+		}
+		for _, b := range fd.Fixed {
+			mask, code, secondCode := bindingOverlapKey(b, runtime.GOOS)
+			if code == "" {
+				continue
+			}
+			platformFixedChords = append(platformFixedChords, fixedOverlapEntry{
+				id:         fd.ID,
+				zh:         zh,
+				en:         en,
+				modMask:    mask,
+				code:       code,
+				secondCode: secondCode,
+			})
 		}
 	}
 }
@@ -270,6 +306,12 @@ func validateAndParse(values map[string]string, wantParsed bool) (map[string]str
 			continue
 		}
 		mask, code, secondCode := chordOverlapKey(chord)
+		for _, fx := range platformFixedChords {
+			if overlapKeysCollide(fx.modMask, fx.code, fx.secondCode, mask, code, secondCode) {
+				issues[c.ID] = fmt.Sprintf("已被「%s」占用 / Already used by “%s”", fx.zh, fx.en)
+				break
+			}
+		}
 		for _, previous := range seen {
 			if overlapKeysCollide(previous.modMask, previous.code, previous.secondCode, mask, code, secondCode) {
 				issues[c.ID] = fmt.Sprintf("已被「%s」占用 / Already used by “%s”", previous.zh, previous.en)
@@ -410,13 +452,14 @@ func (e *Editor) Issues() map[string]string {
 	}
 	issues := map[string]string{}
 	for id, v := range e.Values() {
-		if v != e.active[id] {
-			if _, err := Parse(v); err != nil {
-				issues[id] = err.Error()
-			} else if e.describe != nil {
-				if issue := e.describe(id, v); issue != "" {
-					issues[id] = issue
-				}
+		if v == "" && v == e.active[id] {
+			continue
+		}
+		if _, err := Parse(v); err != nil {
+			issues[id] = err.Error()
+		} else if e.describe != nil {
+			if issue := e.describe(id, v); issue != "" {
+				issues[id] = issue
 			}
 		}
 	}
