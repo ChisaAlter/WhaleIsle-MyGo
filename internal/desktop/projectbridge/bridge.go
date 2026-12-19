@@ -316,6 +316,29 @@ func (w *limitedBuffer) Write(p []byte) (int, error) {
 	}
 	return w.Buffer.Write(p)
 }
+
+// filterBridgeEnv strips ambient Node injection, inherited control-plane
+// credentials, and Git repository/config override variables before spawning
+// the embedded ProjectBridge Node runner.
+func filterBridgeEnv(environ []string, home string) []string {
+	env := make([]string, 0, len(environ)+2)
+	for _, entry := range environ {
+		key, _, _ := strings.Cut(entry, "=")
+		upper := strings.ToUpper(key)
+		if upper == "NODE_OPTIONS" || upper == "NODE_PATH" || upper == "ELECTRON_RUN_AS_NODE" ||
+			upper == "DSHD_HOME" || upper == "DSH_HOME" ||
+			upper == "GIT_DIR" || upper == "GIT_WORK_TREE" || upper == "GIT_INDEX_FILE" ||
+			upper == "GIT_COMMON_DIR" || upper == "GIT_OBJECT_DIRECTORY" || upper == "GIT_ALTERNATE_OBJECT_DIRECTORIES" ||
+			upper == "GIT_CONFIG_PARAMETERS" || upper == "GIT_CONFIG_COUNT" ||
+			strings.HasPrefix(upper, "GIT_CONFIG_KEY_") || strings.HasPrefix(upper, "GIT_CONFIG_VALUE_") ||
+			strings.HasPrefix(upper, "MAGPIE_") || strings.HasPrefix(upper, "DSH_DESKTOP_INSTALL_") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	return append(env, "DSHD_HOME="+home, "DSH_HOME="+home)
+}
+
 func (b *Bridge) call(parent context.Context, envelope map[string]any) map[string]any {
 	if parent == nil {
 		parent = context.Background()
@@ -337,19 +360,7 @@ func (b *Bridge) call(parent context.Context, envelope map[string]any) map[strin
 	processutil.BackgroundTree(cmd)
 	cmd.Stdin = bytes.NewReader(input)
 	// Prevent ambient Node injection and inherited control-plane credentials.
-	for _, entry := range os.Environ() {
-		key, _, _ := strings.Cut(entry, "=")
-		upper := strings.ToUpper(key)
-		if upper == "NODE_OPTIONS" || upper == "NODE_PATH" || upper == "ELECTRON_RUN_AS_NODE" ||
-			upper == "DSHD_HOME" || upper == "DSH_HOME" ||
-			upper == "GIT_DIR" || upper == "GIT_WORK_TREE" || upper == "GIT_INDEX_FILE" ||
-			upper == "GIT_COMMON_DIR" || upper == "GIT_OBJECT_DIRECTORY" || upper == "GIT_ALTERNATE_OBJECT_DIRECTORIES" ||
-			strings.HasPrefix(upper, "MAGPIE_") || strings.HasPrefix(upper, "DSH_DESKTOP_INSTALL_") {
-			continue
-		}
-		cmd.Env = append(cmd.Env, entry)
-	}
-	cmd.Env = append(cmd.Env, "DSHD_HOME="+b.opts.Home, "DSH_HOME="+b.opts.Home)
+	cmd.Env = filterBridgeEnv(os.Environ(), b.opts.Home)
 	output := &limitedBuffer{limit: 4 * 1024 * 1024}
 	cmd.Stdout = output
 	if err = cmd.Run(); err != nil {
