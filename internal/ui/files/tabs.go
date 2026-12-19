@@ -131,6 +131,7 @@ type FileTab struct {
 	RenderedMarkdown                          bool
 	selectionText                             string
 	selectionStart, selectionEnd              int
+	cursorLine, cursorCol                     int
 	lineDraft                                 string
 	revealLine                                int
 	image                                     *imagePreview

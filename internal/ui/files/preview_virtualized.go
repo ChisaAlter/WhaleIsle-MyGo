@@ -267,10 +267,14 @@ func paintVirtualizedReadOnlySource(c *ui.Context, m Model, path, text string, t
 	if tab != nil {
 		if tab.revealLine > 0 && len(lines) > 0 {
 			target := min(max(0, tab.revealLine-1), len(lines)-1)
+			tab.cursorLine = target + 1
+			tab.cursorCol = 1
 			listState.ScrollTo(target, ui.Center)
 			tab.revealLine = 0
 		}
 		if tab.findScrollPending && activeMatchLine >= 0 {
+			tab.cursorLine = activeMatchLine + 1
+			tab.cursorCol = activeMatch.lineStart + 1
 			listState.ScrollTo(activeMatchLine, ui.Center)
 			tab.findScrollPending = false
 			tab.revealMatchPending = false
@@ -314,6 +318,43 @@ func paintVirtualizedReadOnlySource(c *ui.Context, m Model, path, text string, t
 		if list.Shortcut(ui.Cmd, ui.KeyG) {
 			triggerPreviewJump(m)
 		}
+		if tab != nil {
+			prevStart, prevEnd, prevText := tab.selectionStart, tab.selectionEnd, tab.selectionText
+			if startRow, startRune, endRow, endRune, hasSel := list.ListTextSelection(); hasSel && len(lineSpans) > 0 {
+				startRow = min(max(0, startRow), len(lineSpans)-1)
+				endRow = min(max(0, endRow), len(lineSpans)-1)
+				startLen := lineSpans[startRow].end - lineSpans[startRow].start
+				endLen := lineSpans[endRow].end - lineSpans[endRow].start
+				clampedStart := min(max(0, startRune), startLen)
+				clampedEnd := min(max(0, endRune), endLen)
+				docStart := lineSpans[startRow].start + clampedStart
+				docEnd := lineSpans[endRow].start + clampedEnd
+				tab.cursorLine = endRow + 1
+				tab.cursorCol = clampedEnd + 1
+				if docEnd > docStart {
+					tab.selectionStart = docStart
+					tab.selectionEnd = docEnd
+					tab.selectionText = text
+				} else {
+					tab.selectionStart, tab.selectionEnd = 0, 0
+					tab.selectionText = ""
+				}
+			} else {
+				tab.selectionStart, tab.selectionEnd = 0, 0
+				tab.selectionText = ""
+				if tab.cursorLine <= 0 && len(lines) > 0 {
+					tab.cursorLine = 1
+					tab.cursorCol = 1
+				}
+			}
+			if prevStart != tab.selectionStart || prevEnd != tab.selectionEnd || prevText != tab.selectionText {
+				c.Invalidate()
+			}
+		}
+		activeRow := activeMatchLine
+		if activeRow < 0 && tab != nil && tab.cursorLine > 0 && tab.cursorLine <= len(lines) {
+			activeRow = tab.cursorLine - 1
+		}
 		if minWidth > 0 {
 			list.Width(minWidth)
 		} else {
@@ -331,14 +372,18 @@ func paintVirtualizedReadOnlySource(c *ui.Context, m Model, path, text string, t
 				baseSpans = splitLineSpansWithMatches(lineStr, baseSpans, lineMatches, fg, matchBG, activeMatchBG)
 			}
 			rowEl := ui.Row(rc).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Start)
-			if idx == activeMatchLine {
+			if idx == activeRow {
 				rowEl.Background(accent.Alpha(0.08)).Radius(theme.ContextRadii(rc).XS)
 			}
 			rowEl.Children(func() {
+				gutterColor := muted
+				if idx == activeRow {
+					gutterColor = fg
+				}
 				ui.Text(rc, fmt.Sprintf("%d", idx+1)).
-					Width(gutterW).Shrink(0).
+					Width(gutterW).Shrink(0).TextAlign(ui.End).
 					Font(codeFont.Family).FontSize(max(11, codeFont.Size-1)).FixedLineHeight(codeFont.Size * 3 / 2).
-					TextColor(muted).Unselectable()
+					TextColor(gutterColor).Unselectable()
 				var txt ui.Element
 				if len(baseSpans) > 0 {
 					txt = ui.RichText(rc, baseSpans...).Label(lineStr).Font(codeFont.Family).FontSize(codeFont.Size).FixedLineHeight(codeFont.Size * 3 / 2).TextColor(fg)

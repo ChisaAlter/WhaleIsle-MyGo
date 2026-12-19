@@ -2,8 +2,10 @@ package files
 
 import (
 	"fmt"
-	"github.com/egoist/mygo/ui"
 	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/theme"
 )
@@ -66,6 +68,15 @@ func sourceMeasuredWidth(m Model, text string) float32 {
 	return width
 }
 
+func sourceGutterWidth(text string) float32 {
+	lines := strings.Count(text, "\n") + 1
+	digits := 1
+	for n := lines; n >= 10; n /= 10 {
+		digits++
+	}
+	return max(float32(36), float32(digits+1)*8) + 10
+}
+
 // TextArea currently scrolls vertically only. Its unwrapped native text stays
 // fully selectable inside a real horizontal scroll container of measured width.
 // The editor keeps the same parent/key when wrap changes, retaining native edits.
@@ -90,10 +101,13 @@ func sourceTextArea(c *ui.Context, m Model, text *string, readOnly bool, key str
 		c.Invalidate()
 	}
 	view.viewport = viewport
+	gutterW := sourceGutterWidth(*text)
 	width := viewport
 	if !wrap {
-		width = sourceAreaWidth(false, viewport, sourceMeasuredWidth(m, *text))
+		width = sourceAreaWidth(false, viewport, sourceMeasuredWidth(m, *text)+gutterW)
 	}
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
+	activeLineBG := chrome.Color(colors.Accent).Alpha(0.08)
 	var editor ui.Element
 	scroll.Children(func() {
 		if buffer != nil {
@@ -109,7 +123,7 @@ func sourceTextArea(c *ui.Context, m Model, text *string, readOnly bool, key str
 		}
 		// FilePreview.module.css .code/.editor: the source paints straight on
 		// the pane — no box, no border — at a 1.5 code leading (12/18).
-		editor.Width(width).Shrink(0).FillHeight().MinHeight(0).Font(theme.RenderPreferences().Code.Family).FontSize(theme.RenderPreferences().Code.Size).TextColor(fg).Padding(0).Background(ui.Transparent).BorderWidth(0).Radius(0).LineHeight(1.5).ReadOnly(readOnly).Label(label("文件内容", "File content"))
+		editor.Width(width).Shrink(0).FillHeight().MinHeight(0).Font(theme.RenderPreferences().Code.Family).FontSize(theme.RenderPreferences().Code.Size).TextColor(fg).Padding(0).Background(ui.Transparent).BorderWidth(0).Radius(0).LineHeight(1.5).ReadOnly(readOnly).Label(label("文件内容", "File content")).LineNumbers(true).ActiveLineColor(activeLineBG).GutterOffsetX(float32(view.scroll.X))
 		if !wrap {
 			editor.NoWrap()
 		}
@@ -138,11 +152,12 @@ func revealSourceCaret(c *ui.Context, m Model, editor ui.Element, text, key stri
 	}
 	x, _ := ui.ShapeText(prefix, ui.Font{Family: theme.RenderPreferences().Code.Family, Size: theme.RenderPreferences().Code.Size}, 0).Size()
 	x += 8
+	codeViewport := max(view.viewport-sourceGutterWidth(text), 48)
 	next := view.scroll.X
 	if x < next {
 		next = x
-	} else if x > next+view.viewport-24 {
-		next = max(0, x-view.viewport+24)
+	} else if x > next+codeViewport-24 {
+		next = max(0, x-codeViewport+24)
 	}
 	if next != view.scroll.X {
 		view.scroll.X = next
