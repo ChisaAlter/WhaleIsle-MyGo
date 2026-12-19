@@ -13,13 +13,13 @@ func (s *mainState) remoteSessionFiles(win *mygo.Window, sessions *session.Store
 	if s.remoteFiles == nil {
 		s.remoteFiles = remotestore.NewFiles()
 	}
-	files, client := s.remoteFiles, s.dshClient
+	files, client, epoch := s.remoteFiles, s.dshClient, s.remoteWorkspaceLease.Load()
 	s.mu.Unlock()
 	id := ""
 	if sessions != nil {
 		id = sessions.SelectedSessionID()
 	}
-	files.Bind(client, id, func() {
+	files.BindEpoch(client, id, epoch, func() {
 		if win != nil {
 			win.Update(func() {})
 		}

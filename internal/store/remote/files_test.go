@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 	"whaleisle/internal/dsh"
@@ -97,5 +98,88 @@ func TestSessionFileReadConflictAndDownload(t *testing.T) {
 	s.Bind(nil, "", nil)
 	if s.Snapshot().Value.SessionID != "" {
 		t.Fatal("leaked prior session")
+	}
+}
+
+func TestFilesBindEpochRejectsStaleAndAllowsSameOrNewer(t *testing.T) {
+	var oldHits, newHits atomic.Int32
+	newServer := func(counter *atomic.Int32) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			counter.Add(1)
+			switch r.URL.Path {
+			case "/api/dsh-remote/status":
+				_ = json.NewEncoder(w).Encode(map[string]any{"sessionBound": true, "sessionMode": "remote"})
+			case "/api/dsh-remote/ls":
+				_ = json.NewEncoder(w).Encode(map[string]any{"bound": true, "path": "/work", "items": []any{}})
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+	}
+	oldSrv := newServer(&oldHits)
+	defer oldSrv.Close()
+	newSrv := newServer(&newHits)
+	defer newSrv.Close()
+
+	oldClient := &dsh.Client{Endpoint: dsh.Endpoint{Origin: oldSrv.URL}}
+	newClient := &dsh.Client{Endpoint: dsh.Endpoint{Origin: newSrv.URL}}
+
+	s := NewFiles()
+	// Unbinding on a fresh store must still advance bindEpoch so older binds are rejected.
+	s.BindEpoch(nil, "", 2, nil)
+	s.BindEpoch(oldClient, "session-a", 1, nil)
+	if got := s.Snapshot().Value.SessionID; got != "" {
+		t.Fatalf("expected stale epoch bind to be ignored, got session %q", got)
+	}
+	s.Browse("")
+	if oldHits.Load() != 0 {
+		t.Fatalf("expected no requests to stale client, got %d", oldHits.Load())
+	}
+
+	// Same-epoch bind and session switch must succeed.
+	s.BindEpoch(oldClient, "session-a", 2, nil)
+	if got := s.Snapshot().Value.SessionID; got != "session-a" {
+		t.Fatalf("expected session-a at epoch 2, got %q", got)
+	}
+	s.BindEpoch(oldClient, "session-b", 2, nil)
+	if got := s.Snapshot().Value.SessionID; got != "session-b" {
+		t.Fatalf("expected same-epoch switch to session-b, got %q", got)
+	}
+
+	// Higher-epoch unbind must reject subsequent lower-epoch rebind.
+	s.BindEpoch(nil, "", 3, nil)
+	if got := s.Snapshot().Value.SessionID; got != "" {
+		t.Fatalf("expected unbound session at epoch 3, got %q", got)
+	}
+	s.BindEpoch(oldClient, "session-b", 2, nil)
+	if got := s.Snapshot().Value.SessionID; got != "" {
+		t.Fatalf("expected stale rebind after unbind to be ignored, got %q", got)
+	}
+	s.Browse("")
+	if oldHits.Load() != 0 {
+		t.Fatalf("expected no requests to old client after stale rebind, got %d", oldHits.Load())
+	}
+
+	// Newer-epoch bind with a new client must succeed and route requests to newClient.
+	s.BindEpoch(newClient, "session-c", 4, nil)
+	if got := s.Snapshot().Value.SessionID; got != "session-c" {
+		t.Fatalf("expected session-c at epoch 4, got %q", got)
+	}
+	s.Browse("")
+	deadline := time.Now().Add(time.Second)
+	for s.Snapshot().Value.Busy && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if s.Snapshot().Value.Busy {
+		t.Fatal("browse request on new client did not settle")
+	}
+	if newHits.Load() == 0 {
+		t.Fatal("expected browse request to hit new client")
+	}
+	if oldHits.Load() != 0 {
+		t.Fatalf("expected zero requests to old client, got %d", oldHits.Load())
+	}
+	if got := s.Snapshot().Value.Path; got != "/work" {
+		t.Fatalf("expected browsed path /work, got %q", got)
 	}
 }
