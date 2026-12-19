@@ -586,26 +586,14 @@ func selectedPath(root, path string) error {
 	return nil
 }
 func requireOrdinaryCommitState(ctx context.Context, root string) error {
-	for _, name := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "rebase-merge", "rebase-apply", "sequencer"} {
-		path, err := selectedText(ctx, root, "", "rev-parse", "--path-format=absolute", "--git-path", name)
-		if err != nil {
-			return err
-		}
-		if _, err = os.Stat(path); err == nil {
-			return errors.New("finish or abort the current merge, rebase or sequencer operation before using selected commit")
-		} else if !os.IsNotExist(err) {
-			return err
-		}
-	}
-	repo, err := selectedText(ctx, root, "", "rev-parse", "--show-toplevel")
+	op, err := DetectInProgressOperation(ctx, root)
 	if err != nil {
 		return err
 	}
-	unmerged, err := selectedText(ctx, repo, "", "ls-files", "--unmerged")
-	if err != nil {
-		return err
+	if op.Kind != OperationNone {
+		return errors.New("finish or abort the current merge, rebase or sequencer operation before using selected commit")
 	}
-	if unmerged != "" {
+	if op.UnmergedCount > 0 {
 		return errors.New("resolve all unmerged index entries before committing")
 	}
 	return nil

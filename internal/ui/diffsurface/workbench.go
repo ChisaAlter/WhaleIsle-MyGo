@@ -30,6 +30,15 @@ type Workbench struct {
 	CompareBranches                           []git.Branch
 	comparison                                *comparisonRequest
 	CommitRef, CommitShortHash, StashRef      string
+	CommitDetail                              *git.CommitDetail
+	CommitDetailHash, CommitDetailError       string
+	CommitDetailCollapsed                     bool
+	commitDetailRequest                       *commitDetailRequest
+	CommitBranchTarget                        *git.CommitEntry
+	CommitBranchName                          string
+	CommitCherryPickTarget                    *git.CommitEntry
+	CommitRevertTarget                        *git.CommitEntry
+	HistoryCopiedHash                         string
 	HistoryOpen, HistoryLoaded                bool
 	HistoryQuery, HistoryError                string
 	HistoryCommits                            []git.CommitEntry
@@ -51,6 +60,12 @@ type Workbench struct {
 	Branches                                  []git.Branch
 	branchesRequest                           *branchListRequest
 	BranchesOpen                              bool
+	BranchDeleteTarget                        string
+	BranchDeleteForce                         bool
+	BranchRenameTarget, BranchRenameInput     string
+	BranchMergeTarget, BranchRebaseTarget     string
+	PullSyncMode                              string
+	AbortOpConfirm                            bool
 	RepositoryToolsOpen                       bool
 	BranchQuery, BranchName, BranchStatus     string
 	Repository                                bool
@@ -106,6 +121,7 @@ func scopeDiff(m Model, path string, staged bool) {
 		m.Workbench.BaseRef = ""
 		m.Workbench.CommitRef = ""
 		m.Workbench.CommitShortHash = ""
+		m.Workbench.clearCommitDetail()
 		m.Workbench.StashRef = ""
 		m.Workbench.Staged = staged
 		m.Workbench.AgainstHEAD = false
@@ -122,6 +138,7 @@ func returnToWorktreeDiff(m Model) {
 		m.Workbench.BaseRef = ""
 		m.Workbench.CommitRef = ""
 		m.Workbench.CommitShortHash = ""
+		m.Workbench.clearCommitDetail()
 		m.Workbench.StashRef = ""
 		m.Workbench.Staged = false
 		m.Workbench.AgainstHEAD = true
@@ -168,6 +185,7 @@ func paintWorkbench(c *ui.Context, m Model, fg, muted ui.Color) {
 	}
 	w.finishAsync(m)
 	ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Padding(design.Sp(1), design.Sp(3), design.Sp(1), design.Sp(3)).Label(word("工作区差异", "Diff panel")).Children(func() {
+		paintInProgressBanner(c, m, fg, muted)
 		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Wrap().AlignItems(ui.Center).Children(func() {
 			paintDiffScope(c, m)
 			if widgets.Button(c, colors, word("比较分支…", "Compare branch…"), widgets.ButtonSpec{Variant: widgets.ButtonToolbar, Size: widgets.ButtonSmall}).Disabled(!w.Repository || w.Operation != nil).Clicked() {
@@ -232,6 +250,9 @@ func paintWorkbench(c *ui.Context, m Model, fg, muted ui.Color) {
 		}
 		paintDiscard(c, m, fg, muted)
 		paintStashDropDialog(c, m, fg, muted)
+		paintBranchDialogs(c, m, fg, muted)
+		paintSyncAndOpDialogs(c, m, fg, muted)
+		paintCommitActionDialogs(c, m, fg, muted)
 		commitDialog(c, m, fg, muted)
 	})
 }

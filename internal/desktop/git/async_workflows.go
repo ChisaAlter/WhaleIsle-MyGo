@@ -606,6 +606,27 @@ func StartCommitListRead(timeout time.Duration, root string, limit, skip int, re
 	return AsyncTask{cancel: cancel, done: done}
 }
 
+// StartCommitDetailRead reads full metadata and body for a single commit asynchronously.
+func StartCommitDetailRead(timeout time.Duration, root, hash string, read func(context.Context, string, string) (CommitDetail, error), notifyOnCancel bool, onDone func(CommitDetail, error)) AsyncTask {
+	if read == nil {
+		read = GetCommitDetailContext
+	}
+	ctx, cancel := contextWithOptionalTimeout(timeout)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer cancel()
+		detail, err := read(ctx, root, hash)
+		if !notifyOnCancel && ctx.Err() != nil {
+			return
+		}
+		if onDone != nil {
+			onDone(detail, err)
+		}
+	}()
+	return AsyncTask{cancel: cancel, done: done}
+}
+
 // StartHeadCommitMessageRead reads the HEAD commit message asynchronously.
 func StartHeadCommitMessageRead(timeout time.Duration, root string, read func(context.Context, string) (string, error), notifyOnCancel bool, onDone func(string, error)) AsyncTask {
 	if read == nil {
