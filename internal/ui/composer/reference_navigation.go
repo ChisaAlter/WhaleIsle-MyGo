@@ -15,7 +15,7 @@ type referenceCrumb struct {
 
 // Completion is an editor mutation, so one Undo restores the original token
 // and selection just as it does for typing or a pasted reference.
-func replaceSuggestionToken(m Model, token TokenRange, text string) bool {
+func replaceSuggestionToken(m *Model, token TokenRange, text string) bool {
 	if m.Draft == nil || token.Start < 0 || token.End < token.Start || token.End > len(*m.Draft) {
 		return false
 	}
@@ -28,7 +28,7 @@ func replaceSuggestionToken(m Model, token TokenRange, text string) bool {
 	return true
 }
 
-func applySuggestDrill(m Model, it suggestItem, tok TokenRange) {
+func applySuggestDrill(m *Model, it suggestItem, tok TokenRange) {
 	if m.Draft == nil || it.drill == "" {
 		return
 	}
@@ -51,7 +51,7 @@ func applySuggestDrill(m Model, it suggestItem, tok TokenRange) {
 	}
 }
 
-func referenceBreadcrumbs(m Model) []referenceCrumb {
+func referenceBreadcrumbs(m *Model) []referenceCrumb {
 	kind, query, _, quoted, open := activeSuggestion(m, m.TextInput)
 	state := suggestionState(m, m.TextInput)
 	if !open || kind != SuggestMention || state == nil || state.drilled == nil {
@@ -86,7 +86,7 @@ func referenceBreadcrumbs(m Model) []referenceCrumb {
 	return out
 }
 
-func paintReferenceBreadcrumbs(c *ui.Context, m Model, tok TokenRange) {
+func paintReferenceBreadcrumbs(c *ui.Context, m *Model, tok TokenRange) {
 	crumbs := referenceBreadcrumbs(m)
 	if len(crumbs) == 0 {
 		return

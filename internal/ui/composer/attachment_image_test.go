@@ -186,7 +186,7 @@ func TestAttachmentGIFThumbnailRailAnimates(t *testing.T) {
 		defer func() { composerMedia = previous }()
 		d := NewDraftState("")
 		d.Attachments = []session.ComposerAttachment{attachmentFixture("moving.gif", attachmentGIFFixture(t, 2, 2, 1, -1))}
-		tt := ui.NewTester(func(c *ui.Context) { paintAttachmentRail(c, Model{State: d}, ui.RGB(0, 0, 0), ui.RGB(80, 80, 80)) }, 600, 400)
+		tt := ui.NewTester(func(c *ui.Context) { paintAttachmentRail(c, &Model{State: d}, ui.RGB(0, 0, 0), ui.RGB(80, 80, 80)) }, 600, 400)
 		// The preview label exists during loading. Drain its asynchronous decode
 		// before the first rendered frame starts the animation's paint clock.
 		synctest.Wait()

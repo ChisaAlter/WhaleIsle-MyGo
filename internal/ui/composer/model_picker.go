@@ -7,7 +7,7 @@ import (
 	"whaleisle/internal/ui/i18n"
 )
 
-func paintModelPicker(c *ui.Context, m Model, height float32) {
+func paintModelPicker(c *ui.Context, m *Model, height float32) {
 	// The model-selection plugin owns this entire seat, independently of its
 	// optional label decorator. Omitting the subtree also retires local menus;
 	// the Host's model projection remains available to the session store.
@@ -56,7 +56,7 @@ func paintModelPicker(c *ui.Context, m Model, height float32) {
 // selection or catalog refresh is in flight, "Choose model" before any
 // selection, and the router's resolved model name when a selection exists
 // without a matching catalog row.
-func paintModelSeat(c *ui.Context, m Model) {
+func paintModelSeat(c *ui.Context, m *Model) {
 	t := design.For(c)
 	muted := t.MutedForeground
 	owner := ui.Box(c)

@@ -72,7 +72,7 @@ func TestPickerRowsAndContextMeterUseAccentForegroundWhenActive(t *testing.T) {
 		}
 		tt := ui.NewTester(func(c *ui.Context) {
 			ui.Column(c).Fill().Background(ui.RGB(255, 255, 255)).Padding(220, 24, 24, 24).Children(func() {
-				paintPermissionPicker(c, m, design.For(c).MutedForeground)
+				paintPermissionPicker(c, &m, design.For(c).MutedForeground)
 			})
 		}, 600, 360)
 		now := time.Unix(1000, 0)
@@ -133,7 +133,7 @@ func TestPickerRowsAndContextMeterUseAccentForegroundWhenActive(t *testing.T) {
 		}
 		tt := ui.NewTester(func(c *ui.Context) {
 			ui.Column(c).Fill().Background(ui.RGB(255, 255, 255)).Padding(40, 40, 40, 40).Children(func() {
-				paintContextMeter(c, snap, 28)
+				paintContextMeter(c, &snap, 28)
 			})
 		}, 400, 200)
 		tt.Frame()
@@ -185,7 +185,7 @@ func TestPickerRowsAndContextMeterUseAccentForegroundWhenActive(t *testing.T) {
 		}
 		tt := ui.NewTester(func(c *ui.Context) {
 			ui.Column(c).Fill().Background(ui.RGB(255, 255, 255)).Padding(260, 24, 24, 24).Children(func() {
-				paintGroupedModelCatalog(c, m, 28)
+				paintGroupedModelCatalog(c, &m, 28)
 			})
 		}, 640, 420)
 		now := time.Unix(1000, 0)
@@ -239,7 +239,7 @@ func TestPickerRowsAndContextMeterUseAccentForegroundWhenActive(t *testing.T) {
 		smallM.Snapshot.ModelCatalogChoices = choices[:2]
 		smallTT := ui.NewTester(func(c *ui.Context) {
 			ui.Column(c).Fill().Background(ui.RGB(255, 255, 255)).Padding(260, 24, 24, 24).Children(func() {
-				paintGroupedModelCatalog(c, smallM, 28)
+				paintGroupedModelCatalog(c, &smallM, 28)
 			})
 		}, 640, 420)
 		smallTT.SetTime(now)
@@ -279,7 +279,7 @@ func TestPickerRowsAndContextMeterUseAccentForegroundWhenActive(t *testing.T) {
 		}
 		tt := ui.NewTester(func(c *ui.Context) {
 			ui.Column(c).Fill().Background(ui.RGB(255, 255, 255)).Padding(40, 40, 40, 40).Children(func() {
-				paintModelSeat(c, m)
+				paintModelSeat(c, &m)
 			})
 		}, 480, 200)
 		now := time.Unix(1000, 0)
@@ -366,7 +366,7 @@ func TestPickerRowsAndContextMeterUseAccentForegroundWhenActive(t *testing.T) {
 		}
 		tt := ui.NewTester(func(c *ui.Context) {
 			ui.Column(c).Fill().Background(ui.RGB(255, 255, 255)).Padding(24, 24, 24, 24).Children(func() {
-				paintSkillsPopup(c, m, items, "")
+				paintSkillsPopup(c, &m, items, "")
 			})
 		}, 560, 320)
 		now := time.Unix(1000, 0)
@@ -400,7 +400,7 @@ func TestPickerRowsAndContextMeterUseAccentForegroundWhenActive(t *testing.T) {
 			ui.Column(c).Fill().Background(ui.RGB(255, 255, 255)).Padding(200, 24, 24, 24).Children(func() {
 				card := ui.Box(c).FillWidth().Height(80)
 				card.Children(func() {
-					paintSuggestPopup(c, m, card, items, SuggestSlash, TokenRange{Start: 0, End: 4})
+					paintSuggestPopup(c, &m, card, items, SuggestSlash, TokenRange{Start: 0, End: 4})
 				})
 			})
 		}, 560, 340)
@@ -480,7 +480,7 @@ func TestPickerRowsAndContextMeterUseAccentForegroundWhenActive(t *testing.T) {
 		}
 		tt := ui.NewTester(func(c *ui.Context) {
 			ui.Column(c).Fill().Background(ui.RGB(255, 255, 255)).Padding(24, 24, 24, 24).Children(func() {
-				paintMentionChips(c, m, ParseDraftMentions(d.Text), design.For(c).MutedForeground, design.For(c).Accent, true, nil, nil)
+				paintMentionChips(c, &m, ParseDraftMentions(d.Text), design.For(c).MutedForeground, design.For(c).Accent, true, nil, nil)
 			})
 		}, 500, 160)
 		now := time.Unix(1000, 0)

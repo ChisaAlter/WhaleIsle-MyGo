@@ -24,7 +24,7 @@ func TestNativeDraftAccessibleReplacementUsesDraftHistoryAndSend(t *testing.T) {
 			if _, ok := any(&client.input).(ui.AccessibleTextInputClient); !ok {
 				t.Fatal("registered native wrapper lost the accessibility contract")
 			}
-			if info := client.input.TextInputAccessibility(); !info.Multiline || info.Placeholder != composerPlaceholder(m) || info.Password || info.ReadOnly {
+			if info := client.input.TextInputAccessibility(); !info.Multiline || info.Placeholder != composerPlaceholder(&m) || info.Password || info.ReadOnly {
 				t.Fatalf("composer accessibility metadata: %+v", info)
 			}
 			if err := tt.SetValue(composerText("输入草稿", "Composer draft"), "新😀草稿\n第二行"); err != nil {

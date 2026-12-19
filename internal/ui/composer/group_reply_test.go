@@ -23,15 +23,15 @@ func TestGroupReplyDraftPreservesCancellation(t *testing.T) {
 }
 
 func TestGroupMentionCandidatesKeepStableName(t *testing.T) {
-	items := buildSuggestItems(Model{GroupMembers: []session.GroupMember{{ID: "b", Name: "stable", Title: "Display"}}}, SuggestMention, "display")
+	items := buildSuggestItems(&Model{GroupMembers: []session.GroupMember{{ID: "b", Name: "stable", Title: "Display"}}}, SuggestMention, "display")
 	if len(items) != 1 || items[0].insert != "@stable " {
 		t.Fatal(items)
 	}
-	items = buildSuggestItems(Model{GroupMembers: []session.GroupMember{}}, SuggestMention, "all")
+	items = buildSuggestItems(&Model{GroupMembers: []session.GroupMember{}}, SuggestMention, "all")
 	if len(items) != 1 || items[0].insert != "@everyone " {
 		t.Fatal(items)
 	}
-	if got := buildSuggestItemsWithQuote(Model{GroupMembers: []session.GroupMember{}}, SuggestMention, "all", true); len(got) != 0 {
+	if got := buildSuggestItemsWithQuote(&Model{GroupMembers: []session.GroupMember{}}, SuggestMention, "all", true); len(got) != 0 {
 		t.Fatal(got)
 	}
 }

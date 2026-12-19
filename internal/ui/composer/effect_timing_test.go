@@ -240,21 +240,21 @@ func TestEffectTimingTypingLifecycle(t *testing.T) {
 	draft := ""
 	client := NewDraftClient(&draft)
 	m := Model{TypingFx: true, TypingFxStyle: json.RawMessage(`{"effect":"drop","cursor":"block"}`)}
-	client.configureTyping(m, false)
+	client.configureTyping(&m, false)
 	born := time.Unix(100, 123)
 	client.typing.caretBorn = born
 	client.captureTyping("", "a")
-	client.configureTyping(m, false)
+	client.configureTyping(&m, false)
 	if len(client.typing.echoes) != 1 || client.typing.caretBorn != born {
 		t.Fatal("ordinary frame restarted typing effects")
 	}
 	m.TypingFxStyle = json.RawMessage(`{"effect":"rise","cursor":"block"}`)
-	client.configureTyping(m, false)
+	client.configureTyping(&m, false)
 	if len(client.typing.echoes) != 0 {
 		t.Fatal("effect switch retained canceled echoes")
 	}
 	client.captureTyping("", "a")
-	client.configureTyping(m, true)
+	client.configureTyping(&m, true)
 	if len(client.typing.echoes) != 0 || !client.typing.caretBorn.IsZero() {
 		t.Fatal("reduced motion retained typing animation")
 	}
@@ -264,7 +264,7 @@ func TestTypingEffectsIMECommitPasteUndoDeleteAndBatch(t *testing.T) {
 	draft := ""
 	client := NewDraftClient(&draft)
 	m := Model{TypingFx: true, TypingFxStyle: json.RawMessage(`{"effect":"drop","cursor":"block"}`)}
-	client.configureTyping(m, false)
+	client.configureTyping(&m, false)
 
 	ti := typingInputClient{DraftClient: client}
 

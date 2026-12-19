@@ -187,7 +187,7 @@ func attachmentDisplayStatus(d *DraftState, i int) string {
 
 // Draft files share the original 64-DIP rail: files are 240 wide and images 64.
 // Metadata reads and upload state never reserve an additional vertical block.
-func paintAttachmentRail(c *ui.Context, m Model, fg, muted ui.Color) {
+func paintAttachmentRail(c *ui.Context, m *Model, fg, muted ui.Color) {
 	t := design.For(c)
 	d := m.State
 	paintFileIntake(c, d, muted)

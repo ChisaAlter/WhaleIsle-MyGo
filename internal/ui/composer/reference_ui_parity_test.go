@@ -17,7 +17,7 @@ func TestReferenceCanonicalIdentity(t *testing.T) {
 			{Kind: "file", Path: "my file.txt"}, {Kind: "directory", Path: "my folder"},
 		}
 	}}
-	got := buildSuggestItems(m, SuggestMention, "")
+	got := buildSuggestItems(&m, SuggestMention, "")
 	if len(got) != 4 || got[0].insert != one+" " || got[1].insert != two+" " || got[0].sub == got[1].sub || got[2].insert != `@"my file.txt" ` || got[3].insert != `@"my folder/" ` || got[3].drill != `@"my folder/` {
 		t.Fatalf("%+v", got)
 	}
@@ -42,7 +42,7 @@ func TestReferenceCandidatesRemainReachableAfterFiles(t *testing.T) {
 	mention := "@[same title](dsh-session:ImEi)"
 	candidates = append(candidates, session.ReferenceCandidate{Kind: "session", Label: "same title", SessionID: "a", Mention: mention})
 	m := Model{OnSearchReferences: func(string, bool) []session.ReferenceCandidate { return candidates }}
-	got := buildSuggestItems(m, SuggestMention, "")
+	got := buildSuggestItems(&m, SuggestMention, "")
 	if len(got) != 10 || got[9].insert != mention+" " {
 		t.Fatalf("session candidate truncated: %+v", got)
 	}
@@ -71,7 +71,7 @@ func TestReferenceMentionScrubsRawSessionIDsAndFileCommandHasDescription(t *test
 			},
 		}
 	}}
-	got := buildSuggestItems(m, SuggestMention, "")
+	got := buildSuggestItems(&m, SuggestMention, "")
 	if len(got) != 2 {
 		t.Fatalf("got=%+v", got)
 	}
@@ -82,7 +82,7 @@ func TestReferenceMentionScrubsRawSessionIDsAndFileCommandHasDescription(t *test
 		t.Fatalf("session mention formatting unexpected: %+v", got[1])
 	}
 
-	slashRows, err := nativeSlashCatalog(Model{
+	slashRows, err := nativeSlashCatalog(&Model{
 		Snapshot: session.ViewState{
 			ClientReady:        true,
 			SelectedID:         "s1",

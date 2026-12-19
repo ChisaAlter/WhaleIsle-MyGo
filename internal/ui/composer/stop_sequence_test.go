@@ -41,7 +41,7 @@ func TestStopSequence(t *testing.T) {
 	stopped, edits := 0, 0
 	m := Model{Draft: &d.Text, State: d, TextInput: d.Client, UseTextInputClient: true, Snapshot: session.ViewState{ClientReady: true, StopSequenceMS: 500, SelectedID: "A", StopTurnSeq: 7, StopGeneration: 2, Items: []session.Item{{SessionID: "A", Running: true}}}, OnStop: func() { stopped++ }, OnCancelEdit: func() { edits++ }}
 	escape := func(mods ui.Modifiers, repeat bool) bool {
-		return draftInputEvent(d.Client, m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEscape, Mods: mods, Repeat: repeat})
+		return draftInputEvent(d.Client, &m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEscape, Mods: mods, Repeat: repeat})
 	}
 	if !escape(0, false) || stopped != 0 || !escape(0, false) || stopped != 1 {
 		t.Fatal("native double Escape did not stop once")
@@ -69,7 +69,7 @@ func TestStopSequence(t *testing.T) {
 		case "repeat":
 			escape(0, true)
 		case "other-key":
-			draftInputEvent(d.Client, m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyLeft})
+			draftInputEvent(d.Client, &m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyLeft})
 		default:
 			escape(0, false)
 		}

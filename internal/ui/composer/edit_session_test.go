@@ -18,16 +18,16 @@ func TestMessageEditFixture(t *testing.T) {
 	}
 	d.Text = "/new"
 	d.Error = "retry"
-	if handleSlashSend(Model{Editing: true}, d.Text) {
+	if handleSlashSend(&Model{Editing: true}, d.Text) {
 		t.Fatal("edit claimed command")
 	}
 	d.Client.SetMarkedText(nil, "中", ui.TextInputRange{})
 	m := Model{Editing: true, OnCancelEdit: d.EndEdit}
-	if draftInputEvent(d.Client, m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEscape}) || d.EditSeq == 0 {
+	if draftInputEvent(d.Client, &m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEscape}) || d.EditSeq == 0 {
 		t.Fatal("IME escape canceled edit")
 	}
 	d.Client.SetSelectionUTF16(0, 0)
-	if !draftInputEvent(d.Client, m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEscape}) {
+	if !draftInputEvent(d.Client, &m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEscape}) {
 		t.Fatal("escape ignored")
 	}
 	if d.Text != "saved draft" || len(d.Attachments) != 1 || d.EditSeq != 0 || d.Error != "" {

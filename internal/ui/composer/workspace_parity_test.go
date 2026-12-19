@@ -107,8 +107,8 @@ func TestComposerPhaseAndPanelsRetainMarkedIMEOwner(t *testing.T) {
 	for step, change := range []func(){
 		func() { m.Hero = false },
 		func() { m.SkillsOpen = true },
-		func() { m.SkillsOpen = false; toggleCommandLauncher(m) },
-		func() { dismissSuggestion(m, d.Client); d.GroupReply = &GroupReplyDraft{ThreadID: "fixture"} },
+		func() { m.SkillsOpen = false; toggleCommandLauncher(&m) },
+		func() { dismissSuggestion(&m, d.Client); d.GroupReply = &GroupReplyDraft{ThreadID: "fixture"} },
 		func() { d.GroupReply = nil; m.Hero = true },
 	} {
 		change()

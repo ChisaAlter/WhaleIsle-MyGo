@@ -278,7 +278,7 @@ func TestModelSeatWithoutCatalogShowsUnconfiguredGuidanceLoadingAndSettings(t *t
 	}
 	reloaded, openedSettings := 0, 0
 	tt := ui.NewTester(func(c *ui.Context) {
-		paintModelPicker(c, Model{
+		paintModelPicker(c, &Model{
 			Snapshot:            snap,
 			OnRetryModels:       func() { reloaded++ },
 			OnOpenModelSettings: func() { openedSettings++ },

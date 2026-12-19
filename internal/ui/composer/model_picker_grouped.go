@@ -152,7 +152,7 @@ func groupedModelChoices(s session.ViewState, query string) []modelCatalogGroup 
 	}
 	return filtered
 }
-func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
+func paintGroupedModelCatalog(c *ui.Context, m *Model, height float32) {
 	t := design.For(c)
 	muted := t.MutedForeground
 	secondary := t.SecondaryForeground
@@ -380,8 +380,13 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 				if state.Active >= len(visible) {
 					state.Active = 0
 				}
+				inert := m.Inert
+				selectionBusy := m.Snapshot.ModelSelectionBusy
+				modelPick := m.ModelPick
+				onModelChange := m.OnModelChange
+				onModelAndEffortChange := m.OnModelAndEffortChange
 				choose := func(label string) {
-					if m.Inert || m.Snapshot.ModelSelectionBusy || m.OnModelChange == nil {
+					if inert || selectionBusy || onModelChange == nil {
 						return
 					}
 					state.Open = false
@@ -390,22 +395,22 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 					// Element has expired. The stable handle requests the trigger
 					// in this window after the closed menu is rebuilt.
 					triggerFocus.RequestFocus(c)
-					if m.ModelPick != nil {
-						*m.ModelPick = label
+					if modelPick != nil {
+						*modelPick = label
 					}
-					m.OnModelChange(label)
+					onModelChange(label)
 				}
 				chooseEffort := func(modelLabel, effortLabel string) {
-					if m.Inert || m.Snapshot.ModelSelectionBusy || m.OnModelAndEffortChange == nil {
+					if inert || selectionBusy || onModelAndEffortChange == nil {
 						return
 					}
 					state.Open = false
 					state.Query = ""
 					triggerFocus.RequestFocus(c)
-					if m.ModelPick != nil {
-						*m.ModelPick = modelLabel
+					if modelPick != nil {
+						*modelPick = modelLabel
 					}
-					m.OnModelAndEffortChange(modelLabel, effortLabel)
+					onModelAndEffortChange(modelLabel, effortLabel)
 				}
 				if len(m.Snapshot.ModelLabels) > 4 {
 					ui.Box(c).FillWidth().Margin(design.Sp(0.5), 0, design.Sp(1), 0).Children(func() {
@@ -424,13 +429,13 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 							}
 							switch ev.Key {
 							case ui.KeyDown:
-								if !m.Snapshot.ModelSelectionBusy && len(visible) > 0 {
+								if !selectionBusy && len(visible) > 0 {
 									state.Active = (state.Active + 1) % len(visible)
 									state.ScrollActive = true
 								}
 								return true
 							case ui.KeyUp:
-								if !m.Snapshot.ModelSelectionBusy && len(visible) > 0 {
+								if !selectionBusy && len(visible) > 0 {
 									state.Active = (state.Active + len(visible) - 1) % len(visible)
 									state.ScrollActive = true
 								}

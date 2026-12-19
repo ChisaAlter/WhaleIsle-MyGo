@@ -28,17 +28,17 @@ func TestParityReferenceDiscoveryOffRenderer(t *testing.T) {
 	selection := 0
 	m.SuggestList = &ui.ListState{Selected: &selection}
 	returned := make(chan struct{})
-	go func() { d.references.query(m, "slow", false); close(returned) }()
+	go func() { d.references.query(&m, "slow", false); close(returned) }()
 	select {
 	case <-returned:
 	case <-time.After(time.Second):
 		t.Fatal("render path blocked on discovery")
 	}
 	<-started
-	if !handleSuggestKey(d.Client, m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter}) {
+	if !handleSuggestKey(d.Client, &m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter}) {
 		t.Fatal("pending reference Enter fell through to send")
 	}
-	d.references.query(m, "new", false)
+	d.references.query(&m, "new", false)
 	<-started
 	close(release)
 	select {
@@ -46,7 +46,7 @@ func TestParityReferenceDiscoveryOffRenderer(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("query did not publish")
 	}
-	rows := d.references.query(m, "new", false)
+	rows := d.references.query(&m, "new", false)
 	if len(rows) != 1 || rows[0].Path != "new.txt" {
 		t.Fatalf("stale reference receipt: %+v", rows)
 	}
@@ -57,12 +57,12 @@ func TestParityChildAcceleratedAndStop(t *testing.T) {
 	accelerated := false
 	stops := 0
 	m := Model{Draft: &d.Text, State: d, TextInput: d.Client, Editing: true, Child: true, Snapshot: session.ViewState{SelectedID: "child", ClientReady: true, StopSequenceMS: 500, StopTurnSeq: 3, Items: []session.Item{{SessionID: "child", Running: true}}}, OnSubmitGesture: func(value bool) { accelerated = value }, OnStop: func() { stops++ }}
-	draftInputEvent(d.Client, m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter, Mods: ui.Ctrl})
+	draftInputEvent(d.Client, &m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter, Mods: ui.Ctrl})
 	if !accelerated {
 		t.Fatal("child chord lost")
 	}
 	for i := 0; i < 2; i++ {
-		draftInputEvent(d.Client, m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEscape})
+		draftInputEvent(d.Client, &m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEscape})
 	}
 	if stops != 1 {
 		t.Fatal("literal child commands incorrectly suppressed double Escape")

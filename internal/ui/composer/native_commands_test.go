@@ -141,7 +141,7 @@ func testModelRow(name string, active bool) NativeCommandOption {
 func TestNativeCommandPortsOnlyDecorateExistingHostRows(t *testing.T) {
 	snap := nativeCommandSnapshot(t)
 	m := Model{Snapshot: snap, OnNativeCommandAction: func(NativeCommandOwner, string) bool { return true }}
-	rows, err := nativeSlashCatalog(m)
+	rows, err := nativeSlashCatalog(&m)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestNativeCommandPortsOnlyDecorateExistingHostRows(t *testing.T) {
 		}
 	}
 	m.Snapshot.SlashCommands = nil
-	rows, err = nativeSlashCatalog(m)
+	rows, err = nativeSlashCatalog(&m)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestNativeCommandPortsOnlyDecorateExistingHostRows(t *testing.T) {
 	for _, name := range []string{"file", "model"} {
 		m.Snapshot = snap
 		m.Snapshot.SlashCommands = append(append([]api.ListResultItem2(nil), snap.SlashCommands...), api.ListResultItem2{Name: name})
-		if _, err = nativeSlashCatalog(m); err == nil || !strings.Contains(err.Error(), "collides") {
+		if _, err = nativeSlashCatalog(&m); err == nil || !strings.Contains(err.Error(), "collides") {
 			t.Fatalf("Host /%s collision hidden: %v", name, err)
 		}
 	}
@@ -216,7 +216,7 @@ func TestNativeActionMenuAndBareKeepAttachments(t *testing.T) {
 				return true
 			}
 			if menu {
-				if !pickSlashCommand(m, suggestItem{insert: "/" + name + " ", command: true}, TokenRange{0, len(d.Text)}) {
+				if !pickSlashCommand(&m, suggestItem{insert: "/" + name + " ", command: true}, TokenRange{0, len(d.Text)}) {
 					t.Fatal("menu action not claimed")
 				}
 			} else if !d.HandleNativeCommand(snap, m.OnNativeCommandAction) {
@@ -240,7 +240,7 @@ func TestNativeCommandChildRoomAndUnregisteredOwners(t *testing.T) {
 	_, m, _ := suggestionFixture("/model")
 	m.Snapshot = snap
 	m.GroupMembers = []session.GroupMember{}
-	if len(slashMenuItems(m, "")) != 0 || handleModelCommand(m) {
+	if len(slashMenuItems(&m, "")) != 0 || handleModelCommand(&m) {
 		t.Fatal("room exposed native command source")
 	}
 	missing := snap
@@ -326,7 +326,7 @@ func TestNativePopupMenuCASRejectsUndoABA(t *testing.T) {
 	d, m, tt, changed := nativePopupFixture(t, text, []NativeCommandOption{testModelRow("Beta", false)})
 	m.OnSelectNativeCommandModel = func(context.Context, NativeCommandOwner, session.ModelSelection) error { return nil }
 	d.Client.SetSelectionUTF16(13, 13)
-	if !pickSlashCommand(*m, suggestItem{insert: "/model ", command: true}, TokenRange{7, 13}) {
+	if !pickSlashCommand(&*m, suggestItem{insert: "/model ", command: true}, TokenRange{7, 13}) {
 		t.Fatal("inline model menu not claimed")
 	}
 	tt.Frame()
@@ -507,8 +507,8 @@ func TestNativePopupSendOpensOneShell(t *testing.T) {
 	if _, ok := tt.Find(composerText("搜索命令选项", "Search command options")); !ok || d.Text != "/model" {
 		t.Fatal("Send did not open retained command popup")
 	}
-	kind, q, _, quoted, open := activeSuggestion(*m, d.Client)
-	if open && len(buildSuggestItemsWithQuote(*m, kind, q, quoted)) > 0 {
+	kind, q, _, quoted, open := activeSuggestion(&*m, d.Client)
+	if open && len(buildSuggestItemsWithQuote(&*m, kind, q, quoted)) > 0 {
 		t.Fatal("Send left the slash menu active beside its popup")
 	}
 }

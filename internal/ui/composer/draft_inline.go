@@ -12,7 +12,7 @@ import (
 
 // Inline controls use the same object rectangles as native selection and hit
 // testing. Pointer capture belongs to the draft, including a drag across chips.
-func paintInlineDraftChips(c *ui.Context, client *DraftClient, m Model, fg, muted, accent ui.Color) {
+func paintInlineDraftChips(c *ui.Context, client *DraftClient, m *Model, fg, muted, accent ui.Color) {
 	t := design.For(c)
 	left, _, top := client.ins()
 	for _, chip := range client.inlineChips {
@@ -86,7 +86,7 @@ func (c *DraftClient) chipAt(p ui.Point) (*draftInlineChip, bool) {
 	return nil, false
 }
 
-func (c *DraftClient) pointerEvent(m Model, ev ui.InputEvent) bool {
+func (c *DraftClient) pointerEvent(m *Model, ev ui.InputEvent) bool {
 	point := ui.Point{X: ev.X, Y: ev.Y}
 	switch ev.Kind {
 	case ui.InputBlur:

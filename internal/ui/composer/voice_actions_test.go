@@ -15,7 +15,7 @@ func TestVoiceEscapeOwnsCancellation(t *testing.T) {
 		m := Model{Draft: &draft.Text, State: draft, Voice: voiceinput.Status{Phase: phase}, Snapshot: session.ViewState{ClientReady: true, SelectedID: "A", StopSequenceMS: 500, Items: []session.Item{{SessionID: "A", Running: true}}}, OnCancelVoice: func() { canceled++ }, OnStop: func() { stopped++ }}
 		key := ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEscape}
 		for i := 0; i < 2; i++ {
-			if !draftInputEvent(draft.Client, m, key) {
+			if !draftInputEvent(draft.Client, &m, key) {
 				t.Fatal("voice Escape unhandled")
 			}
 		}
@@ -38,7 +38,7 @@ func TestVoiceEscapeOwnsCancellation(t *testing.T) {
 			if barrier == "repeat" {
 				ev.Repeat = true
 			}
-			draftInputEvent(draft.Client, m, ev)
+			draftInputEvent(draft.Client, &m, ev)
 			if canceled != 2 || stopped != 0 {
 				t.Fatalf("%s bypassed %s", phase, barrier)
 			}

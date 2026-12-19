@@ -55,7 +55,7 @@ var (
 	}()
 )
 
-func (client *DraftClient) configureTyping(m Model, reduced bool) {
+func (client *DraftClient) configureTyping(m *Model, reduced bool) {
 	if !m.TypingFx || reduced {
 		client.typing.enabled = m.TypingFx
 		client.typing.reduced = reduced

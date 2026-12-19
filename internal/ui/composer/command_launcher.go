@@ -13,7 +13,7 @@ type commandLauncher struct {
 	token                   TokenRange
 }
 
-func toggleCommandLauncher(m Model) {
+func toggleCommandLauncher(m *Model) {
 	if m.Draft == nil || m.Editing || m.State != nil && (m.State.Sending || m.State.Preparing > 0) {
 		return
 	}
@@ -51,7 +51,7 @@ func toggleCommandLauncher(m Model) {
 
 // Commands keep source priority over same-name skills, matching Host command
 // adjudication. Skill picks insert the literal reference and never execute it.
-func slashMenuItems(m Model, query string) []suggestItem {
+func slashMenuItems(m *Model, query string) []suggestItem {
 	if m.GroupMembers != nil {
 		return nil
 	}
@@ -138,7 +138,7 @@ func slashMenuItems(m Model, query string) []suggestItem {
 	}
 	return out
 }
-func isSkillOnlyInvocation(m Model, line string) bool {
+func isSkillOnlyInvocation(m *Model, line string) bool {
 	fields := strings.Fields(line)
 	if len(fields) == 0 {
 		return false

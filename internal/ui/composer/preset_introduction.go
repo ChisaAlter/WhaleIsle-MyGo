@@ -18,7 +18,7 @@ type presetIntroduction struct {
 
 // Creator's staged choice announces itself once. Glyphs retain their full
 // layout width throughout the reveal; only their ink moves and fades.
-func paintPresetIntroduction(c *ui.Context, m Model, caption string, fg ui.Color) {
+func paintPresetIntroduction(c *ui.Context, m *Model, caption string, fg ui.Color) {
 	root := ui.Row(c.Key("preset-introduction")).Gap(design.Sp(1)).Grow(1).MinWidth(0).AlignItems(ui.Center)
 	state := ui.Local(root, "timeline", func() presetIntroduction { return presetIntroduction{} })
 	font := ui.Font{Family: c.Theme().Font, Size: design.TextChip.Size, Weight: design.WeightMedium}

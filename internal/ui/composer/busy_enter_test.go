@@ -13,7 +13,7 @@ func TestBusyEnterNativeGestureIMEAndFocus(t *testing.T) {
 	legacy := 0
 	m := Model{Draft: &d.Text, State: d, TextInput: d.Client, UseTextInputClient: true, Snapshot: session.ViewState{SelectedID: "A"}, OnSubmitGesture: func(acc bool) { gestures = append(gestures, acc) }, OnSubmit: func() { legacy++ }}
 	key := func(mods ui.Modifiers, repeat bool) bool {
-		return draftInputEvent(d.Client, m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter, Mods: mods, Repeat: repeat})
+		return draftInputEvent(d.Client, &m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter, Mods: mods, Repeat: repeat})
 	}
 	otherMod := ui.Super
 	if ui.Cmd == ui.Super {

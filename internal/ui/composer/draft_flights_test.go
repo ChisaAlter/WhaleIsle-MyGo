@@ -67,11 +67,11 @@ func TestEnterDuringOrdinaryAdmission(t *testing.T) {
 	d := NewDraftState("next")
 	calls := 0
 	m := Model{Draft: &d.Text, State: d, Snapshot: session.ViewState{PromptBusy: true}, OnSubmit: func() { calls++ }}
-	if !draftInputEvent(d.Client, m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter}) || calls != 1 {
+	if !draftInputEvent(d.Client, &m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter}) || calls != 1 {
 		t.Fatal("ordinary admission swallowed Enter")
 	}
 	d.Sending = true
-	draftInputEvent(d.Client, m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter})
+	draftInputEvent(d.Client, &m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter})
 	if calls != 1 {
 		t.Fatal("exclusive command/edit allowed concurrent send")
 	}

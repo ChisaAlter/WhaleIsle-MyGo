@@ -61,18 +61,22 @@ func clampResizeHeight(height, rootH float32) float32 {
 	return h
 }
 
-func resizeInputHeight(c *ui.Context, m Model, natural float32) float32 {
+func resizeInputHeight(c *ui.Context, m *Model, natural float32) float32 {
 	if !m.ResizeEnabled || m.Resize == nil || m.Resize.Height <= 0 {
 		return natural
 	}
 	return clampResizeHeight(m.Resize.Height, c.Root().Bounds().H)
 }
 
-func paintResizeHandles(c *ui.Context, m Model, card ui.Element, muted ui.Color) {
+func paintResizeHandles(c *ui.Context, m *Model, card ui.Element, muted ui.Color) {
 	if !m.ResizeEnabled || m.Resize == nil {
 		return
 	}
 	s := m.Resize
+	hero := m.Hero
+	textInput := m.TextInput
+	maxWidth := m.ResizeMaxWidth
+	onResizeEnd := m.OnResizeEnd
 	// Input callbacks run outside the build pass, where ui.Element geometry and
 	// focus are unavailable (mygo panics: "element from pass N used in pass N").
 	// Address each control through its ui.Handle, which reads committed geometry
@@ -121,11 +125,11 @@ func paintResizeHandles(c *ui.Context, m Model, card ui.Element, muted ui.Color)
 				s.originSize = cardW
 				if axis == "height" {
 					s.originSize = float32(36)
-					if m.Hero {
+					if hero {
 						s.originSize = 52
 					}
-					if m.TextInput != nil {
-						s.originSize = m.TextInput.viewportHeight
+					if textInput != nil {
+						s.originSize = textInput.viewportHeight
 					}
 					if s.Height > 0 {
 						s.originSize = s.Height
@@ -143,7 +147,7 @@ func paintResizeHandles(c *ui.Context, m Model, card ui.Element, muted ui.Color)
 					if axis == "left" {
 						delta = -delta
 					}
-					s.Width = min(m.ResizeMaxWidth, max(min(float32(280), m.ResizeMaxWidth), s.originSize+delta))
+					s.Width = min(maxWidth, max(min(float32(280), maxWidth), s.originSize+delta))
 				}
 				return true
 			case ui.InputPointerUp:
@@ -153,13 +157,13 @@ func paintResizeHandles(c *ui.Context, m Model, card ui.Element, muted ui.Color)
 				s.dragging = ""
 				if axis == "height" {
 					s.heightPending = true
-					if m.OnResizeEnd != nil {
-						m.OnResizeEnd("height", s.Height)
+					if onResizeEnd != nil {
+						onResizeEnd("height", s.Height)
 					}
 				} else {
 					s.widthPending = true
-					if m.OnResizeEnd != nil {
-						m.OnResizeEnd("width", s.Width)
+					if onResizeEnd != nil {
+						onResizeEnd("width", s.Width)
 					}
 				}
 				return true
@@ -176,13 +180,13 @@ func paintResizeHandles(c *ui.Context, m Model, card ui.Element, muted ui.Color)
 						return false
 					}
 					current := s.Height
-					if current <= 0 && m.TextInput != nil {
-						current = m.TextInput.viewportHeight
+					if current <= 0 && textInput != nil {
+						current = textInput.viewportHeight
 					}
 					s.Height = clampResizeHeight(current+delta, rootH)
 					s.heightPending = true
-					if m.OnResizeEnd != nil {
-						m.OnResizeEnd("height", s.Height)
+					if onResizeEnd != nil {
+						onResizeEnd("height", s.Height)
 					}
 				} else {
 					if ev.Key == ui.KeyRight {
@@ -201,10 +205,10 @@ func paintResizeHandles(c *ui.Context, m Model, card ui.Element, muted ui.Color)
 					if current <= 0 {
 						current = cardW
 					}
-					s.Width = min(m.ResizeMaxWidth, max(min(float32(280), m.ResizeMaxWidth), current+delta))
+					s.Width = min(maxWidth, max(min(float32(280), maxWidth), current+delta))
 					s.widthPending = true
-					if m.OnResizeEnd != nil {
-						m.OnResizeEnd("width", s.Width)
+					if onResizeEnd != nil {
+						onResizeEnd("width", s.Width)
 					}
 				}
 				return true

@@ -9,13 +9,13 @@ import (
 func TestReferenceDirectoryEnterSettles(t *testing.T) {
 	d, m, _ := suggestionFixture(`@my`)
 	m.FilePaths = []string{"my folder/"}
-	if !handleSuggestKey(d.Client, m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter}) {
+	if !handleSuggestKey(d.Client, &m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter}) {
 		t.Fatal("not consumed")
 	}
 	if d.Text != `@"my folder/" ` {
 		t.Fatalf("directory did not settle: %q", d.Text)
 	}
-	if _, _, _, _, open := activeSuggestion(m, d.Client); open {
+	if _, _, _, _, open := activeSuggestion(&m, d.Client); open {
 		t.Fatal("settled directory reopened")
 	}
 }
@@ -23,20 +23,20 @@ func TestReferenceDirectoryEnterSettles(t *testing.T) {
 func TestReferenceDirectoryTabDrillsAndCrumbsReturn(t *testing.T) {
 	d, m, _ := suggestionFixture(`@src`)
 	m.FilePaths = []string{"src/nested/"}
-	if !handleSuggestKey(d.Client, m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyTab}) || d.Text != "@src/nested/" {
+	if !handleSuggestKey(d.Client, &m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyTab}) || d.Text != "@src/nested/" {
 		t.Fatalf("Tab drill: %q", d.Text)
 	}
-	crumbs := referenceBreadcrumbs(m)
+	crumbs := referenceBreadcrumbs(&m)
 	if len(crumbs) != 3 || crumbs[0].insert != "@" || crumbs[1].insert != "@src/" || !crumbs[2].current {
 		t.Fatalf("crumbs %+v", crumbs)
 	}
-	_, _, tok, _, _ := activeSuggestion(m, d.Client)
-	applySuggestDrill(m, suggestItem{drill: crumbs[1].insert}, tok)
-	if d.Text != "@src/" || len(referenceBreadcrumbs(m)) != 2 {
+	_, _, tok, _, _ := activeSuggestion(&m, d.Client)
+	applySuggestDrill(&m, suggestItem{drill: crumbs[1].insert}, tok)
+	if d.Text != "@src/" || len(referenceBreadcrumbs(&m)) != 2 {
 		t.Fatal("crumb failed")
 	}
 	d.Client.ReplaceText(nil, "other")
-	if len(referenceBreadcrumbs(m)) != 0 {
+	if len(referenceBreadcrumbs(&m)) != 0 {
 		t.Fatal("typed query retained stale breadcrumb")
 	}
 }
@@ -44,10 +44,10 @@ func TestReferenceDirectoryTabDrillsAndCrumbsReturn(t *testing.T) {
 func TestReferenceTypedPathHasNoBreadcrumbAndShiftTabDoesNotPick(t *testing.T) {
 	d, m, _ := suggestionFixture(`@src/`)
 	m.FilePaths = []string{"src/nested/"}
-	if len(referenceBreadcrumbs(m)) != 0 {
+	if len(referenceBreadcrumbs(&m)) != 0 {
 		t.Fatal("typed query gained drill trail")
 	}
-	handleSuggestKey(d.Client, m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyTab, Mods: ui.Shift})
+	handleSuggestKey(d.Client, &m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyTab, Mods: ui.Shift})
 	if d.Text != "@src/" {
 		t.Fatal("Shift Tab changed draft")
 	}
@@ -62,11 +62,11 @@ func TestReferenceOutsideComposerDismissal(t *testing.T) {
 		})
 	}, 800, 600)
 	tt.Click(composerText("输入草稿", "Composer draft"))
-	if _, _, _, _, open := activeSuggestion(m, d.Client); !open {
+	if _, _, _, _, open := activeSuggestion(&m, d.Client); !open {
 		t.Fatal("editor click wrongly dismissed completion")
 	}
 	tt.Click("Outside composer")
-	if _, _, _, _, open := activeSuggestion(m, d.Client); open {
+	if _, _, _, _, open := activeSuggestion(&m, d.Client); open {
 		t.Fatal("outside click did not dismiss")
 	}
 	if d.Text != "@r" {
@@ -77,7 +77,7 @@ func TestReferenceOutsideComposerDismissal(t *testing.T) {
 func TestReferenceEmptyDirectoryRetainsBackNavigation(t *testing.T) {
 	d, m, _ := suggestionFixture("@src")
 	m.FilePaths = []string{"src/empty/"}
-	handleSuggestKey(d.Client, m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyTab})
+	handleSuggestKey(d.Client, &m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyTab})
 	m.FilePaths = nil
 	tt := ui.NewTester(func(c *ui.Context) { View(c, m) }, 800, 600)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})

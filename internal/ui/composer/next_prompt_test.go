@@ -41,11 +41,11 @@ func TestNextPromptEligibilityAndAcceptanceGates(t *testing.T) {
 			calls := 0
 			m.OnAcceptNextPrompt = func() string { calls++; return m.NextPrompt.Text }
 			tc.change(&m)
-			if acceptNextPrompt(m) || calls != 0 || m.State.Text != "" {
+			if acceptNextPrompt(&m) || calls != 0 || m.State.Text != "" {
 				t.Fatal("ineligible suggestion consumed its owner callback or changed the draft")
 			}
 			var painted bool
-			ui.NewTester(func(c *ui.Context) { painted = paintNextPrompt(c, m, c.Theme().TextMuted) }, 600, 300)
+			ui.NewTester(func(c *ui.Context) { painted = paintNextPrompt(c, &m, c.Theme().TextMuted) }, 600, 300)
 			if painted || calls != 0 {
 				t.Fatal("ineligible ghost suggestion remained actionable")
 			}
@@ -58,7 +58,7 @@ func TestNextPromptTabInsertsWithoutSendingOrInterruptingIME(t *testing.T) {
 	accepted, submitted := 0, 0
 	m.OnAcceptNextPrompt = func() string { accepted++; return m.NextPrompt.Text }
 	m.OnSubmit = func() { submitted++ }
-	if !draftInputEvent(m.TextInput, m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyTab}) || m.State.Text != "继续检查" || accepted != 1 || submitted != 0 {
+	if !draftInputEvent(m.TextInput, &m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyTab}) || m.State.Text != "继续检查" || accepted != 1 || submitted != 0 {
 		t.Fatal("plain Tab did not insert exactly the offered text without a prompt")
 	}
 	selection := m.TextInput.Selection().Range
@@ -69,7 +69,7 @@ func TestNextPromptTabInsertsWithoutSendingOrInterruptingIME(t *testing.T) {
 	m.OnAcceptNextPrompt = func() string { accepted++; return m.NextPrompt.Text }
 	m.TextInput.SetMarkedText(nil, "拼", ui.TextInputRange{Start: 1, End: 1})
 	before := m.State.Text
-	if acceptNextPrompt(m) || m.State.Text != before || accepted != 1 {
+	if acceptNextPrompt(&m) || m.State.Text != before || accepted != 1 {
 		t.Fatal("suggestion interrupted marked Chinese text")
 	}
 }

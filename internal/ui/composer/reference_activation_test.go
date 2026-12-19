@@ -17,7 +17,7 @@ func TestComposerReferencePrimaryOpensWithoutMutation(t *testing.T) {
 				Skills:          []session.SkillOption{{Name: "review", Path: "/skills/review/SKILL.md"}},
 				OnOpenReference: func(path string) { opened = path }}
 			tt := ui.NewTester(func(c *ui.Context) {
-				paintMentionChips(c, m, ParseDraftMentions(d.Text), ui.RGB(0, 0, 0), ui.RGB(0, 0, 0), true, nil, nil)
+				paintMentionChips(c, &m, ParseDraftMentions(d.Text), ui.RGB(0, 0, 0), ui.RGB(0, 0, 0), true, nil, nil)
 			}, 800, 100)
 			if err := tt.Click(ChipLabel(ParseDraftMentions(d.Text)[0])); err != nil {
 				t.Fatal(err)
@@ -37,7 +37,7 @@ func TestComposerReferenceExplicitRemovalRemainsUndoable(t *testing.T) {
 	m := Model{Draft: &d.Text, State: d, TextInput: d.Client, UseTextInputClient: true,
 		OnOpenReference: func(string) { opened = true }}
 	tt := ui.NewTester(func(c *ui.Context) {
-		paintMentionChips(c, m, ParseDraftMentions(d.Text), ui.RGB(0, 0, 0), ui.RGB(0, 0, 0), true, nil, nil)
+		paintMentionChips(c, &m, ParseDraftMentions(d.Text), ui.RGB(0, 0, 0), ui.RGB(0, 0, 0), true, nil, nil)
 	}, 800, 100)
 	if err := tt.Click(composerText("移除引用 ", "Remove reference ") + "@src/main.go"); err != nil {
 		t.Fatal(err)
@@ -52,19 +52,19 @@ func TestComposerReferenceUnavailableAndSelectedRemainUnchanged(t *testing.T) {
 		d := NewDraftState(token)
 		opened := false
 		m := Model{Draft: &d.Text, TextInput: d.Client, OnOpenReference: func(string) { opened = true }}
-		if activateDraftReference(m, DraftMention{Kind: DraftMentionAt, Text: token, End: len(token)}) || opened || d.Text != token {
+		if activateDraftReference(&m, DraftMention{Kind: DraftMentionAt, Text: token, End: len(token)}) || opened || d.Text != token {
 			t.Fatalf("unsupported reference opened: %q", token)
 		}
 	}
 	d := NewDraftState("@src/main.go")
 	m := Model{Draft: &d.Text, TextInput: d.Client, OnOpenReference: func(string) { t.Fatal("selected reference opened") }}
 	d.Client.SetSelectionUTF16(0, 4)
-	if activateDraftReference(m, ParseDraftMentions(d.Text)[0]) {
+	if activateDraftReference(&m, ParseDraftMentions(d.Text)[0]) {
 		t.Fatal("noncollapsed selection consumed")
 	}
 	d.Client.SetSelectionUTF16(0, 0)
 	m.OnOpenReference = nil
-	if activateDraftReference(m, ParseDraftMentions(d.Text)[0]) || d.Text != "@src/main.go" {
+	if activateDraftReference(&m, ParseDraftMentions(d.Text)[0]) || d.Text != "@src/main.go" {
 		t.Fatal("missing opener mutated the draft")
 	}
 }
@@ -74,7 +74,7 @@ func TestComposerReferenceRightClickStillEdits(t *testing.T) {
 	ed := &ChipEdit{}
 	m := Model{Draft: &d.Text, TextInput: d.Client, ChipEdit: ed, OnOpenReference: func(string) { t.Fatal("right click opened reference") }}
 	tt := ui.NewTester(func(c *ui.Context) {
-		paintMentionChips(c, m, ParseDraftMentions(d.Text), ui.RGB(0, 0, 0), ui.RGB(0, 0, 0), true, nil, nil)
+		paintMentionChips(c, &m, ParseDraftMentions(d.Text), ui.RGB(0, 0, 0), ui.RGB(0, 0, 0), true, nil, nil)
 	}, 800, 100)
 	if err := tt.RightClick("file @src/main.go"); err != nil {
 		t.Fatal(err)

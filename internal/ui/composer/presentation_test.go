@@ -186,7 +186,7 @@ func TestComposerNarrowToolbarKeepsPrimaryAndActionsVisible(t *testing.T) {
 				t.Fatalf("width %d tool %q missing from +", width, label)
 			}
 			// Select through the same list and Enter path as the native keyboard.
-			items := buildSuggestItems(model, SuggestSlash, "")
+			items := buildSuggestItems(&model, SuggestSlash, "")
 			for i, item := range items {
 				if item.label == label {
 					selected = i

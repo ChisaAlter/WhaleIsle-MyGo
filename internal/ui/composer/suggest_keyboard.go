@@ -23,7 +23,7 @@ type SuggestionState struct {
 	active    *suggestIdentity
 }
 
-func suggestionState(m Model, client *DraftClient) *SuggestionState {
+func suggestionState(m *Model, client *DraftClient) *SuggestionState {
 	if m.State != nil {
 		return &m.State.Suggestions
 	}
@@ -33,7 +33,7 @@ func suggestionState(m Model, client *DraftClient) *SuggestionState {
 	return nil
 }
 
-func activeSuggestion(m Model, client *DraftClient) (SuggestKind, string, TokenRange, bool, bool) {
+func activeSuggestion(m *Model, client *DraftClient) (SuggestKind, string, TokenRange, bool, bool) {
 	if m.Draft == nil || client != nil && client.composing() {
 		return SuggestNone, "", TokenRange{}, false, false
 	}
@@ -101,7 +101,7 @@ func activeSuggestion(m Model, client *DraftClient) (SuggestKind, string, TokenR
 
 // handleSuggestKey runs ahead of draft submission and edit/stop Escape. Native
 // input calls it directly so element shortcuts cannot bypass IME arbitration.
-func handleSuggestKey(client *DraftClient, m Model, ev ui.InputEvent) bool {
+func handleSuggestKey(client *DraftClient, m *Model, ev ui.InputEvent) bool {
 	if ev.Kind != ui.InputKeyDown || client != nil && client.composing() ||
 		m.State != nil && (m.State.ModelCommand.Visible(m.Snapshot.SelectedID) || m.State.PermissionCommand.Visible(m.Snapshot.SelectedID)) {
 		return false
@@ -161,7 +161,7 @@ func handleSuggestKey(client *DraftClient, m Model, ev ui.InputEvent) bool {
 	return true
 }
 
-func dismissSuggestion(m Model, client *DraftClient) {
+func dismissSuggestion(m *Model, client *DraftClient) {
 	if state := suggestionState(m, client); state != nil {
 		state.launcher = nil
 	}

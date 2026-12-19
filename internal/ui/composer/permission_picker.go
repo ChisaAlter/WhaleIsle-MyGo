@@ -35,8 +35,8 @@ func permissionRequiresRiskConfirmation(id string) bool {
 // The current-session permission seat has its own Menu, not the generic preset
 // list. Its identity and value come from the Session projection; choosing a row
 // neither creates a Session nor borrows or clears the resident composer draft.
-func paintPermissionPicker(c *ui.Context, m Model, ink ui.Color) {
-	snap := m.Snapshot
+func paintPermissionPicker(c *ui.Context, m *Model, ink ui.Color) {
+	snap := &m.Snapshot
 	if !snap.NativeContributions.Known || !snap.NativeContributions.PermissionCommand || snap.SelectedID == "" || snap.SelectedPermission == "" {
 		return
 	}
@@ -57,7 +57,7 @@ func paintPermissionPicker(c *ui.Context, m Model, ink ui.Color) {
 	}
 	owner := ui.Box(c.Key("permission-picker-owner")).Absolute().Size(0, 0).PassThrough()
 	picker := ui.Local(owner, "permission-menu", func() permissionPickerState { return permissionPickerState{} })
-	binding := nativeCommandOwner(snap, "permission")
+	binding := nativeCommandOwner(*snap, "permission")
 	if picker.owner != binding {
 		*picker = permissionPickerState{owner: binding}
 	}
@@ -223,11 +223,12 @@ func paintPermissionPicker(c *ui.Context, m Model, ink ui.Color) {
 	})
 }
 
-func paintPickerPermissionConfirmation(c *ui.Context, m Model, picker *permissionPickerState) {
+func paintPickerPermissionConfirmation(c *ui.Context, m *Model, picker *permissionPickerState) {
 	if picker.confirmation == nil {
 		return
 	}
 	targetID := picker.confirmation.ID
+	onPermissionChange := m.OnPermissionChange
 	paintPermissionRiskDialog(c, "picker-permission-risk", targetID, &picker.acknowledged, false, i18n.T(i18n.KeyParityPermConfirmNewSessionDesc),
 		func() {
 			picker.confirmation = nil
@@ -236,8 +237,8 @@ func paintPickerPermissionConfirmation(c *ui.Context, m Model, picker *permissio
 		func() {
 			picker.confirmation = nil
 			picker.acknowledged = false
-			if m.OnPermissionChange != nil {
-				m.OnPermissionChange(targetID)
+			if onPermissionChange != nil {
+				onPermissionChange(targetID)
 			}
 		},
 	)

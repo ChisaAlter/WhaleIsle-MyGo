@@ -42,7 +42,7 @@ func NextPromptEligible(snapshot session.ViewState, draft *DraftState, enabled, 
 	return false
 }
 
-func nextPromptVisible(m Model) bool {
+func nextPromptVisible(m *Model) bool {
 	if m.NextPrompt.Text == "" || (m.NextPrompt.SessionID != "" && m.NextPrompt.SessionID != m.Snapshot.SelectedID) || m.Inert || m.Disabled || composerParentOffline(m) || m.Editing || m.StopBlocked || m.stopSuggestionsOpen || !NextPromptEligible(m.Snapshot, m.State, true, m.Hero) {
 		return false
 	}
@@ -54,7 +54,7 @@ func nextPromptVisible(m Model) bool {
 	return true
 }
 
-func acceptNextPrompt(m Model) bool {
+func acceptNextPrompt(m *Model) bool {
 	if m.OnAcceptNextPrompt == nil || m.Draft == nil || strings.TrimSpace(*m.Draft) != "" || !nextPromptVisible(m) {
 		return false
 	}
@@ -77,7 +77,7 @@ func acceptNextPrompt(m Model) bool {
 	return true
 }
 
-func paintNextPrompt(c *ui.Context, m Model, ink ui.Color) bool {
+func paintNextPrompt(c *ui.Context, m *Model, ink ui.Color) bool {
 	if !nextPromptVisible(m) {
 		return false
 	}

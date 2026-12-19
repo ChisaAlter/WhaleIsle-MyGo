@@ -22,7 +22,7 @@ func TestPresetIntroductionReducedMotionAcknowledgesExactCueOnce(t *testing.T) {
 		activeTheme.Font = family
 		c.SetTheme(&activeTheme)
 		if show {
-			paintPresetIntroduction(c, m, "创造模式", c.Theme().Text)
+			paintPresetIntroduction(c, &m, "创造模式", c.Theme().Text)
 		}
 	}, 600, 100)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
