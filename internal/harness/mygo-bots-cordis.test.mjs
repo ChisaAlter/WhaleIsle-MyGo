@@ -250,11 +250,31 @@ test('every registered tool schema satisfies the Host enforcement shape', async 
     const outViolations = [];
     schemaViolations(definition.output?.schema, `schema`, outViolations);
     assert.deepEqual(outViolations, [], `${definition.name} output: ${outViolations.join('; ')}`);
+    // The runtime stores tool definitions verbatim and projects parameters
+    // to the model unchanged; defineTool's object-root compilation is the
+    // author's job. A bare property map reaches the provider as an invalid
+    // schema and the model's arguments arrive empty — the exact production
+    // failure this test guards.
     const paramErrs = [];
-    if (definition.parameters?.type !== undefined || definition.parameters?.properties !== undefined) {
-      paramErrs.push('parameters still uses the object wrapper instead of the bare property map');
+    if (definition.parameters?.type !== 'object') {
+      paramErrs.push('parameters must be the compiled object root (type: object), not the bare property map');
     }
-    paramViolations(definition.parameters, 'parameters', paramErrs);
+    if (!definition.parameters?.properties || typeof definition.parameters.properties !== 'object') {
+      paramErrs.push('parameters must carry the compiled properties object');
+    }
+    if (definition.parameters?.required !== undefined && !Array.isArray(definition.parameters.required)) {
+      paramErrs.push('parameters.required must be the hoisted array form');
+    }
+    const scanNode = (node, path) => {
+      if (!node || typeof node !== 'object') return;
+      if (Array.isArray(node)) { node.forEach((entry, index) => scanNode(entry, `${path}[${index}]`)); return; }
+      for (const [key, value] of Object.entries(node)) {
+        if (key === 'required' && value === true) paramErrs.push(`${path}.required:true was not hoisted`);
+        if (PARAM_CONSTRAINT_KEYS.has(key)) paramErrs.push(`${path}.${key} is unsupported by the parameter schema DSL`);
+        scanNode(value, `${path}.${key}`);
+      }
+    };
+    scanNode(definition.parameters?.properties ?? {}, 'parameters.properties');
     assert.deepEqual(paramErrs, [], `${definition.name} parameters: ${paramErrs.join('; ')}`);
   }
 });

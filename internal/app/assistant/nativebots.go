@@ -180,7 +180,7 @@ func (s *Service) DispatchBotsFromHost(ctx context.Context, action, sessionID st
 		}
 		return nil, errors.New(loadErr)
 	}
-	if action == "catalog" || action == "drain/pending" || action == "routine/trigger" || action == "plan/next" || action == "plan/settle" {
+	if bots.SessionlessAction(action) {
 		// Sessionless bridge cache feed and drain-poll listing; see
 		// Backend.DispatchBridged for the scope rationale.
 		return backend.DispatchBridged(ctx, action, "", payload)

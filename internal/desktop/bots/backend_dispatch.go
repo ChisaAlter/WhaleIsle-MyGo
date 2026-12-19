@@ -8,15 +8,29 @@ import (
 	"strings"
 )
 
+// SessionlessAction reports whether one bridge action is infrastructure the
+// overlay polls outside any bot session — the catalog cache feed, the plan
+// and drain polls, and the anonymous webhook forward. The install-server
+// envelope admits exactly these without a session id; everything else keeps
+// requiring one so a sessionless caller cannot reach bot-scoped data.
+func SessionlessAction(action string) bool {
+	switch action {
+	case "catalog", "plan/next", "plan/settle", "drain/pending", "routine/trigger":
+		return true
+	}
+	return false
+}
+
 // DispatchBridged is the /desktop/bots control-plane entry. The calling bot
 // is always the principal derived from the authenticated session id — never
 // a payload field. Actions are read-mostly prompt/guard facts plus the
 // memory tool writes; everything the bridge needs is assembled here so the
 // JavaScript overlay stays rule-free.
 //
-// "catalog" is the one sessionless action: it is the bridge's cache feed, not
-// bot-scoped data — the same exposure the vendored plugin gives every plugin
-// through its in-process scope. Every other action requires the derived bot.
+// The sessionless actions (SessionlessAction) carry no bot principal — the
+// catalog is the bridge's cache feed, not bot-scoped data, the same exposure
+// the vendored plugin gives every plugin through its in-process scope. Every
+// other action requires the derived bot.
 func (b *Backend) DispatchBridged(ctx context.Context, action, botID string, payload json.RawMessage) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

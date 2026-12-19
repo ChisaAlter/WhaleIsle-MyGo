@@ -34,28 +34,29 @@ test('registers the work-item tools', () => {
   for (const def of botItemsToolDefinitions()) {
     assert.equal(typeof def.execute, 'function');
     assert.ok(def.output?.schema && typeof def.output?.render === 'function');
-    // Host DSL: a bare property map — no object wrapper, no scalar constraint
-    // keywords (maxLength/minimum/maxItems/pattern), which the rc5 compiler
-    // rejects. Constraints ride in descriptions and are enforced Go-side.
-    assert.equal(def.parameters.type, undefined, `${def.name} still carries the object wrapper`);
-    assert.equal(def.parameters.properties, undefined, `${def.name} still carries the object wrapper`);
+    // The runtime stores definitions verbatim and projects parameters to the
+    // model unchanged — the compiled object root is the authoring boundary,
+    // and a bare map reaches the provider as an invalid schema. Scalar
+    // constraint keywords (maxLength/minimum/maxItems/pattern) stay out;
+    // constraints ride in descriptions and are enforced Go-side.
+    assert.equal(def.parameters.type, 'object', `${def.name} parameters must be the compiled object root`);
+    assert.ok(def.parameters.properties && typeof def.parameters.properties === 'object', `${def.name} parameters must carry the compiled properties`);
+    if (def.parameters.required !== undefined) assert.ok(Array.isArray(def.parameters.required), `${def.name} required must be the hoisted array`);
     const violations = [];
     const walk = (node, path) => {
       if (!node || typeof node !== 'object') return;
       if (Array.isArray(node)) return node.forEach((entry, index) => walk(entry, `${path}[${index}]`));
-      if (node.type === 'object' && typeof node.additionalProperties !== 'boolean') {
-        violations.push(`${path} is an object node without explicit additionalProperties`);
-      }
       for (const [key, value] of Object.entries(node)) {
         if (['maxLength', 'minLength', 'maxItems', 'minItems', 'minimum', 'maximum', 'pattern', 'format'].includes(key)) {
           violations.push(`${path}.${key}`);
         }
+        if (key === 'required' && value === true) violations.push(`${path}.required:true was not hoisted`);
         walk(value, `${path}.${key}`);
       }
     };
-    walk(def.parameters, 'parameters');
+    walk(def.parameters.properties, 'parameters.properties');
     assert.deepEqual(violations, [], `${def.name} parameters violate the Host DSL`);
-    for (const [name, node] of Object.entries(def.parameters)) {
+    for (const [name, node] of Object.entries(def.parameters.properties)) {
       assert.ok(node && typeof node === 'object' && (node.type || node.oneOf), `${def.name}.${name} is not a value schema node`);
     }
   }
@@ -98,7 +99,7 @@ test('update forwards status and revision inside the command envelope', async ()
     assert.equal(command.expectedRevision, 7);
     assert.equal(command.waitNote, 'waiting on CI');
     // done is not offered to the model.
-    assert.ok(!tool('bot_items_update').parameters.status.enum.includes('done'));
+    assert.ok(!tool('bot_items_update').parameters.properties.status.enum.includes('done'));
   });
 });
 

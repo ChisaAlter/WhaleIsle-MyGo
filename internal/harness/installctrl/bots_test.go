@@ -26,7 +26,7 @@ func newBotsServer(t *testing.T) (*Server, *bots.Backend) {
 	backend := bots.NewBackend(service)
 	srv := New(Options{Desktop: DesktopOps{
 		Bots: func(ctx context.Context, action, sessionID string, payload json.RawMessage) (any, error) {
-			if action == "catalog" {
+			if bots.SessionlessAction(action) {
 				return backend.DispatchBridged(ctx, action, "", payload)
 			}
 			item, ok := service.ItemBySession(sessionID)
@@ -71,9 +71,32 @@ func TestBotsControlRoundTrip(t *testing.T) {
 	}
 	// Auth and envelope validation mirror the captain route.
 	post(`{"action":"catalog","sessionId":"","payload":{}}`, false, 401, nil)
-	post(`{"action":"catalog","payload":{}}`, true, 400, nil) // session id is a required envelope field even for the sessionless action
 	post(`{"sessionId":"session-bot-a","payload":{}}`, true, 400, nil)
 	post(`{"action":"catalog","sessionId":"x","payload":[]}`, true, 400, nil)
+	// Bot-scoped actions keep requiring the envelope session id; sessionless
+	// bridge infrastructure (the cache feed, the plan/drain polls, the webhook
+	// forward) is admitted without one — the overlay polls these outside any
+	// bot session, and the production bridge never reached the catalog before
+	// this admission existed.
+	post(`{"action":"persona","payload":{}}`, true, 400, nil)
+	post(`{"action":"memory/apply","payload":{"ops":[]}}`, true, 400, nil)
+
+	// The catalog cache feed is sessionless end to end: no session id in the
+	// envelope at all.
+	var sessionlessCatalog map[string]any
+	post(`{"action":"catalog","payload":{}}`, true, 200, &sessionlessCatalog)
+	rawSessionless, _ := json.Marshal(sessionlessCatalog)
+	if !bytes.Contains(rawSessionless, []byte("bot-a")) {
+		t.Fatalf("sessionless catalog = %s", rawSessionless)
+	}
+	for _, action := range []string{"plan/next", "drain/pending"} {
+		var out map[string]any
+		post(`{"action":"`+action+`","payload":{}}`, true, 200, &out)
+	}
+	// plan/settle validates its payload domain-side, so an empty payload is a
+	// domain error (500) — the invariant here is that the envelope does not
+	// reject the sessionless call with a 400 before dispatch ever sees it.
+	post(`{"action":"plan/settle","payload":{}}`, true, 500, nil)
 
 	// The catalog cache feed is session-scoped in the envelope but not
 	// principal-bound.
