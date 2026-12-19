@@ -408,6 +408,66 @@ func TestBuildPanelModelAndBotNotificationLifecycle(t *testing.T) {
 	}
 }
 
+func TestBotNotificationPollErrorIsLocalized(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "raw backend rpc failure: dial tcp 10.0.0.42:9123: connection refused", http.StatusBadGateway)
+	}))
+	defer srv.Close()
+
+	cfgStore, err := config.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfgStore.Update(func(c *config.Config) {
+		c.WhaleAssistantEnabled = true
+		c.DshbotEnabled = true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	roster, err := dshbotstore.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := harness.Endpoint{Origin: srv.URL, Cookie: "c=1"}
+	client := &dsh.Client{Endpoint: dsh.Endpoint{Origin: srv.URL, Cookie: "c=1"}}
+	mh := &mockHost{
+		ep:        ep,
+		bootState: harness.Ready,
+		gen:       1,
+		client:    client,
+		cfg:       cfgStore,
+		sessions:  session.New(),
+		win:       "win-poll-err",
+		winState:  WindowState{Exists: true, Visible: true, Focused: false},
+		dshHome:   t.TempDir(),
+		vendorDir: t.TempDir(),
+	}
+	svc := NewService(mh.deps())
+	t.Cleanup(svc.SuspendAll)
+	asst := assiststore.New()
+	asst.SetMode(assiststore.ModeDshbot)
+	svc.AttachStores(asst, nil, roster)
+	svc.SetOpen(true)
+
+	svc.ObserveBotNotifications(true)
+	initial := svc.BotNotificationStatusText()
+	deadline := time.Now().Add(3 * time.Second)
+	var status string
+	for time.Now().Before(deadline) {
+		status = svc.BotNotificationStatusText()
+		if status != "" && status != initial {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if status == "" || status == initial {
+		t.Fatalf("expected bot notification status to update on poll error, still %q", status)
+	}
+	if strings.Contains(status, "10.0.0.42:9123") || strings.Contains(status, "raw backend rpc failure") || strings.Contains(status, "connection refused") {
+		t.Fatalf("bot notification status leaked raw error text: %q", status)
+	}
+}
+
 func TestConcurrentServiceOperationsRaceSafe(t *testing.T) {
 	cfgStore, err := config.Open(t.TempDir())
 	if err != nil {

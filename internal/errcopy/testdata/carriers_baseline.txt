@@ -1,10 +1,13 @@
 cmd/whaleisle/account_return.go	fmt	2
-cmd/whaleisle/desktop_config_feature_restart.go	fmt	2
+cmd/whaleisle/desktop_config_feature_restart.go	fmt	1
 cmd/whaleisle/feature_preferences.go	fmt	1
 cmd/whaleisle/main.go	rawerr	1
 cmd/whaleisle/project_ui.go	fmt	1
+cmd/whaleisle/resume_checkpoint.go	rawerr	1
 cmd/whaleisle/settings_acp.go	rawerr	1
+cmd/whaleisle/webview_lifecycle.go	rawerr	1
 cmd/whaleisle/welcome_window.go	fmt	1
+cmd/whaleisle/whalebridge_window.go	rawerr	1
 internal/app/assistant/conversation.go	rawerr	2
 internal/desktop/browserrecording/encoder_native.go	fmt	2
 internal/desktop/browserrecording/recording.go	fmt	1
