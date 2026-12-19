@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unsafe"
 	"whaleisle/internal/errcopy"
 
 	"whaleisle/internal/desktop/git"
@@ -260,9 +261,11 @@ func (l *workbenchLoader) cancelAllLocked() {
 func estimateDiffCacheEntryBytes(entry diffCacheEntry) int {
 	n := len(entry.text) + len(entry.errMsg)
 	if p := entry.prepared; p != nil {
-		n += len(p.files)*128 + len(p.items)*96
+		n += len(p.files)*int(unsafe.Sizeof(patchFile{})) + len(p.items)*int(unsafe.Sizeof(patchListItem{}))
 		for _, f := range p.files {
-			n += len(f.Path) + len(f.Rows)*64 + len(f.uniLines)*64
+			n += len(f.Path) + len(f.OldPath) + len(f.Source) +
+				len(f.Rows)*int(unsafe.Sizeof(patchRow{})) +
+				len(f.uniLines)*int(unsafe.Sizeof(diffLine{}))
 		}
 	}
 	if n < 1 {

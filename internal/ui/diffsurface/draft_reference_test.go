@@ -115,7 +115,7 @@ func TestDiffReferenceKeepsRenameSidesAndMarkdownFences(t *testing.T) {
 	if file.Path != "new.txt" || file.OldPath != "old.txt" {
 		t.Fatalf("rename identities not preserved: %q -> %q", file.OldPath, file.Path)
 	}
-	if path := (patchDraftLine{before: true}).path(file); path != "old.txt" {
+	if path := (patchDraftLine{before: true}).path(&file); path != "old.txt" {
 		t.Fatalf("before side is credited to %q", path)
 	}
 	fragment := formatPatchDraftReference("a\x60b.txt", []patchDraftLine{{number: 2, marker: '+', text: "\x60\x60\x60 code"}})

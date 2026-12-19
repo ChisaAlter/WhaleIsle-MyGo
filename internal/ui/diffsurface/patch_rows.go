@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/text/width"
@@ -145,20 +146,32 @@ func unifiedLines(rows []patchRow) []diffLine {
 // expanding tabs to 4 columns and counting East Asian wide/fullwidth runes as 2.
 func diffDisplayColumns(text string) int {
 	cols := 0
-	for _, r := range text {
-		switch {
-		case r == '\t':
-			cols += 4
-		case diffWideRune(r):
+	for i := 0; i < len(text); {
+		b := text[i]
+		if b < utf8.RuneSelf {
+			if b == '\t' {
+				cols += 4
+			} else {
+				cols++
+			}
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(text[i:])
+		if diffWideRune(r) {
 			cols += 2
-		default:
+		} else {
 			cols++
 		}
+		i += size
 	}
 	return cols
 }
 
 func diffWideRune(r rune) bool {
+	if r < utf8.RuneSelf {
+		return false
+	}
 	kind := width.LookupRune(r).Kind()
 	return kind == width.EastAsianWide || kind == width.EastAsianFullwidth ||
 		unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) ||
