@@ -1640,6 +1640,50 @@ func TestChangeStartupPluginsOfflineAndSupervisorIdentityGuards(t *testing.T) {
 	})
 }
 
+func TestValidateIsolatedTreeCleanExemptsVendorRuntimeLinks(t *testing.T) {
+	// The Host loader deploys its packages as junctions under the profile's
+	// node_modules pointing into the vendor tree. Without the exemption the
+	// second isolated launch rejects its own profile and the instance can never
+	// restart. A junction anywhere outside root that is NOT the vendor tree must
+	// still fail.
+	vendor := filepath.Join(t.TempDir(), "vendor")
+	pkg := filepath.Join(vendor, "dsh-acp-agents")
+	if err := os.MkdirAll(pkg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WHALEISLE_VENDOR", vendor)
+
+	root := t.TempDir()
+	modules := filepath.Join(root, "node_modules")
+	if err := os.MkdirAll(modules, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(modules, "dsh-acp-agents")
+	if runtime.GOOS == "windows" {
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, pkg).CombinedOutput(); err != nil {
+			t.Skipf("mklink /J unavailable: %v (%s)", err, string(out))
+		}
+	} else if err := os.Symlink(pkg, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := ValidateIsolatedTreeClean(root); err != nil {
+		t.Fatalf("vendor runtime link must be accepted, err=%v", err)
+	}
+
+	outside := t.TempDir()
+	escape := filepath.Join(root, "logs")
+	if runtime.GOOS == "windows" {
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", escape, outside).CombinedOutput(); err != nil {
+			t.Skipf("mklink /J unavailable: %v (%s)", err, string(out))
+		}
+	} else if err := os.Symlink(outside, escape); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := ValidateIsolatedTreeClean(root); err == nil {
+		t.Fatalf("non-vendor escaping junction %q must still be rejected", escape)
+	}
+}
+
 func TestHelperAuthoritativeDirsUnderRedirectedEnv(t *testing.T) {
 	if os.Getenv("GO_WANT_HELPER_AUTHORITATIVE_DIRS") != "1" {
 		return
