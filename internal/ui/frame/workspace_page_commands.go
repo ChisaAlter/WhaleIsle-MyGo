@@ -112,6 +112,25 @@ func workspaceFilesTargetForPane(m *Model, pane *WorkspacePane) WorkspaceFilesTa
 	return target
 }
 
+func openFocusedQuickOpen(c *ui.Context, m *Model) {
+	if m == nil || m.OnOpenQuickOpen == nil {
+		return
+	}
+	var target WorkspaceFilesTarget
+	if n := focusedWorkspacePage(c, *m); n != nil {
+		target = workspaceFilesTargetForPane(m, n)
+	} else if m.Sizes != nil && m.Sizes.Workspace != nil {
+		if child := m.Sizes.Workspace.currentMainChildPtr(m); child != nil {
+			target = workspaceFilesTargetForPane(m, child)
+		} else {
+			target = workspaceFilesTargetForPane(m, nil)
+		}
+	} else {
+		target = workspaceFilesTargetForPane(m, nil)
+	}
+	m.OnOpenQuickOpen(target)
+}
+
 func openFocusedWorkspaceFiles(c *ui.Context, m *Model) {
 	if m == nil || m.OnOpenWorkspaceFiles == nil {
 		return

@@ -1,6 +1,7 @@
 package coss
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -265,6 +266,71 @@ func TestCommandPaletteFiltersAndRuns(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	if chosen != "set" || open {
 		t.Fatalf("chosen %q open %v", chosen, open)
+	}
+}
+
+func TestCommandPaletteExternalFilterPageKeysAndIME(t *testing.T) {
+	open := true
+	q := ""
+	chosen := ""
+	items := make([]CommandItem, 12)
+	for i := range items {
+		items[i] = CommandItem{
+			ID:       fmt.Sprintf("item-%02d", i),
+			Label:    fmt.Sprintf("file_%02d.go", i),
+			Subtitle: "internal/ui/files",
+		}
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Children(func() {
+			if id := CommandPalette(c, &open, &q, items, CommandOptions{
+				Key:            "ext-test",
+				Placeholder:    "Search",
+				ExternalFilter: true,
+				ListHeight:     240,
+			}); id != "" {
+				chosen = id
+			}
+		})
+	}, 800, 500)
+	tt.Frame()
+	if !tt.HasText("internal/ui/files") {
+		t.Fatal("expected Subtitle to be rendered")
+	}
+
+	// ExternalFilter keeps items even when query does not match Label text.
+	tt.Type("zzz")
+	if !tt.HasText("file_00.go") {
+		t.Fatal("ExternalFilter should not filter out caller-supplied items")
+	}
+
+	// PageDown jumps by 8 items (0 -> 8), PageUp jumps back (8 -> 0).
+	tt.Key(0, ui.KeyPageDown)
+	tt.Key(0, ui.KeyEnter)
+	if chosen != "item-08" || open {
+		t.Fatalf("PageDown+Enter chosen=%q open=%v, want item-08 false", chosen, open)
+	}
+
+	// IME composition blocks Enter submission (commits composition text instead)
+	// and blocks Escape dismissal while composing.
+	open = true
+	q = ""
+	chosen = ""
+	tt.Frame()
+	tt.Compose("zhong", 5)
+	tt.Key(0, ui.KeyEnter)
+	if chosen != "" || !open || q != "zhong" {
+		t.Fatalf("IME Enter should commit without submitting or closing: chosen=%q open=%v q=%q", chosen, open, q)
+	}
+	tt.Compose("ni", 2)
+	tt.Key(0, ui.KeyEscape)
+	if !open {
+		t.Fatal("IME Escape should not close CommandPalette while composing")
+	}
+	tt.Compose("", 0)
+	tt.Key(0, ui.KeyEscape)
+	if open {
+		t.Fatal("Escape after IME composition should close CommandPalette")
 	}
 }
 

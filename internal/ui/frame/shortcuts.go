@@ -158,7 +158,7 @@ func pageCommandEnabled(m *Model, mainChildActive bool, id string) bool {
 	case "launcher.open":
 		return m.OnOpenDesktopSettings != nil
 	case "workspace.files":
-		return m.OnOpenWorkspaceFiles != nil
+		return m.OnOpenQuickOpen != nil || m.OnOpenWorkspaceFiles != nil
 	case "sessions.refresh", "session.rename", "session.fork", "session.archive", "session.previous", "session.next":
 		return m.Store != nil
 	default:
@@ -255,7 +255,11 @@ func dispatchPageCommand(c *ui.Context, m *Model, id string) {
 			m.OnOpenDesktopSettings()
 		}
 	case "workspace.files":
-		openFocusedWorkspaceFiles(c, m)
+		if m.OnOpenQuickOpen != nil {
+			openFocusedQuickOpen(c, m)
+		} else {
+			openFocusedWorkspaceFiles(c, m)
+		}
 	case "session.search":
 		if m.Sizes != nil && m.Sizes.sidebarPreference() <= 0 {
 			m.Sizes.ToggleSidebar()

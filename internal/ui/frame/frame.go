@@ -221,6 +221,7 @@ type Model struct {
 	// or reset confirmation owns keyboard input.
 	ShortcutInputCaptured bool
 	SessionSearchFocus    *bool
+	OnOpenQuickOpen       func(WorkspaceFilesTarget)
 	OnOpenWorkspaceFiles  func(WorkspaceFilesTarget)
 	BrowserContent        func(*ui.Context)
 	RemoteFilesContent    func(*ui.Context, *session.Store, *remoteui.FileWorkspaceState) bool

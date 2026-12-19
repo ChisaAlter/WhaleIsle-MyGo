@@ -1,6 +1,7 @@
 package coss
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -12,6 +13,8 @@ import (
 // CommandItem is one command of a CommandPalette.
 type CommandItem struct {
 	ID, Label string
+	// Subtitle is a muted secondary label (e.g. relative directory path).
+	Subtitle string
 	// Group heads a labelled group starting at this item.
 	Group    string
 	Icon     Icon
@@ -29,6 +32,10 @@ type CommandOptions struct {
 	// Footer builds the muted 12 px strip under the list (key hints).
 	Footer func()
 	Key    any
+	// ExternalFilter skips built-in substring filtering and renders items in caller order.
+	ExternalFilter bool
+	// ListHeight pins the inner scroll area height in DIPs when positive.
+	ListHeight float32
 }
 
 type commandState struct {
@@ -36,21 +43,40 @@ type commandState struct {
 	query     string
 }
 
+type commandDialogState struct {
+	composing bool
+}
+
+const commandPageJump = 8
+
+func commandDialogKey(key any) string {
+	if key != nil {
+		return fmt.Sprintf("coss.command.dialog:%v", key)
+	}
+	return "coss.command.dialog"
+}
+
 // CommandPalette is coss's Command dialog: a 576 DIP-wide, 16 DIP-radius
 // popup 10% down the window with a borderless large search input, the
 // matching commands in an inner card (groups, separators, shortcuts) and an
-// optional footer. Up/Down move the highlight, Enter runs it, Escape
-// closes. It returns the chosen command's ID and closes.
+// optional footer. Up/Down and PageUp/PageDown move the highlight, Enter runs
+// it, Escape closes (except while IME composition is active). It returns the
+// chosen command's ID and closes.
 func CommandPalette(c *ui.Context, open *bool, query *string, items []CommandItem, o CommandOptions) string {
 	t := tok(c)
 	chosen := ""
+	dlgState := ui.Local(c.Root(), commandDialogKey(o.Key), func() commandDialogState { return commandDialogState{} })
+	if open == nil || !*open {
+		dlgState.composing = false
+	}
 	withKey(c, o.Key)
-	ui.DialogBaseWithOptions(c, open, ui.DialogOptions{}, func(back, panel ui.Element) {
+	ui.DialogBaseWithOptions(c, open, ui.DialogOptions{DismissDisabled: dlgState.composing}, func(back, panel ui.Element) {
 		backdropLook(back, t, "command/command-dialog-backdrop")
 		_, wh := c.Size()
 		back.Column().Justify(ui.Start).AlignItems(ui.Center).Padding(max(design.Sp(4), wh*0.1), design.Sp(4))
 		chosen = commandPanel(c, t, panel, query, items, o, true)
 		if chosen != "" {
+			dlgState.composing = false
 			*open = false
 		}
 	})
@@ -69,10 +95,14 @@ func commandMatches(it CommandItem, q string) bool {
 	if q == "" {
 		return true
 	}
-	return strings.Contains(strings.ToLower(it.Label+" "+it.Keywords+" "+it.Group), q)
+	return strings.Contains(strings.ToLower(it.Label+" "+it.Subtitle+" "+it.Keywords+" "+it.Group), q)
 }
 
 func commandPanel(c *ui.Context, t *design.Tokens, panel ui.Element, query *string, items []CommandItem, o CommandOptions, focus bool) string {
+	var dlgState *commandDialogState
+	if focus {
+		dlgState = ui.Local(c.Root(), commandDialogKey(o.Key), func() commandDialogState { return commandDialogState{} })
+	}
 	ww, _ := c.Size()
 	dlgRadius := theme.ContextRadii(c).Dialog
 	bw := glassBorderWidth(t)
@@ -93,7 +123,10 @@ func commandPanel(c *ui.Context, t *design.Tokens, panel ui.Element, query *stri
 	}
 	var shown []int
 	for i, it := range items {
-		if !it.Disabled && commandMatches(it, q) {
+		if it.Disabled {
+			continue
+		}
+		if o.ExternalFilter || commandMatches(it, q) {
 			shown = append(shown, i)
 		}
 	}
@@ -117,18 +150,32 @@ func commandPanel(c *ui.Context, t *design.Tokens, panel ui.Element, query *stri
 				if *query == "" && o.Placeholder != "" {
 					placeholder(c, t, o.Placeholder, design.Sp(8)-1, 0, 34, design.TextSM)
 				}
-				switch {
-				case in.Shortcut(0, ui.KeyDown):
-					if len(shown) > 0 {
-						st.highlight = (st.highlight + 1) % len(shown)
-					}
-				case in.Shortcut(0, ui.KeyUp):
-					if len(shown) > 0 {
-						st.highlight = (st.highlight + len(shown) - 1) % len(shown)
-					}
-				case in.Submitted() && !in.Composing():
-					if st.highlight < len(shown) {
-						chosen = items[shown[st.highlight]].ID
+				composing := in.Composing()
+				if dlgState != nil {
+					dlgState.composing = composing
+				}
+				if !composing {
+					switch {
+					case in.Shortcut(0, ui.KeyDown):
+						if len(shown) > 0 {
+							st.highlight = (st.highlight + 1) % len(shown)
+						}
+					case in.Shortcut(0, ui.KeyUp):
+						if len(shown) > 0 {
+							st.highlight = (st.highlight + len(shown) - 1) % len(shown)
+						}
+					case in.Shortcut(0, ui.KeyPageDown):
+						if len(shown) > 0 {
+							st.highlight = min(len(shown)-1, st.highlight+commandPageJump)
+						}
+					case in.Shortcut(0, ui.KeyPageUp):
+						if len(shown) > 0 {
+							st.highlight = max(0, st.highlight-commandPageJump)
+						}
+					case in.Submitted():
+						if st.highlight < len(shown) {
+							chosen = items[shown[st.highlight]].ID
+						}
 					}
 				}
 			})
@@ -143,8 +190,13 @@ func commandPanel(c *ui.Context, t *design.Tokens, panel ui.Element, query *stri
 				innerBg = ui.Transparent
 			}
 		}
-		inner := ui.Column(c).FillWidth().Grow(1).MinHeight(0).Margin(0, -1, 0, -1).Background(innerBg).
+		inner := ui.Column(c).FillWidth().Margin(0, -1, 0, -1).Background(innerBg).
 			BorderWidth(design.BorderWidth, design.BorderWidth, 0, design.BorderWidth).BorderColor(t.Border)
+		if o.ListHeight > 0 {
+			inner.Height(o.ListHeight)
+		} else {
+			inner.Grow(1).MinHeight(0)
+		}
 		if o.Footer != nil {
 			inner.Radius(design.RadiusXL, design.RadiusXL, 0, 0)
 		} else {
@@ -180,8 +232,8 @@ func commandPanel(c *ui.Context, t *design.Tokens, panel ui.Element, query *stri
 							})
 						}
 						c.Key(it.ID)
-						row := ui.ButtonBase(c).FillWidth().MinHeight(28).Radius(design.RadiusSM).Gap(design.Sp(2)).Padding(design.Sp(1.5), design.Sp(2)).
-							Justify(ui.Start).FocusRing(false).Role(ui.RoleListItem)
+						row := ui.ButtonBase(c).FillWidth().MinWidth(0).MinHeight(28).Radius(design.RadiusSM).Gap(design.Sp(2)).Padding(design.Sp(1.5), design.Sp(2)).
+							Justify(ui.Start).AlignItems(ui.Center).Clip().FocusRing(false).Role(ui.RoleListItem)
 						if row.Hovered() && forced == 0 {
 							st.highlight = k
 						}
@@ -192,13 +244,20 @@ func commandPanel(c *ui.Context, t *design.Tokens, panel ui.Element, query *stri
 						}
 						row.Children(func() {
 							if it.Icon != IconNone {
-								icon(c, it.Icon, design.IconSM, fg, false)
+								icon(c, it.Icon, design.IconSM, fg, false).Shrink(0)
 							}
-							text(c, it.Label, design.TextSM, design.WeightNormal, fg)
+							if it.Subtitle != "" {
+								text(c, it.Label, design.TextSM, design.WeightNormal, fg).Shrink(0).SingleLine().Ellipsis("…")
+								text(c, it.Subtitle, design.TextXS, design.WeightNormal, t.MutedForeground).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+							} else {
+								text(c, it.Label, design.TextSM, design.WeightNormal, fg).MinWidth(0).SingleLine().Ellipsis("…")
+							}
 							if it.Shortcut != "" {
-								ui.Spacer(c)
+								if it.Subtitle == "" {
+									ui.Spacer(c)
+								}
 								text(c, it.Shortcut, design.TextXS, design.WeightMedium, t.MutedForeground.Alpha(design.OpacityPlaceholder)).
-									LetterSpacing(design.TrackingWidest * design.TextXS.Size)
+									Shrink(0).LetterSpacing(design.TrackingWidest * design.TextXS.Size)
 							}
 						})
 						if row.Clicked() {

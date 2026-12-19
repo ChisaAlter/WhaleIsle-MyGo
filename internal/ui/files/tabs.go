@@ -59,13 +59,116 @@ type Tabs struct {
 	contentCollapsed                  map[string]bool
 	selectedContentHit                string
 }
+
+const maxRecentFilePaths = 50
+
 type WorkspaceTabs struct {
 	// AutoRefreshDisabled is opt-out, so new workspaces watch by default.
 	AutoRefreshDisabled bool
 	Open                []*FileTab
 	Active              string
 	PendingClose        string
+	RecentPaths         []string `json:"recentPaths,omitempty"`
 }
+
+func (w *WorkspaceTabs) recordRecent(rel string) {
+	if w == nil {
+		return
+	}
+	rel = strings.TrimSpace(rel)
+	if rel == "" || rel == "." || workspacefs.ValidateRelativePath(rel) != nil {
+		return
+	}
+	next := make([]string, 0, min(len(w.RecentPaths)+1, maxRecentFilePaths))
+	next = append(next, rel)
+	for _, existing := range w.RecentPaths {
+		if existing == rel || existing == "" || existing == "." {
+			continue
+		}
+		if len(next) >= maxRecentFilePaths {
+			break
+		}
+		next = append(next, existing)
+	}
+	w.RecentPaths = next
+}
+
+// RecordRecentPath moves rel to the top of the workspace MRU list (capped at 50).
+func (t *Tabs) RecordRecentPath(workspaceRoot, rel string) {
+	if t == nil || strings.TrimSpace(workspaceRoot) == "" {
+		return
+	}
+	if t.Workspaces == nil {
+		t.Workspaces = map[string]*WorkspaceTabs{}
+	}
+	root := filepath.Clean(workspaceRoot)
+	w := t.Workspaces[root]
+	if w == nil {
+		w = &WorkspaceTabs{}
+		t.Workspaces[root] = w
+	}
+	w.recordRecent(rel)
+}
+
+// RecentPaths returns the workspace's MRU relative file paths, most recent first.
+// Any currently open tabs not yet in RecentPaths are appended as fallback.
+func (t *Tabs) RecentPaths(workspaceRoot string) []string {
+	if t == nil || strings.TrimSpace(workspaceRoot) == "" || t.Workspaces == nil {
+		return nil
+	}
+	w := t.Workspaces[filepath.Clean(workspaceRoot)]
+	if w == nil {
+		return nil
+	}
+	out := make([]string, 0, len(w.RecentPaths)+len(w.Open))
+	seen := make(map[string]bool, len(w.RecentPaths)+len(w.Open))
+	add := func(rel string) {
+		if rel == "" || rel == "." || seen[rel] || workspacefs.ValidateRelativePath(rel) != nil {
+			return
+		}
+		if len(out) >= maxRecentFilePaths {
+			return
+		}
+		seen[rel] = true
+		out = append(out, rel)
+	}
+	for _, rel := range w.RecentPaths {
+		add(rel)
+	}
+	if w.Active != "" {
+		add(w.Active)
+	}
+	for i := len(w.Open) - 1; i >= 0; i-- {
+		if w.Open[i] != nil {
+			add(w.Open[i].Path)
+		}
+	}
+	return out
+}
+
+// OpenFileStatuses reports open and unsaved-draft relative paths for workspaceRoot.
+func (t *Tabs) OpenFileStatuses(workspaceRoot string) (open map[string]bool, dirty map[string]bool) {
+	if t == nil || strings.TrimSpace(workspaceRoot) == "" || t.Workspaces == nil {
+		return nil, nil
+	}
+	w := t.Workspaces[filepath.Clean(workspaceRoot)]
+	if w == nil || len(w.Open) == 0 {
+		return nil, nil
+	}
+	open = make(map[string]bool, len(w.Open))
+	dirty = make(map[string]bool)
+	for _, tab := range w.Open {
+		if tab == nil || tab.Path == "" {
+			continue
+		}
+		open[tab.Path] = true
+		if tab.Dirty() {
+			dirty[tab.Path] = true
+		}
+	}
+	return open, dirty
+}
+
 type FileTab struct {
 	AutoRefreshDisabled                       bool
 	externalChanged                           bool
@@ -274,6 +377,7 @@ func selectTab(m Model, path string) bool {
 			pauseSave(findTab(w, w.Active))
 		}
 		w.Active = path
+		w.recordRecent(path)
 		restore(m, t)
 		applySaveResult(m, t)
 		if t.document.enabled && t.document.surface != nil && t.document.surface.Alive() {
@@ -292,6 +396,7 @@ func rememberTab(m Model, path string) {
 		return
 	}
 	w.Active = path
+	w.recordRecent(path)
 	if findTab(w, path) == nil {
 		w.Open = append(w.Open, &FileTab{Path: path})
 	}
@@ -576,6 +681,22 @@ func (t *Tabs) Restore(data []byte) error {
 			}
 		}
 		w.PendingClose = ""
+		if len(w.RecentPaths) > 0 {
+			cleaned := make([]string, 0, min(len(w.RecentPaths), maxRecentFilePaths))
+			seen := make(map[string]bool, len(w.RecentPaths))
+			for _, rel := range w.RecentPaths {
+				rel = strings.TrimSpace(rel)
+				if rel == "" || rel == "." || seen[rel] || workspacefs.ValidateRelativePath(rel) != nil {
+					continue
+				}
+				seen[rel] = true
+				cleaned = append(cleaned, rel)
+				if len(cleaned) >= maxRecentFilePaths {
+					break
+				}
+			}
+			w.RecentPaths = cleaned
+		}
 	}
 	restored.Root = ""
 	t.Dispose()
@@ -677,6 +798,21 @@ func (t *Tabs) MigrateRenamedPath(workspaceRoot, oldRel, newRel string) {
 	if updated, ok := replacePathPrefix(w.PendingClose, oldRel, newRel); ok {
 		w.PendingClose = updated
 	}
+	if len(w.RecentPaths) > 0 {
+		next := make([]string, 0, len(w.RecentPaths))
+		seen := make(map[string]bool, len(w.RecentPaths))
+		for _, rel := range w.RecentPaths {
+			if updated, ok := replacePathPrefix(rel, oldRel, newRel); ok {
+				rel = updated
+			}
+			if rel == "" || seen[rel] {
+				continue
+			}
+			seen[rel] = true
+			next = append(next, rel)
+		}
+		w.RecentPaths = next
+	}
 }
 
 // CloseDeletedPath closes clean open tabs matching rel (or descendants of rel)
@@ -703,6 +839,16 @@ func (t *Tabs) CloseDeletedPath(m Model, rel string) {
 			continue
 		}
 		closeTab(m, tab.Path, false)
+	}
+	if len(w.RecentPaths) > 0 {
+		kept := w.RecentPaths[:0]
+		for _, path := range w.RecentPaths {
+			if pathMatchesOrUnder(path, rel) && !t.HasDirtyPath(m.WorkspaceRoot, path) {
+				continue
+			}
+			kept = append(kept, path)
+		}
+		w.RecentPaths = kept
 	}
 }
 

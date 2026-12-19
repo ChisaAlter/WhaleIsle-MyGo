@@ -172,21 +172,33 @@ func TestWorkspaceFilesShortcutRoutesFromExclusivePanelsInPrimaryAndFallback(t *
 			Store: store, Sizes: &sizes, ThemeID: "deepseek.light", WorkspaceRoot: "/workspace/main",
 			SessionSearch: &query, RenameSessionID: &rename, RenameDraft: &draft,
 		}, func() { ui.Button(c, "Plugins surface").Focus() })
+		s.paintQuickOpenOverlay(c, store, &s.fileTabs, sizes.Workspace, "bind-1", "sess-main", "/workspace/main", nil, false)
 	}, 1200, 800)
 	tt.PhysicalKeyDown("KeyP", ui.KeyP, ui.Cmd, false, false, false)
 	tt.PhysicalKeyUp("KeyP", ui.KeyP, ui.Cmd, false)
 	tt.Frame()
-	if !s.currentRoute().IsConversation() {
-		t.Fatalf("withMainNavigation Mod+P did not exit exclusive panel: route=%v", s.currentRoute())
+	if !s.currentRoute().IsMarket() {
+		t.Fatalf("withMainNavigation Mod+P should keep exclusive panel active while Quick Open is open: route=%v", s.currentRoute())
+	}
+	if !s.quickOpen.Open {
+		t.Fatal("withMainNavigation Mod+P did not open Quick Open overlay")
 	}
 	s.mu.Lock()
-	open, tab, gotTarget := s.filesPaneOpen, s.rightPaneTab, s.workspaceFilesTarget
+	open, gotTarget := s.filesPaneOpen, s.workspaceFilesTarget
 	s.mu.Unlock()
-	if !open || tab != "files" {
-		t.Fatalf("withMainNavigation Mod+P state: filesPaneOpen=%v rightPaneTab=%q", open, tab)
+	if open {
+		t.Fatalf("withMainNavigation Mod+P should not force right files pane open: filesPaneOpen=%v", open)
 	}
 	if gotTarget.SessionID != "sess-main" || gotTarget.RootSessionID != "sess-main" || gotTarget.WorkspaceRoot != "/workspace/main" {
 		t.Fatalf("withMainNavigation Mod+P target = %+v", gotTarget)
+	}
+
+	// Mod+W closes the foreground Quick Open overlay via closeForegroundModal without closing the window.
+	tt.PhysicalKeyDown("KeyW", ui.KeyW, ui.Cmd, false, false, false)
+	tt.PhysicalKeyUp("KeyW", ui.KeyW, ui.Cmd, false)
+	tt.Frame()
+	if s.quickOpen.Open {
+		t.Fatal("Mod+W did not close foreground Quick Open overlay")
 	}
 
 	s.selectMainPanel("schedule")
@@ -217,7 +229,7 @@ func TestWorkspaceFilesShortcutRoutesFromExclusivePanelsInPrimaryAndFallback(t *
 		t.Fatalf("fallback callback did not call selectMainPanel(\"\"): route=%v", s.currentRoute())
 	}
 	s.mu.Lock()
-	open, tab, gotTarget = s.filesPaneOpen, s.rightPaneTab, s.workspaceFilesTarget
+	open, tab, gotTarget := s.filesPaneOpen, s.rightPaneTab, s.workspaceFilesTarget
 	s.mu.Unlock()
 	if !open || tab != "files" || !localOpen || localTab != "files" {
 		t.Fatalf("fallback callback sync: state=(%v,%q) local=(%v,%q)", open, tab, localOpen, localTab)

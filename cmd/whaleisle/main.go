@@ -374,6 +374,7 @@ type mainState struct {
 	pluginViewHostGeneration         int
 	filesPaneOpen                    bool // Electron tools → files/diff right dock
 	workspaceFilesTarget             frame.WorkspaceFilesTarget
+	quickOpen                        files.QuickOpenState
 	launcherImport                   string
 	launcherImportJournal            []string
 	launcherImportBusy               bool
@@ -5401,6 +5402,7 @@ func mainView(c *ui.Context) {
 						PageShortcutBindings:  state.pageShortcutBindings(),
 						ShortcutInputCaptured: state.shortcutInputCaptured(),
 						SessionSearchFocus:    &state.commandSearchFocus,
+						OnOpenQuickOpen:       state.openQuickOpen,
 						OnOpenWorkspaceFiles:  state.fallbackOpenWorkspaceFiles(&filesPaneOpen, &rightPaneTab),
 						Store:                 sessions,
 						FrameView:             sessionViews.view(sessions),
@@ -6285,6 +6287,7 @@ func mainView(c *ui.Context) {
 		if sharedNavigation && navigationPtr != nil && navigationPtr.WorkspacePage {
 			state.commitGitWorkbenchByRev(wbStart.revs.gitWorkbench, gitWorkbench)
 		}
+		state.paintQuickOpenOverlay(c, sessions, &state.fileTabs, layout.Workspace, fileBindingID, fileSessionID, workspaceRoot, fileClient, gitBlocked != "")
 		paintSettingsOverlay()
 
 	})

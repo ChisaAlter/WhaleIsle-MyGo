@@ -748,6 +748,18 @@ const (
 	KeyFilesFilter                        = "files.filter"
 	KeyFilesFilterEmpty                   = "files.filter_empty"
 	KeyFilesRefreshHint                   = "files.refresh_hint"
+	KeyQuickOpenPlaceholder               = "files.quick_open_placeholder"
+	KeyQuickOpenRecentGroup               = "files.quick_open_recent_group"
+	KeyQuickOpenResultsGroup              = "files.quick_open_results_group"
+	KeyQuickOpenNoWorkspace               = "files.quick_open_no_workspace"
+	KeyQuickOpenEmpty                     = "files.quick_open_empty"
+	KeyQuickOpenSearching                 = "files.quick_open_searching"
+	KeyQuickOpenBadgeOpen                 = "files.quick_open_badge_open"
+	KeyQuickOpenBadgeDirty                = "files.quick_open_badge_dirty"
+	KeyQuickOpenJumpLineTitle             = "files.quick_open_jump_line_title"
+	KeyQuickOpenJumpLineNoFile            = "files.quick_open_jump_line_no_file"
+	KeyQuickOpenFooterLine                = "files.quick_open_footer_line"
+	KeyQuickOpenFooterHints               = "files.quick_open_footer_hints"
 	KeyIMOpen                             = "im.open"
 	KeyIMOpenWeb                          = "im.open_web"
 	KeyIMChannels                         = "im.channels"
@@ -1081,6 +1093,18 @@ var zhCN = map[string]string{
 	KeyFilesFilter:                        "筛选文件…",
 	KeyFilesFilterEmpty:                   "无匹配文件",
 	KeyFilesRefreshHint:                   "树随磁盘实时列出",
+	KeyQuickOpenPlaceholder:               "搜索文件，或输入 :行号 跳转…",
+	KeyQuickOpenRecentGroup:               "最近访问",
+	KeyQuickOpenResultsGroup:              "搜索结果",
+	KeyQuickOpenNoWorkspace:               "当前未绑定工作区目录",
+	KeyQuickOpenEmpty:                     "未找到匹配文件",
+	KeyQuickOpenSearching:                 "正在搜索工作区文件…",
+	KeyQuickOpenBadgeOpen:                 "已打开",
+	KeyQuickOpenBadgeDirty:                "未保存",
+	KeyQuickOpenJumpLineTitle:             "跳转到第 %d 行",
+	KeyQuickOpenJumpLineNoFile:            "当前没有已打开的活动文件",
+	KeyQuickOpenFooterLine:                "目标行号：%d",
+	KeyQuickOpenFooterHints:               "↑↓ 选择 · Enter 打开 · Esc 关闭",
 	KeyFilesNoWorkspace:                   "未配置工作区",
 	KeyFilesPickFile:                      "选择文件以预览",
 	KeyFilesTooLarge:                      "文件过大，无法预览",
@@ -1981,6 +2005,18 @@ var en = map[string]string{
 	KeyFilesFilter:                        "Filter files…",
 	KeyFilesFilterEmpty:                   "No matching files",
 	KeyFilesRefreshHint:                   "Tree lists from disk live",
+	KeyQuickOpenPlaceholder:               "Search files, or type :line to jump…",
+	KeyQuickOpenRecentGroup:               "Recent files",
+	KeyQuickOpenResultsGroup:              "Search results",
+	KeyQuickOpenNoWorkspace:               "No workspace directory is bound",
+	KeyQuickOpenEmpty:                     "No matching files",
+	KeyQuickOpenSearching:                 "Searching workspace files…",
+	KeyQuickOpenBadgeOpen:                 "Open",
+	KeyQuickOpenBadgeDirty:                "Unsaved",
+	KeyQuickOpenJumpLineTitle:             "Go to line %d",
+	KeyQuickOpenJumpLineNoFile:            "No active open file to jump to",
+	KeyQuickOpenFooterLine:                "Target line: %d",
+	KeyQuickOpenFooterHints:               "↑↓ Navigate · Enter Open · Esc Close",
 	KeyFilesNoWorkspace:                   "No workspace configured",
 	KeyFilesPickFile:                      "Select a file to preview",
 	KeyFilesTooLarge:                      "File too large to preview",
