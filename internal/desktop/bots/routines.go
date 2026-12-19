@@ -74,6 +74,11 @@ func NormalizeRoutineWatch(watch *RoutineWatch) (*RoutineWatch, error) {
 	if value == "" || len(value) > MaxWatchValue {
 		return nil, fmt.Errorf("Invalid routine watch target.")
 	}
+	if watch.Kind == "url" {
+		if _, err := ValidateRoutineWatchURL(value); err != nil {
+			return nil, err
+		}
+	}
 	timeout := watch.TimeoutMs
 	if timeout == 0 {
 		timeout = 15_000
