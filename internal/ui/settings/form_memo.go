@@ -135,11 +135,28 @@ func themeEditorMemo(k *memoKey, e *theme.Editor) {
 	themePrefsMemo(k, e.Saved)
 }
 
+func colorMemo(k *memoKey, col ui.Color) {
+	k.u(uint64(col.R)).u(uint64(col.G)).u(uint64(col.B)).u(uint64(col.A))
+}
+
 // formPaneMemoKey returns a complete content-addressed memo version for
 // settings sections whose full view state is enumerable. Sections backed by
 // arbitrary callbacks, live meters, or async background state return ok=false.
 func formPaneMemoKey(c *ui.Context, m Model, snap settings.ViewState, active SectionID, query string) (uint64, bool) {
-	if strings.TrimSpace(query) != "" || (m.SectionContent != nil && m.ActiveSection != "") {
+	trimmedQuery := strings.TrimSpace(query)
+	if trimmedQuery != "" {
+		t := tk(c)
+		k := newMemoKey(searchIndexMemoKey(m, snap)).
+			u(design.Revision()).u(theme.Revision()).
+			s(trimmedQuery, i18n.Locale(), m.ThemeID).
+			b(t.Glass, t.IsDark(), chrome.BackdropActive(), c.Theme().Dark, m.SystemDark).
+			u(uint64(*settingsPaneWidthHintState(c) * 10))
+		colorMemo(k, t.Foreground)
+		colorMemo(k, t.MutedForeground)
+		colorMemo(k, t.Accent)
+		return k.sum(), true
+	}
+	if m.SectionContent != nil && m.ActiveSection != "" {
 		return 0, false
 	}
 	jump := settingsSearchJumpState(c)

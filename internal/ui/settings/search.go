@@ -19,22 +19,107 @@ import (
 	"whaleisle/internal/ui/theme"
 )
 
+// searchActionKind identifies how activating a cached search entry resolves
+// its open/prepare callbacks against the current frame's Model.
+type searchActionKind uint8
+
+const (
+	searchActionNone searchActionKind = iota
+	searchActionSignIn
+	searchActionNamespace
+	searchActionContributed
+	searchActionMCP
+	searchActionSkill
+	searchActionShortcut
+)
+
 // searchEntry is one row of the settings search index: the page it lives on,
 // its title and the line shown under it. A row with a current value (字号 →
 // 16px) shows that value where other rows show their description.
 type searchEntry struct {
-	section SectionID
-	title   string
-	detail  string
-	value   func(Model) string
-	target  string
-	reveal  []string
-	rank    int
-	open    func()
-	prepare func()
+	section      SectionID
+	title        string
+	detail       string
+	value        func(Model) string
+	target       string
+	reveal       []string
+	rank         int
+	open         func()
+	prepare      func()
+	hasOpen      bool
+	actionKind   searchActionKind
+	actionID     string
+	actionSource string
+	actionBool   bool
+}
+
+type cachedSearchEntry struct {
+	entry       searchEntry
+	detail      string
+	subtitle    string
+	lowerTitle  string
+	lowerDetail string
+	lowerPage   string
+}
+
+type cachedSearchMatch struct {
+	entry    searchEntry
+	subtitle string
+}
+
+type settingsSearchCache struct {
+	indexKey    uint64
+	indexValid  bool
+	entries     []cachedSearchEntry
+	available   map[SectionID]bool
+	matchKey    uint64
+	matchQuery  string
+	matchValid  bool
+	matches     []cachedSearchMatch
+	indexBuilds int
+}
+
+type searchResultRowKey struct {
+	index int
+	title string
+}
+
+var planSectionOrderIndex = func() map[SectionID]int {
+	order := make(map[SectionID]int, len(planSectionOrder))
+	for index, id := range planSectionOrder {
+		order[id] = index
+	}
+	return order
+}()
+
+func searchEntryFontPrefs(m Model) theme.Preferences {
+	prefs := theme.CurrentPreferences()
+	if m.Appearance != nil && m.Appearance.Preferences != nil {
+		prefs = m.Appearance.Preferences.Saved
+	} else if m.Desktop != nil && m.Desktop.Preferences != nil {
+		prefs = m.Desktop.Preferences.Saved
+	}
+	return prefs
+}
+
+func searchEntryLocaleValue(m Model) string {
+	if m.Desktop != nil && m.Desktop.Fields.Locale != nil && i18n.Language(*m.Desktop.Fields.Locale) == "en" || i18n.Speaks("en") {
+		return "English"
+	}
+	return "中文"
 }
 
 func searchEntries(m Model) []searchEntry {
+	var snap store.ViewState
+	if m.version != nil {
+		snap = m.snapshot()
+	} else if m.Store != nil {
+		snap = m.Store.Published().Value
+	}
+	return searchEntriesWith(m, snap, primaryNavigation(m, snap))
+}
+
+func searchEntriesWith(m Model, snap store.ViewState, nav []navigationEntry) []searchEntry {
 	row := func(section SectionID, zh, en, zhDetail, enDetail string) searchEntry {
 		title := providerCopy(zh, en)
 		return searchEntry{section: section, title: title, detail: providerCopy(zhDetail, enDetail), target: searchRowTarget(section, zh, title)}
@@ -45,12 +130,7 @@ func searchEntries(m Model) []searchEntry {
 	}
 	fontSize := func(role string) func(Model) string {
 		return func(m Model) string {
-			prefs := theme.CurrentPreferences()
-			if m.Appearance != nil && m.Appearance.Preferences != nil {
-				prefs = m.Appearance.Preferences.Saved
-			} else if m.Desktop != nil && m.Desktop.Preferences != nil {
-				prefs = m.Desktop.Preferences.Saved
-			}
+			prefs := searchEntryFontPrefs(m)
 			size := prefs.Interface.Size
 			if role == "code" {
 				size = prefs.Code.Size
@@ -58,16 +138,10 @@ func searchEntries(m Model) []searchEntry {
 			return fmt.Sprintf("%.0fpx", size)
 		}
 	}
-	locale := func(m Model) string {
-		if m.Desktop != nil && m.Desktop.Fields.Locale != nil && i18n.Language(*m.Desktop.Fields.Locale) == "en" || i18n.Speaks("en") {
-			return "English"
-		}
-		return "中文"
-	}
 	entries := []searchEntry{
 		row(SectionUsageStats, "会话累计费用", "Session cost", "在输入框下方显示峰谷状态条与当前会话累计费用。", "Show the peak/valley strip and this session's accumulated cost below the composer."),
 		row(SectionUsageStats, "官方峰谷时", "Official peak and valley hours", "会话累计费用开启时，在会话统计下方显示官方峰谷时段状态条。", "With session cost on, show the official peak/valley strip below the statistics."),
-		value(SectionGeneral, "语言", "Language", locale),
+		value(SectionGeneral, "语言", "Language", searchEntryLocaleValue),
 		row(SectionGeneral, "显示代码工作视图", "Show coding view", "开启后显示轨迹、本轮代码差异，新对话中的 Agent 预设切换", "Show trajectory, this turn's code diff, and the Agent preset switch for new conversations."),
 		row(SectionGeneral, "快捷键", "Shortcuts", "查看和编辑当前可用的快捷键和输入操作", "View and edit the available shortcuts and input actions"),
 		row(SectionGeneral, "关闭窗口时", "When closing the window", "点标题栏关闭时：最小化到托盘，或退出并停止本机 Harness 服务。", "The title-bar close button can hide the app in the tray, or quit and stop the local Harness service."),
@@ -122,31 +196,38 @@ func searchEntries(m Model) []searchEntry {
 		entries = append(entries, entry)
 	}
 	if m.Account != nil && !usagestore.AccountStatusSignedIn(m.Account.Status) && m.OnSignIn != nil {
-		entries = append(entries, searchEntry{section: SectionGeneral, title: providerCopy("账户登录", "Sign in"), detail: providerCopy("登录账户", "Sign in to your account"), target: "general-account", open: m.OnSignIn})
+		entries = append(entries, searchEntry{
+			section:    SectionGeneral,
+			title:      providerCopy("账户登录", "Sign in"),
+			detail:     providerCopy("登录账户", "Sign in to your account"),
+			target:     "general-account",
+			hasOpen:    true,
+			actionKind: searchActionSignIn,
+		})
 	}
-	var snap store.ViewState
-	if m.Store != nil {
-		snap = m.Store.Published().Value
-	}
-	for _, page := range primaryNavigation(m, snap) {
-		entries = append(entries, searchEntry{section: page.id, title: navigationLabel(m, page.id), detail: providerCopy("设置页面", "Settings page"), open: page.onSelect})
+	for _, page := range nav {
+		entries = append(entries, searchEntry{
+			section: page.id,
+			title:   navigationLabel(m, page.id),
+			detail:  providerCopy("设置页面", "Settings page"),
+			hasOpen: page.onSelect != nil,
+		})
 	}
 	// Index the live description, not a fixed list of plugin names. Values and
 	// secret-like fields never enter search text. Registered dedicated rows keep
 	// their richer entry; all other schema fields retain a real form destination.
+	seenTargets := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		if entry.target != "" {
+			seenTargets[entry.target] = struct{}{}
+		}
+	}
 	for _, ns := range snap.Namespaces {
 		for _, field := range ns.Fields {
 			if SecretLikeKey(field.Key) {
 				continue
 			}
-			duplicate := false
-			for _, entry := range entries {
-				if entry.target == ns.NS+"."+field.Key {
-					duplicate = true
-					break
-				}
-			}
-			if duplicate {
+			if _, duplicate := seenTargets[ns.NS+"."+field.Key]; duplicate {
 				continue
 			}
 			name, key := ns.NS, field.Key
@@ -154,22 +235,36 @@ func searchEntries(m Model) []searchEntry {
 			if title == "" {
 				title = key
 			}
-			open := func() {
-				if m.OnSelectNamespace != nil {
-					m.OnSelectNamespace(name)
-				} else if m.Store != nil {
-					m.Store.Select(name)
-				}
-			}
 			section := SectionForNamespace(name)
 			pageTitle := navigationLabel(m, section)
 			section = SectionGeneral // the namespace browser is the generic General form destination
-			entries = append(entries, searchEntry{section: section, title: title, detail: field.Description + " · " + pageTitle + " · " + name, target: "field-" + key, reveal: []string{"settings-advanced"}, open: open})
+			entries = append(entries, searchEntry{
+				section:    section,
+				title:      title,
+				detail:     field.Description + " · " + pageTitle + " · " + name,
+				target:     "field-" + key,
+				reveal:     []string{"settings-advanced"},
+				hasOpen:    true,
+				actionKind: searchActionNamespace,
+				actionID:   name,
+			})
 		}
 	}
 	for _, contribution := range m.ContributedSections {
 		for _, field := range contribution.SearchEntries {
-			entries = append(entries, searchEntry{section: contribution.ID, title: field.Title, detail: field.Description, target: field.Target, reveal: field.Reveal, open: contribution.OnSelect})
+			kind := searchActionNone
+			if contribution.OnSelect != nil {
+				kind = searchActionContributed
+			}
+			entries = append(entries, searchEntry{
+				section:    contribution.ID,
+				title:      field.Title,
+				detail:     field.Description,
+				target:     field.Target,
+				reveal:     field.Reveal,
+				hasOpen:    contribution.OnSelect != nil,
+				actionKind: kind,
+			})
 		}
 	}
 	entries = appendMCPSearchEntries(entries, m)
@@ -208,7 +303,6 @@ func appendMCPSearchEntries(entries []searchEntry, m Model) []searchEntry {
 		}
 	}
 	for _, row := range rows {
-		row := row
 		title := row.ServerName
 		if title == "" {
 			title = row.ID
@@ -223,24 +317,13 @@ func appendMCPSearchEntries(entries []searchEntry, m Model) []searchEntry {
 		if row.Summary != "" {
 			parts = append(parts, row.Summary)
 		}
-		mcp := m.MCP
 		entries = append(entries, searchEntry{
-			section: SectionMCP,
-			title:   title,
-			detail:  strings.Join(parts, " · "),
-			target:  "mcp-server/" + row.ID,
-			prepare: func() {
-				if mcp == nil || mcp.Catalog == nil {
-					return
-				}
-				catalog := mcp.Catalog
-				if strings.TrimSpace(catalog.Snapshot.Query) != "" && catalog.OnQuery != nil {
-					catalog.OnQuery("")
-				}
-				if catalog.OnFilter != nil && ((catalog.Snapshot.EnabledFilter == "enabled" && !row.Enabled) || (catalog.Snapshot.EnabledFilter == "disabled" && row.Enabled)) {
-					catalog.OnFilter("all")
-				}
-			},
+			section:    SectionMCP,
+			title:      title,
+			detail:     strings.Join(parts, " · "),
+			target:     "mcp-server/" + row.ID,
+			actionKind: searchActionMCP,
+			actionBool: row.Enabled,
 		})
 	}
 	return entries
@@ -250,9 +333,7 @@ func appendSkillSearchEntries(entries []searchEntry, m Model) []searchEntry {
 	if m.Skills == nil {
 		return entries
 	}
-	skills := m.Skills
-	for _, row := range skills.Skills {
-		row := row
+	for _, row := range m.Skills.Skills {
 		if row.Name == "" {
 			continue
 		}
@@ -285,19 +366,14 @@ func appendSkillSearchEntries(entries []searchEntry, m Model) []searchEntry {
 			parts = append(parts, row.WhenToUse)
 		}
 		entries = append(entries, searchEntry{
-			section: SectionSkills,
-			title:   row.Name,
-			detail:  strings.Join(parts, " · "),
-			target:  "skill-row/" + row.Source + "/" + row.Name,
-			reveal:  reveal,
-			prepare: func() {
-				if skills.Query != nil && strings.TrimSpace(*skills.Query) != "" && len(filterSkillRows([]SkillRow{row}, skills.Query, nil)) == 0 {
-					*skills.Query = ""
-				}
-				if skills.SourceFilter != nil && *skills.SourceFilter != "" && *skills.SourceFilter != "all" && len(filterSkillRows([]SkillRow{row}, nil, skills.SourceFilter)) == 0 {
-					*skills.SourceFilter = ""
-				}
-			},
+			section:      SectionSkills,
+			title:        row.Name,
+			detail:       strings.Join(parts, " · "),
+			target:       "skill-row/" + row.Source + "/" + row.Name,
+			reveal:       reveal,
+			actionKind:   searchActionSkill,
+			actionID:     row.Name,
+			actionSource: row.Source,
 		})
 	}
 	return entries
@@ -355,17 +431,222 @@ func appendShortcutSearchEntries(entries []searchEntry, m Model) []searchEntry {
 			parts = append(parts, shortcuts.FormatDisplay(binding))
 		}
 		entries = append(entries, searchEntry{
-			section: SectionGeneral,
-			title:   title,
-			detail:  strings.Join(parts, " · "),
-			target:  "shortcut-" + cmd.ID,
-			prepare: func() {
-				editor.Query = ""
-				editor.ReferenceOpen = true
-			},
+			section:    SectionGeneral,
+			title:      title,
+			detail:     strings.Join(parts, " · "),
+			target:     "shortcut-" + cmd.ID,
+			actionKind: searchActionShortcut,
 		})
 	}
 	return entries
+}
+
+// searchIndexMemoKey computes a content-addressed key covering every input that
+// affects the settings search index, available sections, and row subtitles.
+func searchIndexMemoKey(m Model, snap store.ViewState) uint64 {
+	rev := m.rev()
+	if rev == 0 && m.Store != nil {
+		rev = m.Store.Published().Rev
+	}
+	prefs := searchEntryFontPrefs(m)
+	k := newMemoKey(rev).u(theme.Revision()).s(i18n.Locale(), searchEntryLocaleValue(m)).
+		f(float64(prefs.Interface.Size)).f(float64(prefs.Code.Size)).
+		b(m.Account != nil && !usagestore.AccountStatusSignedIn(m.Account.Status) && m.OnSignIn != nil)
+	navigationMemoKey(k, m, snap)
+
+	k.u(uint64(len(snap.Namespaces)))
+	for _, ns := range snap.Namespaces {
+		k.s(ns.NS).f(ns.Revision).f(ns.DraftRevision).b(ns.HasDraftRevision).u(uint64(len(ns.Fields)))
+		for _, field := range ns.Fields {
+			k.s(field.Key, field.Label, field.Description)
+		}
+	}
+
+	for _, contribution := range m.ContributedSections {
+		k.u(uint64(len(contribution.SearchEntries)))
+		for _, field := range contribution.SearchEntries {
+			k.s(field.Title, field.Description, field.Target).u(uint64(len(field.Reveal)))
+			for _, revKey := range field.Reveal {
+				k.s(revKey)
+			}
+		}
+	}
+
+	if m.MCP != nil {
+		k.b(true).u(uint64(len(m.MCP.Servers)))
+		for _, row := range m.MCP.Servers {
+			k.s(row.ID, row.ServerName, row.Origin, row.Status, row.Summary).b(row.Enabled)
+		}
+		if m.MCP.Catalog != nil {
+			k.b(true).u(uint64(len(m.MCP.Catalog.Snapshot.Rows)))
+			for _, item := range m.MCP.Catalog.Snapshot.Rows {
+				k.s(item.Id, item.Origin, string(item.Spec)).b(item.Enabled)
+			}
+		} else {
+			k.b(false)
+		}
+	} else {
+		k.b(false)
+	}
+
+	if m.Skills != nil {
+		k.b(true).u(uint64(len(m.Skills.Skills)))
+		for _, row := range m.Skills.Skills {
+			k.s(row.Name, row.Source, row.Description, row.WhenToUse).u(uint64(len(row.Groups)))
+			for _, g := range row.Groups {
+				k.s(g)
+			}
+		}
+	} else {
+		k.b(false)
+	}
+
+	if m.Models != nil && m.Store != nil {
+		directory, _, _ := m.Store.ConfigurableProviders()
+		registered, readinessKnown := m.Store.RegisteredProviders()
+		accountAvailable, accountKnown := m.Store.AccountModelsAvailable()
+		k.b(true, readinessKnown, accountAvailable, accountKnown).
+			s(m.Store.ProviderPageOwner()).
+			u(uint64(len(directory))).u(uint64(len(registered)))
+		for _, provider := range registered {
+			k.s(provider.Id)
+		}
+		for _, entry := range directory {
+			k.s(entry.Provider, entry.DisplayName, entry.SettingsNs).u(uint64(len(entry.SettingsPath)))
+			for _, seg := range entry.SettingsPath {
+				k.s(seg)
+			}
+			boolPtrMemo(k, entry.Declared)
+		}
+	} else {
+		k.b(false)
+	}
+
+	if m.Desktop != nil && m.Desktop.Shortcuts != nil {
+		editor := m.Desktop.Shortcuts
+		k.b(true)
+		for _, cmd := range shortcuts.Commands() {
+			binding := cmd.Default
+			if draft := editor.Draft(cmd.ID); draft != nil {
+				binding = *draft
+			} else if def := editor.Default(cmd.ID); def != "" {
+				binding = def
+			}
+			k.s(binding)
+		}
+	} else {
+		k.b(false)
+	}
+
+	return k.sum()
+}
+
+func settingsSearchCacheState(c *ui.Context) *settingsSearchCache {
+	return ui.Local(c.Root(), "settings-search-cache", func() settingsSearchCache { return settingsSearchCache{} })
+}
+
+func cachedSettingsSearchMatches(c *ui.Context, m Model, snap store.ViewState, query string) []cachedSearchMatch {
+	trimmed := strings.TrimSpace(query)
+	if trimmed == "" {
+		return nil
+	}
+	cache := settingsSearchCacheState(c)
+	indexKey := searchIndexMemoKey(m, snap)
+	if !cache.indexValid || cache.indexKey != indexKey {
+		nav := primaryNavigation(m, snap)
+		available := make(map[SectionID]bool, len(nav))
+		for _, entry := range nav {
+			available[entry.id] = true
+		}
+		raw := searchEntriesWith(m, snap, nav)
+		indexed := make([]cachedSearchEntry, 0, len(raw))
+		pageLabels := make(map[SectionID]string, len(nav)+4)
+		pageLower := make(map[SectionID]string, len(nav)+4)
+		for _, entry := range raw {
+			detail := entry.detail
+			if entry.value != nil {
+				detail = entry.value(m)
+			}
+			pageLabel, ok := pageLabels[entry.section]
+			if !ok {
+				pageLabel = navigationLabel(m, entry.section)
+				pageLabels[entry.section] = pageLabel
+				pageLower[entry.section] = strings.ToLower(pageLabel)
+			}
+			subtitle := pageLabel
+			if detail != "" {
+				subtitle += " · " + detail
+			}
+			// Never hold closures across frames in the cache.
+			stored := entry
+			stored.value = nil
+			stored.open = nil
+			stored.prepare = nil
+			indexed = append(indexed, cachedSearchEntry{
+				entry:       stored,
+				detail:      detail,
+				subtitle:    subtitle,
+				lowerTitle:  strings.ToLower(entry.title),
+				lowerDetail: strings.ToLower(detail),
+				lowerPage:   pageLower[entry.section],
+			})
+		}
+		cache.indexKey = indexKey
+		cache.indexValid = true
+		cache.entries = indexed
+		cache.available = available
+		cache.matchValid = false
+		cache.matches = nil
+		cache.indexBuilds++
+	}
+	if cache.matchValid && cache.matchKey == indexKey && cache.matchQuery == trimmed {
+		return cache.matches
+	}
+	terms := strings.Fields(strings.ToLower(trimmed))
+	if len(terms) == 0 {
+		cache.matchKey = indexKey
+		cache.matchQuery = trimmed
+		cache.matchValid = true
+		cache.matches = nil
+		return nil
+	}
+	var matches []cachedSearchMatch
+	for _, item := range cache.entries {
+		if !cache.available[item.entry.section] && !item.entry.hasOpen {
+			continue
+		}
+		matched, allTitle := true, true
+		for _, term := range terms {
+			inTitle := strings.Contains(item.lowerTitle, term)
+			allTitle = allTitle && inTitle
+			if !inTitle && !strings.Contains(item.lowerDetail, term) && !strings.Contains(item.lowerPage, term) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			entry := item.entry
+			entry.rank = 2
+			if allTitle {
+				entry.rank = 1
+				if strings.HasPrefix(item.lowerTitle, terms[0]) {
+					entry.rank = 0
+				}
+			}
+			matches = append(matches, cachedSearchMatch{entry: entry, subtitle: item.subtitle})
+		}
+	}
+	sort.SliceStable(matches, func(i, j int) bool {
+		if matches[i].entry.rank != matches[j].entry.rank {
+			return matches[i].entry.rank < matches[j].entry.rank
+		}
+		return planSectionOrderIndex[matches[i].entry.section] < planSectionOrderIndex[matches[j].entry.section]
+	})
+	cache.matchKey = indexKey
+	cache.matchQuery = trimmed
+	cache.matchValid = true
+	cache.matches = matches
+	return matches
 }
 
 // settingsSearchMatches matches every word across the title, description and
@@ -375,13 +656,9 @@ func settingsSearchMatches(m Model, available map[SectionID]bool, query string) 
 	if len(terms) == 0 {
 		return nil
 	}
-	order := map[SectionID]int{}
-	for index, id := range planSectionOrder {
-		order[id] = index
-	}
 	var matches []searchEntry
 	for _, entry := range searchEntries(m) {
-		if !available[entry.section] && entry.open == nil {
+		if !available[entry.section] && !entry.hasOpen && entry.open == nil {
 			continue
 		}
 		detail := entry.detail
@@ -409,14 +686,90 @@ func settingsSearchMatches(m Model, available map[SectionID]bool, query string) 
 			matches = append(matches, entry)
 		}
 	}
-	// Stable sort by rail order: rows keep their page order inside one section.
-	for i := 1; i < len(matches); i++ {
-		for j := i; j > 0 && order[matches[j].section] < order[matches[j-1].section]; j-- {
-			matches[j], matches[j-1] = matches[j-1], matches[j]
+	sort.SliceStable(matches, func(i, j int) bool {
+		if matches[i].rank != matches[j].rank {
+			return matches[i].rank < matches[j].rank
+		}
+		return planSectionOrderIndex[matches[i].section] < planSectionOrderIndex[matches[j].section]
+	})
+	return matches
+}
+
+func resolveSearchEntryOpen(m Model, snap store.ViewState, entry searchEntry) func() {
+	if entry.open != nil {
+		return entry.open
+	}
+	switch entry.actionKind {
+	case searchActionSignIn:
+		if m.OnSignIn != nil {
+			return m.OnSignIn
+		}
+	case searchActionNamespace:
+		name := entry.actionID
+		return func() {
+			if m.OnSelectNamespace != nil {
+				m.OnSelectNamespace(name)
+			} else if m.Store != nil {
+				m.Store.Select(name)
+			}
+		}
+	case searchActionContributed:
+		for _, contribution := range m.ContributedSections {
+			if contribution.ID == entry.section && contribution.OnSelect != nil {
+				return contribution.OnSelect
+			}
 		}
 	}
-	sort.SliceStable(matches, func(i, j int) bool { return matches[i].rank < matches[j].rank })
-	return matches
+	for _, nav := range primaryNavigation(m, snap) {
+		if nav.id == entry.section {
+			return nav.onSelect
+		}
+	}
+	return nil
+}
+
+func runSearchEntryPrepare(m Model, entry searchEntry) {
+	if entry.prepare != nil {
+		entry.prepare()
+		return
+	}
+	switch entry.actionKind {
+	case searchActionMCP:
+		if m.MCP == nil || m.MCP.Catalog == nil {
+			return
+		}
+		catalog := m.MCP.Catalog
+		if strings.TrimSpace(catalog.Snapshot.Query) != "" && catalog.OnQuery != nil {
+			catalog.OnQuery("")
+		}
+		if catalog.OnFilter != nil && ((catalog.Snapshot.EnabledFilter == "enabled" && !entry.actionBool) || (catalog.Snapshot.EnabledFilter == "disabled" && entry.actionBool)) {
+			catalog.OnFilter("all")
+		}
+	case searchActionSkill:
+		if m.Skills == nil {
+			return
+		}
+		skills := m.Skills
+		row := SkillRow{Name: entry.actionID, Source: entry.actionSource}
+		for _, candidate := range skills.Skills {
+			if candidate.Name == entry.actionID && candidate.Source == entry.actionSource {
+				row = candidate
+				break
+			}
+		}
+		if skills.Query != nil && strings.TrimSpace(*skills.Query) != "" && len(filterSkillRows([]SkillRow{row}, skills.Query, nil)) == 0 {
+			*skills.Query = ""
+		}
+		if skills.SourceFilter != nil && *skills.SourceFilter != "" && *skills.SourceFilter != "all" && len(filterSkillRows([]SkillRow{row}, nil, skills.SourceFilter)) == 0 {
+			*skills.SourceFilter = ""
+		}
+	case searchActionShortcut:
+		if m.Desktop == nil || m.Desktop.Shortcuts == nil {
+			return
+		}
+		m.Desktop.Shortcuts.Query = ""
+		m.Desktop.Shortcuts.ReferenceOpen = true
+	}
 }
 
 func activateSettingsSearchEntry(c *ui.Context, m Model, snap store.ViewState, entry searchEntry, clear func()) {
@@ -424,15 +777,7 @@ func activateSettingsSearchEntry(c *ui.Context, m Model, snap store.ViewState, e
 	if clear != nil {
 		clear()
 	}
-	open := entry.open
-	if open == nil {
-		for _, nav := range primaryNavigation(m, snap) {
-			if nav.id == entry.section {
-				open = nav.onSelect
-				break
-			}
-		}
-	}
+	open := resolveSearchEntryOpen(m, snap, entry)
 	jump := settingsSearchJumpState(c)
 	*jump = settingsSearchJump{
 		Section:        entry.section,
@@ -446,41 +791,28 @@ func activateSettingsSearchEntry(c *ui.Context, m Model, snap store.ViewState, e
 	if open != nil {
 		open()
 	}
-	if entry.prepare != nil {
-		entry.prepare()
-	}
+	runSearchEntryPrepare(m, entry)
 }
 
 // settingsSearchResults is the options pane while the search box holds text:
 // one button per matching row (title, then "page · line"), or the empty state.
 func settingsSearchResults(c *ui.Context, m Model, snap store.ViewState, query string, fg, muted, hover ui.Color, clear func()) {
-	ids := map[SectionID]bool{}
-	for _, entry := range primaryNavigation(m, snap) {
-		ids[entry.id] = true
-	}
-	matches := settingsSearchMatches(m, ids, query)
+	matches := cachedSettingsSearchMatches(c, m, snap, query)
 	if len(matches) == 0 {
 		ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeySettingsNavSearchEmpty), strings.TrimSpace(query))).FillWidth().Padding(design.Sp(6), 0, 0, 0).
 			FontSize(theme.InterfaceSize(14)).FixedLineHeight(theme.InterfaceSize(22)).TextColor(muted)
 		return
 	}
 	ui.Column(c.Key("settings-search-results")).FillWidth().MinWidth(0).Padding(design.Sp(2.5), 0, 0, 0).Gap(design.Sp(1)).Children(func() {
-		for index, entry := range matches {
-			detail := entry.detail
-			if entry.value != nil {
-				detail = entry.value(m)
-			}
-			subtitle := navigationLabel(m, entry.section)
-			if detail != "" {
-				subtitle += " · " + detail
-			}
-			button := ui.ButtonBase(c.Key(fmt.Sprintf("settings-search-%d-%s", index, entry.title))).Label(entry.title).
+		for index, item := range matches {
+			entry := item.entry
+			button := ui.ButtonBase(c.Key(searchResultRowKey{index: index, title: entry.title})).Label(entry.title).
 				FillWidth().MinWidth(0).Height(60).Shrink(0).Padding(design.Sp(2.5), design.Sp(3)).Radius(design.SettingsRadiusCard).BorderWidth(0).Background(ui.Transparent).
 				AlignItems(ui.Start).Cursor(ui.CursorPointer).FocusRing(false)
 			button.Children(func() {
 				ui.Column(c).FillWidth().MinWidth(0).Gap(0).Children(func() {
 					ui.Text(c, entry.title).FillWidth().FontSize(theme.InterfaceSize(14)).FixedLineHeight(theme.InterfaceSize(22)).FontWeight(500).TextColor(fg).SingleLine()
-					ui.Text(c, subtitle).FillWidth().FontSize(theme.InterfaceSize(12)).FixedLineHeight(theme.InterfaceSize(18)).TextColor(muted).SingleLine()
+					ui.Text(c, item.subtitle).FillWidth().FontSize(theme.InterfaceSize(12)).FixedLineHeight(theme.InterfaceSize(18)).TextColor(muted).SingleLine()
 				})
 			})
 			if button.Hovered() {

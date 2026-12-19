@@ -450,3 +450,94 @@ func TestSettingsSearchJumpShortcutOpensDialogClearsQueryAndHighlights(t *testin
 		t.Fatalf("expected shortcut-sidebar.toggle to remain highlighted in inline editor, got %q", highlightedKey)
 	}
 }
+
+func TestSettingsSearchCacheAvoidsSteadyRebuildsAndUsesLatestCallbacks(t *testing.T) {
+	previous := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleZH)
+	t.Cleanup(func() { i18n.SetLocale(previous) })
+
+	m := fullRailModel()
+	mcpSelectVersion := 0
+	mcpQueryVersion := 0
+	m.OnSelectMCP = func() { mcpSelectVersion = 1 }
+	m.MCP = &MCPAccess{
+		HasListRPC: true,
+		Servers: []MCPServerRow{
+			{ID: "fs-local", ServerName: "Filesystem Server", Origin: "managed", Enabled: true, Writable: true, Summary: "stdio · npx mcp-fs"},
+		},
+		Catalog: &MCPCatalogAccess{
+			Snapshot: mcpconfig.Snapshot{
+				Query:         "stale",
+				EnabledFilter: "all",
+				Rows: []api.McpServerSnapshotServersItem{
+					{Id: "fs-local", Origin: "managed", Enabled: true, Spec: json.RawMessage(`{"serverName":"Filesystem Server","transport":"stdio","command":"npx"}`)},
+				},
+			},
+			OnQuery: func(string) { mcpQueryVersion = 1 },
+		},
+	}
+
+	var indexBuilds int
+	tt := ui.NewTester(func(c *ui.Context) {
+		ModalView(c, m)
+		indexBuilds = settingsSearchCacheState(c).indexBuilds
+	}, 1440, 920)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+
+	if err := tt.Click("搜索设置"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("Filesystem Server")
+	if !tt.HasText("Filesystem Server") {
+		t.Fatalf("search results missing Filesystem Server: %v", tt.Texts())
+	}
+	buildsAfterSearch := indexBuilds
+	if buildsAfterSearch != 1 {
+		t.Fatalf("expected 1 search index build after typing query, got %d", buildsAfterSearch)
+	}
+
+	// Steady frames and hovering over the result row must not rebuild the index.
+	for range 4 {
+		tt.Frame()
+	}
+	if rect, ok := tt.Find("Filesystem Server"); ok {
+		tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+		tt.Frame()
+	}
+	if indexBuilds != buildsAfterSearch {
+		t.Fatalf("steady/hover frames rebuilt search index: got %d, want %d", indexBuilds, buildsAfterSearch)
+	}
+
+	// Swap callbacks without changing index data; clicking must invoke the latest callbacks.
+	m.OnSelectMCP = func() { mcpSelectVersion = 2 }
+	m.MCP.Catalog.OnQuery = func(string) { mcpQueryVersion = 2 }
+	tt.Frame()
+	if indexBuilds != buildsAfterSearch {
+		t.Fatalf("callback swap unexpectedly rebuilt search index: got %d, want %d", indexBuilds, buildsAfterSearch)
+	}
+	if err := tt.Click("Filesystem Server"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if mcpSelectVersion != 2 || mcpQueryVersion != 2 {
+		t.Fatalf("click invoked stale callbacks: select=%d query=%d, want (2, 2)", mcpSelectVersion, mcpQueryVersion)
+	}
+
+	// Verify Enter submit also reuses the cache and invokes the latest callbacks.
+	if err := tt.Click("搜索设置"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("Filesystem Server")
+	m.OnSelectMCP = func() { mcpSelectVersion = 3 }
+	m.MCP.Catalog.OnQuery = func(string) { mcpQueryVersion = 3 }
+	tt.Frame()
+	buildsBeforeSubmit := indexBuilds
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if indexBuilds != buildsBeforeSubmit {
+		t.Fatalf("Enter submit rebuilt search index: got %d, want %d", indexBuilds, buildsBeforeSubmit)
+	}
+	if mcpSelectVersion != 3 || mcpQueryVersion != 3 {
+		t.Fatalf("Enter submit invoked stale callbacks: select=%d query=%d, want (3, 3)", mcpSelectVersion, mcpQueryVersion)
+	}
+}

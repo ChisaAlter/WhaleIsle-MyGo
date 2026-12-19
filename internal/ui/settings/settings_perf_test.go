@@ -1,12 +1,22 @@
 package settings
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/desktop/mcpconfig"
 	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/dsh"
+	"whaleisle/internal/dsh/api"
+	"whaleisle/internal/shortcuts"
 	store "whaleisle/internal/store/settings"
+	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -295,5 +305,229 @@ func TestSettingsAppearanceMemoKeepsBackgroundWiringAndHashesFullState(t *testin
 	probe.Frame()
 	if key == prev {
 		t.Fatal("changing WallpaperChoices element did not invalidate appearance memo key")
+	}
+}
+
+func searchPerfProviderStore(tb testing.TB) *store.Store {
+	tb.Helper()
+	schema := json.RawMessage(`{"uid":1,"refs":{"1":{"type":"object","dict":{"apiKey":2,"baseURL":2}},"2":{"type":"string"}}}`)
+	s := store.New()
+	s.Attach(&dsh.Client{Endpoint: dsh.Endpoint{Origin: "http://127.0.0.1:1"}, HTTP: &http.Client{Transport: galleryTransport(func(r *http.Request) (*http.Response, error) {
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		result := map[string]any{"ok": true, "value": map[string]any{"writable": true, "namespaces": []map[string]any{
+			{"ns": "llm-openai", "revision": 1, "schema": schema, "value": map[string]any{"baseURL": "https://api.openai.com/v1"}},
+			{"ns": "llm-anthropic", "revision": 1, "schema": schema, "value": map[string]any{"baseURL": "https://api.anthropic.com"}},
+			{"ns": "llm-deepseek-account", "revision": 1, "schema": schema, "user": map[string]any{"models": []any{"deepseek-chat"}}, "value": map[string]any{"models": []any{"deepseek-chat"}}},
+		}}}
+		switch req["method"] {
+		case "llm/listConfigurableProviders":
+			result = map[string]any{"ok": true, "value": []map[string]any{
+				{"provider": "openai", "displayName": "OpenAI", "settingsNs": "llm-openai"},
+				{"provider": "anthropic", "displayName": "Anthropic", "settingsNs": "llm-anthropic"},
+				{"provider": "deepseek-account", "displayName": "DeepSeek Account", "settingsNs": "llm-deepseek-account"},
+			}}
+		case "llm/listProviders":
+			result = map[string]any{"ok": true, "value": []map[string]any{
+				{"id": "openai"},
+				{"id": "anthropic"},
+				{"id": "deepseek-account"},
+			}}
+		case "session/modelCatalog":
+			result = map[string]any{"ok": true, "value": map[string]any{"providers": []any{}}}
+		}
+		rec := httptest.NewRecorder()
+		_ = json.NewEncoder(rec).Encode(map[string]any{"type": "server-response", "rpcId": req["rpcId"], "result": result})
+		return rec.Result(), nil
+	})}}, nil)
+	s.RefreshDescribe(context.Background())
+	s.EnsureProviderDirectory(context.Background())
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		loadingDescribe := s.Snapshot().Value.Loading
+		_, loadingDir, _ := s.ConfigurableProviders()
+		if !loadingDescribe && !loadingDir {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return s
+}
+
+func searchPerfFixtureModel(tb testing.TB) Model {
+	tb.Helper()
+	general, _ := perfFixtureModels()
+	general.Store = searchPerfProviderStore(tb)
+	general.Desktop.Shortcuts = shortcuts.NewEditor(shortcuts.Defaults(), nil, func(map[string]string) error { return nil })
+	general.MCP = &MCPAccess{
+		HasListRPC: true,
+		Servers: []MCPServerRow{
+			{ID: "fs-local", ServerName: "Filesystem Server", Origin: "managed", Enabled: true, Writable: true, Summary: "stdio · npx mcp-fs"},
+			{ID: "github", ServerName: "GitHub MCP", Origin: "managed", Enabled: true, Writable: true, Summary: "HTTP · https://mcp.github.example"},
+		},
+		Catalog: &MCPCatalogAccess{
+			Snapshot: mcpconfig.Snapshot{
+				Rows: []api.McpServerSnapshotServersItem{
+					{Id: "fs-local", Origin: "managed", Enabled: true, Spec: json.RawMessage(`{"serverName":"Filesystem Server","transport":"stdio","command":"npx"}`)},
+					{Id: "github", Origin: "managed", Enabled: true, Spec: json.RawMessage(`{"serverName":"GitHub MCP","transport":"streamable-http","url":"https://mcp.github.example"}`)},
+				},
+			},
+		},
+	}
+	general.Skills = &SkillsAccess{
+		Skills: []SkillRow{
+			{Name: "deploy-helper", Source: "user-dsh", Description: "Deploy production release safely", Groups: []string{"Backend"}},
+			{Name: "lint-runner", Source: "bundled", Description: "Run repository linters", Groups: []string{"Quality"}},
+		},
+	}
+	return general
+}
+
+func TestSettingsSearchFormPaneMemoKeyInvalidation(t *testing.T) {
+	previous := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleZH)
+	t.Cleanup(func() { i18n.SetLocale(previous) })
+
+	m := searchPerfFixtureModel(t)
+	snap := m.Store.Published().Value
+	query := "字体"
+
+	var key uint64
+	var ok bool
+	probe := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill()
+		key, ok = formPaneMemoKey(c, m, snap, SectionGeneral, query)
+	}, 600, 400)
+	probe.Frame()
+	if !ok {
+		t.Fatal("expected formPaneMemoKey to return ok=true when search query is non-empty")
+	}
+	prev := key
+
+	checkChanges := func(name string, mutate func()) {
+		t.Helper()
+		mutate()
+		probe.Frame()
+		if !ok {
+			t.Fatalf("%s returned ok=false for search formPaneMemoKey", name)
+		}
+		if key == prev {
+			t.Fatalf("%s did not invalidate search formPaneMemoKey", name)
+		}
+		prev = key
+	}
+
+	checkChanges("query", func() { query = "背景" })
+	checkChanges("locale", func() { i18n.SetLocale(i18n.LocaleEN) })
+	checkChanges("font size", func() { m.Appearance.Preferences.Saved.Interface.Size = 18 })
+	checkChanges("MCP server", func() { m.MCP.Servers[0].ServerName = "Filesystem Server v2" })
+	checkChanges("MCP catalog", func() { m.MCP.Catalog.Snapshot.Rows[0].Enabled = false })
+	checkChanges("skill", func() { m.Skills.Skills[0].Description = "Deploy staging release safely" })
+	checkChanges("shortcut draft", func() { *m.Desktop.Shortcuts.Draft("sidebar.toggle") = "Mod+Shift+B" })
+	checkChanges("model provider store", func() {
+		m.Store = store.New()
+		snap = m.Store.Published().Value
+	})
+	checkChanges("system dark", func() { m.SystemDark = !m.SystemDark })
+
+	// Nil-safety check with zero Model and nil sub-accessors.
+	for _, nilModel := range []Model{
+		{},
+		{Desktop: &DesktopAccess{}, MCP: &MCPAccess{}, Skills: &SkillsAccess{}, Models: &ModelsAccess{}},
+	} {
+		m = nilModel
+		snap = store.ViewState{}
+		probe.Frame()
+		if !ok {
+			t.Fatal("expected formPaneMemoKey to remain ok=true and nil-safe for sparse Model")
+		}
+	}
+}
+
+func BenchmarkSettingsSearchFrame_Steady(b *testing.B) {
+	previous := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleZH)
+	b.Cleanup(func() { i18n.SetLocale(previous) })
+
+	m := searchPerfFixtureModel(b)
+	tt := ui.NewTester(func(c *ui.Context) {
+		ModalView(c, m)
+	}, 1440, 900)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	if err := tt.Click("搜索设置"); err != nil {
+		b.Fatal(err)
+	}
+	tt.Type("字体")
+	for range 3 {
+		tt.Frame()
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		tt.Frame()
+	}
+}
+
+func BenchmarkSettingsSearchFrame_Hover(b *testing.B) {
+	previous := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleZH)
+	b.Cleanup(func() { i18n.SetLocale(previous) })
+
+	m := searchPerfFixtureModel(b)
+	tt := ui.NewTester(func(c *ui.Context) {
+		ModalView(c, m)
+	}, 1440, 900)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	if err := tt.Click("搜索设置"); err != nil {
+		b.Fatal(err)
+	}
+	tt.Type("字体")
+	rect, ok := tt.Find("界面字体")
+	if !ok {
+		b.Fatalf("search result 界面字体 not found: %v", tt.Texts())
+	}
+	for range 2 {
+		tt.Frame()
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if i%2 == 0 {
+			tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+		} else {
+			tt.Move(rect.X+rect.W/2+4, rect.Y+rect.H/2)
+		}
+		tt.Frame()
+	}
+}
+
+func BenchmarkSettingsSearchFrame_QueryChange(b *testing.B) {
+	previous := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleZH)
+	b.Cleanup(func() { i18n.SetLocale(previous) })
+
+	m := searchPerfFixtureModel(b)
+	queries := []string{"字体", "背景"}
+	activeQuery := queries[0]
+	tt := ui.NewTester(func(c *ui.Context) {
+		ModalView(c, m)
+	}, 1440, 900)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	if err := tt.Click("搜索设置"); err != nil {
+		b.Fatal(err)
+	}
+	tt.Type(activeQuery)
+	tt.Frame()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		next := queries[i%len(queries)]
+		if next != activeQuery {
+			tt.Key(0, ui.KeyBackspace)
+			tt.Key(0, ui.KeyBackspace)
+			tt.Type(next)
+			activeQuery = next
+		}
+		tt.Frame()
 	}
 }
