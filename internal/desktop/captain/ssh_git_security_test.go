@@ -85,6 +85,7 @@ func TestSSHGitCommandHardeningTokens(t *testing.T) {
 		"filter.lfs.clean=",
 		"filter.lfs.smudge=",
 		"filter.lfs.process=",
+		"filter.lfs.required=false",
 	} {
 		idx := slices.Index(words, wantCfg)
 		if idx <= gitIdx || idx >= cIdx || words[idx-1] != "-c" {
@@ -114,6 +115,32 @@ func writeCanaryScript(t *testing.T, scriptPath, canaryPath, marker string) {
 	}
 }
 
+func gitInSafe(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	fullArgs := append([]string{
+		"-c", "core.fsmonitor=false",
+		"-c", "core.hooksPath=/dev/null",
+		"-c", "commit.gpgSign=false",
+		"-c", "filter.lfs.clean=",
+		"-c", "filter.lfs.smudge=",
+		"-c", "filter.lfs.process=",
+		"-c", "filter.lfs.required=false",
+	}, args...)
+	cmd := exec.Command("git", fullArgs...)
+	cmd.Dir = dir
+	cmd.Env = mergeTestEnv(os.Environ(), []string{
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t",
+		"GIT_AUTHOR_EMAIL=t@t",
+		"GIT_COMMITTER_NAME=t",
+		"GIT_COMMITTER_EMAIL=t@t",
+	})
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v in %s: %v\n%s", fullArgs, dir, err, out)
+	}
+}
+
 func configureUntrustedRepo(t *testing.T, repo string) (canaries map[string]string) {
 	t.Helper()
 	canaryDir := t.TempDir()
@@ -127,6 +154,7 @@ func configureUntrustedRepo(t *testing.T, repo string) (canaries map[string]stri
 		"ssh-command":      filepath.Join(canaryDir, "ssh-command.marker"),
 		"gpg-program":      filepath.Join(canaryDir, "gpg-program.marker"),
 		"lfs-clean":        filepath.Join(canaryDir, "lfs-clean.marker"),
+		"lfs-process":      filepath.Join(canaryDir, "lfs-process.marker"),
 	}
 
 	fsmonitorScript := filepath.Join(canaryDir, "fsmonitor.sh")
@@ -152,6 +180,9 @@ func configureUntrustedRepo(t *testing.T, repo string) (canaries map[string]stri
 	lfsCleanScript := filepath.Join(canaryDir, "lfs-clean.sh")
 	writeCanaryScript(t, lfsCleanScript, canaries["lfs-clean"], "lfs-clean-marker")
 
+	lfsProcessScript := filepath.Join(canaryDir, "lfs-process.sh")
+	writeCanaryScript(t, lfsProcessScript, canaries["lfs-process"], "lfs-process-marker")
+
 	// Configure untrusted repository-level hooks and executable config entries.
 	gitIn(t, repo, "config", "core.fsmonitor", filepath.ToSlash(fsmonitorScript))
 	gitIn(t, repo, "config", "core.hooksPath", ".git/hooks")
@@ -161,6 +192,8 @@ func configureUntrustedRepo(t *testing.T, repo string) (canaries map[string]stri
 	gitIn(t, repo, "config", "gpg.program", filepath.ToSlash(gpgScript))
 	gitIn(t, repo, "config", "commit.gpgSign", "true")
 	gitIn(t, repo, "config", "filter.lfs.clean", filepath.ToSlash(lfsCleanScript))
+	gitIn(t, repo, "config", "filter.lfs.process", filepath.ToSlash(lfsProcessScript))
+	gitIn(t, repo, "config", "filter.lfs.required", "true")
 
 	// Commit a .gitattributes entry wiring textconv and lfs filter to verify
 	// diff --no-textconv and filter.lfs.* overrides block them too.
@@ -168,8 +201,8 @@ func configureUntrustedRepo(t *testing.T, repo string) (canaries map[string]stri
 	if err := os.WriteFile(filepath.Join(repo, ".gitattributes"), []byte(attrs), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gitIn(t, repo, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", "-c", "filter.lfs.clean=", "add", ".gitattributes")
-	gitIn(t, repo, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", "-c", "filter.lfs.clean=", "commit", "-m", "add untrusted gitattributes")
+	gitInSafe(t, repo, "add", ".gitattributes")
+	gitInSafe(t, repo, "commit", "-m", "add untrusted gitattributes")
 
 	return canaries
 }
@@ -202,8 +235,8 @@ func TestSSHGitHardeningBlocksUntrustedRepoExecution(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(wt, "feature.txt"), []byte("change\n"), 0o644); err != nil {
 			return
 		}
-		gitIn(t, wt, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", "-c", "filter.lfs.clean=", "add", "feature.txt")
-		gitIn(t, wt, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", "-c", "filter.lfs.clean=", "commit", "-m", "worker change")
+		gitInSafe(t, wt, "add", "feature.txt")
+		gitInSafe(t, wt, "commit", "-m", "worker change")
 	}
 
 	// 1. Full SSH lifecycle: prepareSSH (check-ref-format, rev-parse, worktree add)
@@ -291,14 +324,14 @@ func TestSSHGitHardeningConflictMergeDoesNotRunUntrustedDiffOrHooks(t *testing.T
 	if err := os.WriteFile(filepath.Join(wtDir, "conflict.txt"), []byte("branch version\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gitIn(t, wtDir, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", "-c", "filter.lfs.clean=", "add", "conflict.txt")
-	gitIn(t, wtDir, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", "-c", "filter.lfs.clean=", "commit", "-m", "branch conflict")
+	gitInSafe(t, wtDir, "add", "conflict.txt")
+	gitInSafe(t, wtDir, "commit", "-m", "branch conflict")
 
 	if err := os.WriteFile(filepath.Join(fx.remoteRepo, "conflict.txt"), []byte("main version\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gitIn(t, fx.remoteRepo, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", "-c", "filter.lfs.clean=", "add", "conflict.txt")
-	gitIn(t, fx.remoteRepo, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", "-c", "filter.lfs.clean=", "commit", "-m", "main conflict")
+	gitInSafe(t, fx.remoteRepo, "add", "conflict.txt")
+	gitInSafe(t, fx.remoteRepo, "commit", "-m", "main conflict")
 
 	conflicts, err := sshMergeNoFF(ctx, ex, fx.remoteRepo, "conflict-branch", "merge conflict-branch")
 	if err != nil {

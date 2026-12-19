@@ -44,6 +44,7 @@ var sshGitSafeConfig = []string{
 	"-c", "filter.lfs.clean=",
 	"-c", "filter.lfs.smudge=",
 	"-c", "filter.lfs.process=",
+	"-c", "filter.lfs.required=false",
 }
 
 // sshGitCommand builds one POSIX-quoted remote shell command that runs git with
