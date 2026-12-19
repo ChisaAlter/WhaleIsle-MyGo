@@ -81,7 +81,7 @@ func (s *Service) RoomCreateModel(ep harness.Endpoint) dshbotstore.RoomCreateMod
 	current := func() bool {
 		return client != nil && s.roomClient(ep) == client && controls.ViewCurrent(scope, snapshot.Generation)
 	}
-	rpc := host.PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	read := func(ctx context.Context) (pluginrpc.DshbotRoomCatalog, bool, error) {
 		writable, authErr := checkWriteAuthority(ctx, client, current, "Host or account changed")
 		if authErr != nil && !current() {
@@ -259,7 +259,7 @@ func (s *Service) openCreatedRoom(ep harness.Endpoint, client *dsh.Client, curre
 		return same && selected.DshbotID == expected.ID && selected.DshbotOrigin == ep.Origin && sessions.SelectedSessionID() == previous
 	}
 	s.UpdateAssistantTasks()
-	rpc := host.PluginRPCClient(ep) // immutable reviewed endpoint/account, never rebound
+	rpc := s.botBackend(ep) // immutable reviewed endpoint/account, never rebound
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
@@ -334,7 +334,6 @@ func (s *Service) RoomEditModel(ep harness.Endpoint, id string) dshbotstore.Room
 	if s == nil {
 		return dshbotstore.RoomEditModel{}
 	}
-	host := s.safeHost()
 	client := s.roomClient(ep)
 	asst := s.AssistantStore()
 	isRoom := s.isRoomInRoster(ep, id)
@@ -354,7 +353,7 @@ func (s *Service) RoomEditModel(ep harness.Endpoint, id string) dshbotstore.Room
 		selected := asst.Snapshot().Value
 		return same && selected.DshbotID == id && selected.DshbotOrigin == ep.Origin
 	}
-	rpc := host.PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	read := func(ctx context.Context) (pluginrpc.DshbotRoomEditStatus, bool, error) {
 		writable, authErr := checkWriteAuthority(ctx, client, current, "Host, account or selected room changed")
 		if authErr != nil && !current() {
@@ -476,7 +475,7 @@ func (s *Service) RoomRuntimeModel(ep harness.Endpoint, id string) dshbotstore.R
 		selected := asst.Snapshot().Value
 		return same && selected.DshbotID == id && selected.DshbotOrigin == ep.Origin
 	}
-	rpc := host.PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	return dshbotstore.RoomRuntimeModel{
 		State:     snapshot,
 		HostLabel: ep.Origin,

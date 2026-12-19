@@ -130,3 +130,44 @@ func (s *Service) Get(uid string) (Item, error) {
 	}
 	return *item, nil
 }
+
+// UIDByNumber resolves a display number to its uid, or "".
+func (s *Service) UIDByNumber(number int) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for uid, item := range s.items {
+		if item.Number == number {
+			return uid
+		}
+	}
+	return ""
+}
+
+// FindByLink returns every item carrying a link of the given kind whose ref
+// equals ref or, when ref ends with '*', starts with the prefix before it.
+// Import-time idempotency scans need the whole population, which the paged
+// List contract does not offer; this is a read-only scan under the service
+// lock.
+func (s *Service) FindByLink(kind, ref string) []Item {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prefix := strings.HasSuffix(ref, "*")
+	needle := strings.TrimSuffix(ref, "*")
+	var out []Item
+	for _, uid := range s.order {
+		item, ok := s.items[uid]
+		if !ok {
+			continue
+		}
+		for _, link := range item.Links {
+			if link.Kind != kind {
+				continue
+			}
+			if link.Ref == needle || (prefix && strings.HasPrefix(link.Ref, needle)) {
+				out = append(out, *item)
+				break
+			}
+		}
+	}
+	return out
+}

@@ -28,6 +28,16 @@ const (
 	LinkPR       = "pr"
 	LinkURL      = "url"
 	LinkFile     = "file"
+	// LinkPlan attaches the item to a room execution plan (Captain Phase 5):
+	// ref "plan:<planId>" on the owner approval item, "plan:<planId>/<stepId>"
+	// on step items.
+	LinkPlan = "plan"
+	// LinkLegacyProject marks an item imported from a dsh-project 0.1.0
+	// legacy request: ref "legacy-project:<projectId>/<requestId>@<revision>".
+	LinkLegacyProject = "legacy-project"
+	// LinkSupersedes points from a newer imported revision at the item of the
+	// revision it replaces: ref is the superseded item UID.
+	LinkSupersedes = "supersedes"
 )
 
 // Event kinds, mirroring BOT_ITEM_EVENT_KINDS plus the lib-level 'reassigned'
@@ -100,6 +110,10 @@ type Error struct {
 func (e *Error) Error() string { return e.Message }
 
 func fail(code, message string) *Error { return &Error{Code: code, Message: message} }
+
+// NewError builds a coded domain error for callers outside the package whose
+// rejection is part of the same contract (the session-bridge boundary).
+func NewError(code, message string) *Error { return fail(code, message) }
 
 // Link is one attachment of the item to an external artifact.
 type Link struct {

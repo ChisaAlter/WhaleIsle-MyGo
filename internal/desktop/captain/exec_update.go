@@ -310,8 +310,14 @@ func (tx *itemTx) execLink(cmd Command) (Result, error) {
 			switch link.Kind {
 			case LinkPR, LinkURL:
 			case LinkDispatch:
-				return Result{}, fail(ErrCodeNotOwner,
-					"bot "+tx.actor.BotID+" can only attach dispatches it started")
+				// Phase 3a relaxed the phase-1 blanket refusal: the dispatch
+				// registry now exists, so a bot may attach exactly the
+				// dispatches it started.
+				x, ok := tx.service.executions[link.Ref]
+				if !ok || x.BotID != tx.actor.BotID {
+					return Result{}, fail(ErrCodeNotOwner,
+						"bot "+tx.actor.BotID+" can only attach dispatches it started")
+				}
 			default:
 				return Result{}, fail(ErrCodeNotOwner,
 					"bot "+tx.actor.BotID+" cannot attach "+link.Kind+" links to item "+uid)
