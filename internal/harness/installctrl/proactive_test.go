@@ -79,3 +79,62 @@ func TestProactiveControlRoundTripAndUserDecision(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestProactiveRouteRejectsOversizedBody(t *testing.T) {
+	called := false
+	srv := New(Options{Desktop: DesktopOps{
+		Proactive: func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+			called = true
+			return map[string]any{"ok": true}, nil
+		},
+	}})
+	if err := srv.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Stop()
+
+	inertFiller := strings.Repeat("A", 20*1024*1024)
+	cases := []struct {
+		name string
+		body []byte
+	}{
+		{
+			name: "oversized primary payload",
+			body: []byte(`{"action":"verify/probe","payload":{"content":"` + inertFiller + `"}}`),
+		},
+		{
+			name: "oversized trailing bytes",
+			body: []byte(`{"action":"snapshot","payload":{}}` + strings.Repeat(" ", maxProactiveBodyBytes)),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			called = false
+			req, err := http.NewRequest(http.MethodPost, srv.URL()+"/desktop/proactive", bytes.NewReader(tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+srv.Token())
+			req.Header.Set("Content-Type", "application/json")
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			if res.StatusCode != http.StatusRequestEntityTooLarge {
+				t.Fatalf("status=%d want=%d", res.StatusCode, http.StatusRequestEntityTooLarge)
+			}
+			var out map[string]any
+			if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+				t.Fatal(err)
+			}
+			if out["ok"] != false || out["error"] != "request too large" {
+				t.Fatalf("body=%#v want ok=false error=%q", out, "request too large")
+			}
+			if called {
+				t.Fatal("proactive callback must not be invoked for oversized payload")
+			}
+		})
+	}
+}

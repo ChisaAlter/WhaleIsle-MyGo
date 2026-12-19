@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -77,5 +78,68 @@ func TestConfirmRouteForwardsTheDecisionAndFailsClosed(t *testing.T) {
 	}
 	if out["ok"] != false {
 		t.Fatalf("a desktop without the operation must refuse, got %#v", out)
+	}
+}
+
+func TestConfirmRouteRejectsOversizedBody(t *testing.T) {
+	called := false
+	srv := New(Options{Desktop: DesktopOps{
+		Confirm: func(_ context.Context, _ ConfirmRequest) (any, error) {
+			called = true
+			return map[string]any{"ok": true}, nil
+		},
+	}})
+	if err := srv.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Stop()
+
+	inertFiller := strings.Repeat("A", 20*1024*1024)
+	cases := []struct {
+		name string
+		body []byte
+	}{
+		{
+			name: "slightly over 64 KiB limit",
+			body: []byte(`{"tool":"verify_probe","action":"check","effect":"inert","summary":"size-check","details":"` + strings.Repeat("A", maxConfirmBodyBytes) + `"}`),
+		},
+		{
+			name: "20 MiB oversized primary payload",
+			body: []byte(`{"tool":"verify_probe","action":"check","effect":"inert","summary":"size-check","details":"` + inertFiller + `"}`),
+		},
+		{
+			name: "oversized trailing bytes",
+			body: []byte(`{"tool":"verify_probe","action":"check"}` + strings.Repeat(" ", maxConfirmBodyBytes)),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			called = false
+			req, err := http.NewRequest(http.MethodPost, srv.URL()+"/desktop/confirm", bytes.NewReader(tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+srv.Token())
+			req.Header.Set("Content-Type", "application/json")
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			if res.StatusCode != http.StatusRequestEntityTooLarge {
+				t.Fatalf("status=%d want=%d", res.StatusCode, http.StatusRequestEntityTooLarge)
+			}
+			var out map[string]any
+			if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+				t.Fatal(err)
+			}
+			if out["ok"] != false || out["error"] != "request too large" {
+				t.Fatalf("body=%#v want ok=false error=%q", out, "request too large")
+			}
+			if called {
+				t.Fatal("confirm callback must not be invoked for oversized payload")
+			}
+		})
 	}
 }
