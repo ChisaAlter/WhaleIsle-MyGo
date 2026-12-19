@@ -3,10 +3,20 @@ package installctrl
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+)
+
+const (
+	// maxDesktopActionBodyBytes bounds /desktop/proactive, /desktop/captain, and
+	// /desktop/bots request bodies so legitimate large tool payloads (such as
+	// file edits) are preserved while rejecting oversized DoS payloads.
+	maxDesktopActionBodyBytes = 4 << 20
+	// maxConfirmBodyBytes bounds /desktop/confirm metadata payloads.
+	maxConfirmBodyBytes = maxBodyBytes
 )
 
 // MarketplaceOptions are the query values accepted by GET
@@ -115,25 +125,40 @@ func (s *Server) desktopEmpty() bool {
 		d.RemovePlugin == nil && d.DisablePlugins == nil && d.EnablePlugin == nil && d.Proactive == nil && d.Captain == nil && d.Bots == nil && d.Confirm == nil
 }
 
+func decodeBoundedJSON(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any) (int, error) {
+	limited := http.MaxBytesReader(w, r.Body, maxBytes)
+	defer limited.Close()
+	decoder := json.NewDecoder(limited)
+	if err := decoder.Decode(dst); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return http.StatusRequestEntityTooLarge, errors.New("request too large")
+		}
+		return http.StatusBadRequest, err
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return http.StatusRequestEntityTooLarge, errors.New("request too large")
+		}
+		return http.StatusBadRequest, fmt.Errorf("expected one JSON object")
+	}
+	return 0, nil
+}
+
 func (s *Server) handleProactive(w http.ResponseWriter, r *http.Request) {
 	// Tool arguments include complete file edits. The install/config endpoint's
-	// 64 KiB envelope is not a tool-content limit; decode this authenticated
-	// route directly and reject trailing values without truncating arguments.
-	defer r.Body.Close()
-	decoder := json.NewDecoder(r.Body)
+	// 64 KiB envelope is not a tool-content limit; bound this authenticated
+	// route at maxDesktopActionBodyBytes and reject trailing values without
+	// truncating legitimate arguments.
 	var body map[string]json.RawMessage
-	err := decoder.Decode(&body)
-	if err == nil && body == nil {
-		err = fmt.Errorf("expected a JSON object")
+	if status, err := decodeBoundedJSON(w, r, maxDesktopActionBodyBytes, &body); err != nil {
+		writeJSON(w, status, map[string]any{"ok": false, "error": err.Error()})
+		return
 	}
-	if err == nil {
-		var extra any
-		if decoder.Decode(&extra) != io.EOF {
-			err = fmt.Errorf("expected one JSON object")
-		}
-	}
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+	if body == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "expected a JSON object"})
 		return
 	}
 	action := strings.TrimSpace(rawString(body["action"]))
@@ -192,21 +217,13 @@ func sessionlessBridgeAction(action string) bool {
 // overlay takes from the calling agent object; the payload carries no
 // principal and none is ever read from it.
 func (s *Server) handleSessionAction(w http.ResponseWriter, r *http.Request, fn func(context.Context, string, string, json.RawMessage) (any, error), name string) {
-	defer r.Body.Close()
-	decoder := json.NewDecoder(r.Body)
 	var body map[string]json.RawMessage
-	err := decoder.Decode(&body)
-	if err == nil && body == nil {
-		err = fmt.Errorf("expected a JSON object")
+	if status, err := decodeBoundedJSON(w, r, maxDesktopActionBodyBytes, &body); err != nil {
+		writeJSON(w, status, map[string]any{"ok": false, "error": err.Error()})
+		return
 	}
-	if err == nil {
-		var extra any
-		if decoder.Decode(&extra) != io.EOF {
-			err = fmt.Errorf("expected one JSON object")
-		}
-	}
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+	if body == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "expected a JSON object"})
 		return
 	}
 	action := strings.TrimSpace(rawString(body["action"]))
@@ -558,18 +575,9 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false})
 		return
 	}
-	defer r.Body.Close()
-	decoder := json.NewDecoder(r.Body)
 	var ask ConfirmRequest
-	err := decoder.Decode(&ask)
-	if err == nil {
-		var extra any
-		if decoder.Decode(&extra) != io.EOF {
-			err = fmt.Errorf("expected one JSON object")
-		}
-	}
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+	if status, err := decodeBoundedJSON(w, r, maxConfirmBodyBytes, &ask); err != nil {
+		writeJSON(w, status, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
 	value, err := s.opts.Desktop.Confirm(r.Context(), ask)
