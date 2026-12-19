@@ -313,3 +313,10 @@ func (s *Service) DecideRoomPlanForItem(itemUID string, approve bool, reason str
 		}
 	}()
 }
+
+// BotBackend exposes the seam decision for host-agnostic consumers (legacy
+// project memory migration): native backend when attached, the plugin HTTP
+// client otherwise.
+func (s *Service) BotBackend(ep harness.Endpoint) pluginrpc.DshbotBackend {
+	return s.botBackend(ep)
+}
