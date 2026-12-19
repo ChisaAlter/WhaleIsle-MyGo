@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo"
 
 	assistantctl "whaleisle/internal/app/assistant"
+	"whaleisle/internal/config"
 	"whaleisle/internal/desktop/captain"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	captainui "whaleisle/internal/ui/captain"
@@ -72,7 +73,7 @@ func (s *mainState) buildCaptainModel(win *mygo.Window, asstSvc *assistantctl.Se
 	s.mu.Lock()
 	cfgStore := s.cfgStore
 	s.mu.Unlock()
-	if asstSvc == nil || cfgStore == nil || !cfgStore.Get().DshbotEnabled {
+	if !captainSurfaceAvailable(asstSvc, cfgStore) {
 		return nil
 	}
 	service := asstSvc.CaptainService()
@@ -503,14 +504,31 @@ func captainEventView(ev captain.Event) captainui.Event {
 	return out
 }
 
+// captainSurfaceAvailable reports whether the bots/captain surface has a live
+// owner. The native backend's presence is the truest signal — once activated
+// it owns the catalog in-process regardless of what the dead plugin-era flag
+// says (config.go: dshbotEnabled is superseded and scheduled for retirement);
+// in plugin mode the flag remains the gate. Real-machine verification found
+// the native surface hidden behind the dead flag: users migrating with
+// dshbotEnabled off imported everything and saw nothing.
+func captainSurfaceAvailable(asstSvc *assistantctl.Service, cfgStore *config.Store) bool {
+	if asstSvc == nil || cfgStore == nil {
+		return false
+	}
+	if asstSvc.NativeBotsBackend() != nil {
+		return true
+	}
+	return cfgStore.Get().DshbotEnabled
+}
+
 // buildCaptainTeammates reads the sidebar 大肥鱼队友 rows from the shared
-// derivation cache. It returns nil when dshbot is disabled or the roster has
-// no bots, which hides the section.
+// derivation cache. It returns nil when no live backend owns the bots surface
+// or the roster has no bots, which hides the section.
 func (s *mainState) buildCaptainTeammates(asstSvc *assistantctl.Service) []sidebar.Teammate {
 	s.mu.Lock()
 	cfgStore := s.cfgStore
 	s.mu.Unlock()
-	if asstSvc == nil || cfgStore == nil || !cfgStore.Get().DshbotEnabled {
+	if !captainSurfaceAvailable(asstSvc, cfgStore) {
 		return nil
 	}
 	rows := s.captainRosterData(asstSvc).teammates
