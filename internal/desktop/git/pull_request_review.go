@@ -235,9 +235,8 @@ func lookupPullRequest(ctx context.Context, root string, p PullRequestPlan, run 
 	}
 	var list []struct {
 		PRInfo
-		HeadRefName, BaseRefName string
-		HeadRepository           struct{ Name string }
-		HeadRepositoryOwner      struct{ Login string }
+		HeadRepository      struct{ Name string }
+		HeadRepositoryOwner struct{ Login string }
 	}
 	e = json.Unmarshal(out, &list)
 	if e != nil {

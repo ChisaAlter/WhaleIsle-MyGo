@@ -117,13 +117,19 @@ func (c *Controller) RefreshPR(workspaceRoot string, force bool) {
 		return
 	}
 	parentCtx := c.lifecycleContext()
+	c.mu.Lock()
+	refreshFn := c.refreshPRFn
+	c.mu.Unlock()
+	if refreshFn == nil {
+		refreshFn = desktopgit.PRStatusReport
+	}
 	go func() {
 		if !c.allowsLocal(root) {
 			c.FinishPRRefresh("", desktopgit.PRReport{}, time.Time{})
 			c.invalidateWindow()
 			return
 		}
-		rep := desktopgit.PRStatusReport(parentCtx, root)
+		rep := refreshFn(parentCtx, root)
 		if !c.allowsLocal(root) {
 			c.FinishPRRefresh("", desktopgit.PRReport{}, time.Time{})
 			c.invalidateWindow()
@@ -141,6 +147,544 @@ func (c *Controller) RefreshPR(workspaceRoot string, force bool) {
 		c.mu.Unlock()
 		c.updateWindow(nil, nil)
 	}()
+}
+
+// PRReviewSnapshot returns a copy of the active inline PR review state.
+func (c *Controller) PRReviewSnapshot() PRReviewSnapshot {
+	if c == nil {
+		return PRReviewSnapshot{}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return clonePRReviewSnapshot(c.prReview)
+}
+
+func clonePRReviewSnapshot(s PRReviewSnapshot) PRReviewSnapshot {
+	if len(s.Checks) > 0 {
+		s.Checks = append([]PRReviewCheck(nil), s.Checks...)
+	}
+	return s
+}
+
+// ClosePRReview exits inline PR review mode and cancels any in-flight gh
+// subprocesses so stale results cannot pollute the next workspace or view.
+func (c *Controller) ClosePRReview() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.prReviewGen++
+	c.prChecksGen++
+	c.prActionGen++
+	cancelReview := c.prReviewCancel
+	cancelChecks := c.prChecksCancel
+	cancelAction := c.prActionCancel
+	c.prReviewCancel = nil
+	c.prChecksCancel = nil
+	c.prActionCancel = nil
+	wasActive := c.prReview.Active
+	c.prReview = PRReviewSnapshot{}
+	c.publishLocked()
+	c.mu.Unlock()
+
+	if cancelReview != nil {
+		cancelReview()
+	}
+	if cancelChecks != nil {
+		cancelChecks()
+	}
+	if cancelAction != nil {
+		cancelAction()
+	}
+	if wasActive {
+		c.invalidateWindow()
+	}
+}
+
+func (c *Controller) findPRInfoLocked(root string, number int) (desktopgit.PRInfo, bool) {
+	if c.prRoot != root {
+		return desktopgit.PRInfo{}, false
+	}
+	if c.prReport.Current != nil && c.prReport.Current.Number == number {
+		return *c.prReport.Current, true
+	}
+	for _, list := range [][]desktopgit.PRInfo{c.prReport.NeedsReview, c.prReport.CreatedBy, c.prReport.Recent} {
+		for _, item := range list {
+			if item.Number == number {
+				return item, true
+			}
+		}
+	}
+	return desktopgit.PRInfo{}, false
+}
+
+// OpenPRReview opens PR number in the right-pane diff workbench, loading
+// metadata, unified diff, and CI checks asynchronously under generation guards.
+func (c *Controller) OpenPRReview(root string, number int) {
+	if c == nil || number <= 0 {
+		return
+	}
+	root = strings.TrimSpace(root)
+	if !c.allowsLocal(root) {
+		return
+	}
+	parentCtx := c.lifecycleContext()
+	reviewCtx, cancelReview := context.WithCancel(parentCtx)
+	checksCtx, cancelChecks := context.WithCancel(parentCtx)
+
+	c.mu.Lock()
+	prevReviewCancel := c.prReviewCancel
+	prevChecksCancel := c.prChecksCancel
+	c.prReviewGen++
+	c.prChecksGen++
+	reviewGen := c.prReviewGen
+	checksGen := c.prChecksGen
+	c.prReviewCancel = cancelReview
+	c.prChecksCancel = cancelChecks
+
+	seed := PRReviewSnapshot{
+		Active:        true,
+		Root:          root,
+		Number:        number,
+		CheckSummary:  desktopgit.PRChecksNone,
+		DiffLoading:   true,
+		ChecksLoading: true,
+	}
+	if info, ok := c.findPRInfoLocked(root, number); ok {
+		seed.Title = info.Title
+		seed.Body = info.Body
+		seed.URL = info.URL
+		seed.State = info.State
+		seed.IsDraft = info.IsDraft
+		seed.ReviewDecision = info.ReviewDecision
+		seed.Mergeable = info.Mergeable
+		seed.HeadRefName = info.HeadRefName
+		seed.BaseRefName = info.BaseRefName
+		seed.UpdatedAt = info.UpdatedAt
+		seed.CheckSummary = info.CheckSummary()
+	}
+	c.prReview = seed
+	detailFn := c.fetchPRDetailFn
+	diffFn := c.fetchPRDiffFn
+	checksFn := c.fetchPRChecksFn
+	c.publishLocked()
+	c.mu.Unlock()
+
+	if prevReviewCancel != nil {
+		prevReviewCancel()
+	}
+	if prevChecksCancel != nil {
+		prevChecksCancel()
+	}
+	c.invalidateWindow()
+
+	if detailFn == nil {
+		detailFn = desktopgit.FetchPRDetail
+	}
+	if diffFn == nil {
+		diffFn = desktopgit.FetchPRDiff
+	}
+	if checksFn == nil {
+		checksFn = desktopgit.FetchPRChecks
+	}
+
+	// Fetch PR metadata detail (including body and verified host/repo) and
+	// unified diff concurrently; cancel reviewCtx only after both complete.
+	go func() {
+		defer cancelReview()
+		detailDone := make(chan struct{})
+		go func() {
+			defer close(detailDone)
+			if !c.allowsLocal(root) {
+				return
+			}
+			st := detailFn(reviewCtx, root, number)
+			if !c.allowsLocal(root) {
+				return
+			}
+			c.mu.Lock()
+			if c.prReviewGen != reviewGen || !c.prReview.Active || c.prReview.Root != root || c.prReview.Number != number {
+				c.mu.Unlock()
+				return
+			}
+			if st.OK && st.Info != nil {
+				info := *st.Info
+				c.prReview.Title = info.Title
+				c.prReview.Body = info.Body
+				c.prReview.URL = st.URL
+				c.prReview.Host = st.Host
+				c.prReview.Repository = st.Repository
+				c.prReview.State = info.State
+				c.prReview.IsDraft = info.IsDraft
+				c.prReview.ReviewDecision = info.ReviewDecision
+				c.prReview.Mergeable = info.Mergeable
+				c.prReview.HeadRefName = info.HeadRefName
+				c.prReview.BaseRefName = info.BaseRefName
+				c.prReview.UpdatedAt = info.UpdatedAt
+				if !c.prReview.ChecksLoaded {
+					c.prReview.CheckSummary = info.CheckSummary()
+				}
+			}
+			c.publishLocked()
+			c.mu.Unlock()
+			c.updateWindow(nil, nil)
+		}()
+
+		if c.allowsLocal(root) {
+			res := diffFn(reviewCtx, root, number)
+			if c.allowsLocal(root) {
+				c.mu.Lock()
+				if c.prReviewGen == reviewGen && c.prReview.Active && c.prReview.Root == root && c.prReview.Number == number {
+					c.prReview.DiffLoading = false
+					if res.OK {
+						c.prReview.Patch = res.Patch
+						c.prReview.PatchTruncated = res.Truncated
+						c.prReview.DiffErr = ""
+					} else {
+						c.prReview.Patch = ""
+						c.prReview.PatchTruncated = false
+						c.prReview.DiffErr = errcopy.SentenceText(res.Err)
+					}
+					c.publishLocked()
+				}
+				c.mu.Unlock()
+				c.updateWindow(nil, nil)
+			}
+		}
+		<-detailDone
+	}()
+
+	// Fetch per-check details independently.
+	go func() {
+		defer cancelChecks()
+		c.runPRChecksLoad(checksCtx, checksGen, root, number, checksFn)
+	}()
+}
+
+// LoadPRChecks refreshes per-check CI details for PR number in root.
+func (c *Controller) LoadPRChecks(root string, number int) {
+	if c == nil || number <= 0 {
+		return
+	}
+	root = strings.TrimSpace(root)
+	if !c.allowsLocal(root) {
+		return
+	}
+	parentCtx := c.lifecycleContext()
+	checksCtx, cancelChecks := context.WithCancel(parentCtx)
+
+	c.mu.Lock()
+	prevChecksCancel := c.prChecksCancel
+	c.prChecksGen++
+	checksGen := c.prChecksGen
+	c.prChecksCancel = cancelChecks
+	if c.prReview.Active && c.prReview.Root == root && c.prReview.Number == number {
+		c.prReview.ChecksLoading = true
+		c.prReview.ChecksErr = ""
+	}
+	checksFn := c.fetchPRChecksFn
+	c.publishLocked()
+	c.mu.Unlock()
+
+	if prevChecksCancel != nil {
+		prevChecksCancel()
+	}
+	c.invalidateWindow()
+
+	if checksFn == nil {
+		checksFn = desktopgit.FetchPRChecks
+	}
+	go func() {
+		defer cancelChecks()
+		c.runPRChecksLoad(checksCtx, checksGen, root, number, checksFn)
+	}()
+}
+
+func (c *Controller) runPRChecksLoad(ctx context.Context, gen uint64, root string, number int, checksFn func(context.Context, string, int) desktopgit.PRChecksResult) {
+	if !c.allowsLocal(root) {
+		return
+	}
+	res := checksFn(ctx, root, number)
+	if !c.allowsLocal(root) {
+		return
+	}
+	c.mu.Lock()
+	if c.prChecksGen != gen || !c.prReview.Active || c.prReview.Root != root || c.prReview.Number != number {
+		c.mu.Unlock()
+		return
+	}
+	c.prReview.ChecksLoading = false
+	if res.OK {
+		items := make([]PRReviewCheck, 0, len(res.Checks))
+		for _, ch := range res.Checks {
+			items = append(items, PRReviewCheck{
+				Name:     ch.Name,
+				State:    ch.State,
+				Bucket:   ch.Bucket,
+				Link:     ch.Link,
+				Workflow: ch.Workflow,
+			})
+		}
+		c.prReview.Checks = items
+		c.prReview.CheckSummary = res.Summary
+		c.prReview.ChecksLoaded = true
+		c.prReview.ChecksErr = ""
+		if res.Host != "" {
+			c.prReview.Host = res.Host
+		}
+		if res.Repository != "" {
+			c.prReview.Repository = res.Repository
+		}
+	} else {
+		c.prReview.ChecksErr = errcopy.SentenceText(res.Err)
+	}
+	c.publishLocked()
+	c.mu.Unlock()
+	c.updateWindow(nil, nil)
+}
+
+// MarkPRReady marks draft pull request number as ready for review via `gh pr ready`.
+func (c *Controller) MarkPRReady(root string, number int) {
+	if c == nil || number <= 0 {
+		return
+	}
+	root = strings.TrimSpace(root)
+	if !c.allowsLocal(root) {
+		return
+	}
+	parentCtx := c.lifecycleContext()
+	actionCtx, cancelAction := context.WithTimeout(parentCtx, desktopgit.DefaultPRTimeout)
+
+	c.mu.Lock()
+	if c.prReview.ActionBusy {
+		c.mu.Unlock()
+		cancelAction()
+		return
+	}
+	prevActionCancel := c.prActionCancel
+	c.prActionGen++
+	actionGen := c.prActionGen
+	c.prActionCancel = cancelAction
+	c.prReview.ActionBusy = true
+	c.prReview.ActionErr = ""
+	readyFn := c.markPRReadyFn
+	c.publishLocked()
+	c.mu.Unlock()
+
+	if prevActionCancel != nil {
+		prevActionCancel()
+	}
+	c.invalidateWindow()
+
+	if readyFn == nil {
+		readyFn = desktopgit.MarkPRReady
+	}
+	go func() {
+		defer cancelAction()
+		if !c.allowsLocal(root) {
+			c.clearPRActionBusy(actionGen)
+			return
+		}
+		st := readyFn(actionCtx, root, number)
+		if !c.allowsLocal(root) {
+			c.clearPRActionBusy(actionGen)
+			return
+		}
+		var msg string
+		ok := st.OK
+		if ok {
+			msg = i18n.Pick(fmt.Sprintf("已将 #%d 转为可审阅", number), fmt.Sprintf("Marked #%d ready for review", number))
+		} else {
+			msg = errcopy.SentenceText(st.Err)
+		}
+		c.mu.Lock()
+		if c.prActionGen == actionGen {
+			c.prReview.ActionBusy = false
+			if ok {
+				c.prReview.ActionErr = ""
+				if c.prReview.Active && c.prReview.Root == root && c.prReview.Number == number {
+					c.prReview.IsDraft = false
+				}
+				if c.prRoot == root && c.prReport.Current != nil && c.prReport.Current.Number == number {
+					updated := *c.prReport.Current
+					updated.IsDraft = false
+					c.prReport.Current = &updated
+				}
+				c.prAt = time.Time{}
+			} else {
+				c.prReview.ActionErr = msg
+			}
+			c.msg = msg
+			c.publishLocked()
+		}
+		c.mu.Unlock()
+
+		c.setLastAction(msg)
+		if ok {
+			c.RefreshPR(root, true)
+		}
+		c.updateWindow(nil, nil)
+	}()
+}
+
+// EditPR updates the title and body of pull request number via `gh pr edit`.
+func (c *Controller) EditPR(root string, number int, title, body string) {
+	if c == nil || number <= 0 {
+		return
+	}
+	root = strings.TrimSpace(root)
+	if !c.allowsLocal(root) {
+		return
+	}
+	title = strings.TrimSpace(title)
+	if title == "" || strings.ContainsAny(title, "\r\n") {
+		msg := i18n.Pick("请输入单行 PR 标题。", "Enter a single-line PR title.")
+		c.mu.Lock()
+		c.prReview.ActionErr = msg
+		c.msg = msg
+		c.publishLocked()
+		c.mu.Unlock()
+		c.invalidateWindow()
+		return
+	}
+	parentCtx := c.lifecycleContext()
+	actionCtx, cancelAction := context.WithTimeout(parentCtx, desktopgit.DefaultPRTimeout)
+
+	c.mu.Lock()
+	if c.prReview.ActionBusy {
+		c.mu.Unlock()
+		cancelAction()
+		return
+	}
+	prevActionCancel := c.prActionCancel
+	c.prActionGen++
+	actionGen := c.prActionGen
+	c.prActionCancel = cancelAction
+	c.prReview.ActionBusy = true
+	c.prReview.ActionErr = ""
+	editFn := c.editPRFn
+	c.publishLocked()
+	c.mu.Unlock()
+
+	if prevActionCancel != nil {
+		prevActionCancel()
+	}
+	c.invalidateWindow()
+
+	if editFn == nil {
+		editFn = desktopgit.EditPR
+	}
+	go func() {
+		defer cancelAction()
+		if !c.allowsLocal(root) {
+			c.clearPRActionBusy(actionGen)
+			return
+		}
+		st := editFn(actionCtx, root, number, title, body)
+		if !c.allowsLocal(root) {
+			c.clearPRActionBusy(actionGen)
+			return
+		}
+		var msg string
+		ok := st.OK
+		if ok {
+			msg = i18n.Pick(fmt.Sprintf("已更新 PR #%d", number), fmt.Sprintf("Updated PR #%d", number))
+		} else {
+			msg = errcopy.SentenceText(st.Err)
+		}
+		c.mu.Lock()
+		if c.prActionGen == actionGen {
+			c.prReview.ActionBusy = false
+			if ok {
+				c.prReview.ActionErr = ""
+				if c.prReview.Active && c.prReview.Root == root && c.prReview.Number == number {
+					c.prReview.Title = title
+					c.prReview.Body = body
+				}
+				c.prAt = time.Time{}
+			} else {
+				c.prReview.ActionErr = msg
+			}
+			c.msg = msg
+			c.publishLocked()
+		}
+		c.mu.Unlock()
+
+		c.setLastAction(msg)
+		if ok {
+			c.RefreshPR(root, true)
+		}
+		c.updateWindow(nil, nil)
+	}()
+}
+
+func (c *Controller) clearPRActionBusy(gen uint64) {
+	c.mu.Lock()
+	if c.prActionGen == gen {
+		c.prReview.ActionBusy = false
+		c.publishLocked()
+	}
+	c.mu.Unlock()
+	c.invalidateWindow()
+}
+
+// OpenPRURL opens a verified PR URL in the external browser on the main thread.
+func (c *Controller) OpenPRURL(root, rawURL, host, repo string) {
+	if c == nil || !c.allowsLocal(strings.TrimSpace(root)) {
+		return
+	}
+	if !desktopgit.ValidPullRequestURLForHost(rawURL, host, repo) {
+		msg := i18n.Pick("PR 地址与当前仓库不匹配。", "The PR URL does not match this repository.")
+		c.mu.Lock()
+		c.prReview.ActionErr = msg
+		c.msg = msg
+		c.publishLocked()
+		c.mu.Unlock()
+		c.invalidateWindow()
+		return
+	}
+	c.openVerifiedExternalURL(root, rawURL)
+}
+
+// OpenPRCheckURL opens a verified CI check URL in the external browser on the main thread.
+func (c *Controller) OpenPRCheckURL(root, rawURL, host, repo string) {
+	if c == nil || !c.allowsLocal(strings.TrimSpace(root)) {
+		return
+	}
+	if !desktopgit.ValidPRCheckURLForHost(rawURL, host, repo) {
+		msg := i18n.Pick("检查链接与当前仓库主机不匹配。", "The check link does not match this repository host.")
+		c.mu.Lock()
+		c.prReview.ActionErr = msg
+		c.msg = msg
+		c.publishLocked()
+		c.mu.Unlock()
+		c.invalidateWindow()
+		return
+	}
+	c.openVerifiedExternalURL(root, rawURL)
+}
+
+func (c *Controller) openVerifiedExternalURL(root, rawURL string) {
+	var openErr error
+	openOnMain := func() {
+		if c.allowsLocal(root) && c.deps.OpenExternal != nil {
+			openErr = c.deps.OpenExternal(rawURL)
+		}
+	}
+	if c.deps.RunOnMain != nil {
+		c.deps.RunOnMain(openOnMain)
+	} else {
+		openOnMain()
+	}
+	if openErr != nil {
+		msg := errcopy.Sentence(openErr)
+		c.mu.Lock()
+		c.prReview.ActionErr = msg
+		c.msg = msg
+		c.publishLocked()
+		c.mu.Unlock()
+		c.invalidateWindow()
+	}
 }
 
 // PRView resolves the pull-request URL for root, validates its repository host,

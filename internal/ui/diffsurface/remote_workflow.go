@@ -10,6 +10,7 @@ import (
 	"whaleisle/internal/desktop/webview"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
@@ -237,13 +238,26 @@ func paintGitFollowups(c *ui.Context, m Model, fg, muted ui.Color) {
 			w.RequestPR(m.WorkspaceRoot)
 		}
 	case "open_pr":
-		if widgets.Button(c, colors, word("查看 PR", "View PR"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall}).Clicked() {
-			if !git.ValidPullRequestURLForHost(r.PR.URL, r.PR.Host, r.PR.Repository) {
-				w.Status = word("PR 地址不符合预期。", "The PR address is not the expected one.")
-			} else if e := webview.OpenExternal(r.PR.URL); e != nil {
-				w.Status = errcopy.Sentence(e)
+		ui.Row(c).FillWidth().Wrap().Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
+			if m.OnOpenPRReview != nil {
+				if n := git.PRNumberFromURL(r.PR.URL); n > 0 {
+					if widgets.Button(c, colors, word("内联审查", "Inline review"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonSmall}).Clicked() {
+						if !git.ValidPullRequestURLForHost(r.PR.URL, r.PR.Host, r.PR.Repository) {
+							w.Status = word("PR 地址不符合预期。", "The PR address is not the expected one.")
+						} else {
+							m.OnOpenPRReview(n)
+						}
+					}
+				}
 			}
-		}
+			if widgets.Button(c, colors, word("查看 PR", "View PR"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall}).Clicked() {
+				if !git.ValidPullRequestURLForHost(r.PR.URL, r.PR.Host, r.PR.Repository) {
+					w.Status = word("PR 地址不符合预期。", "The PR address is not the expected one.")
+				} else if e := webview.OpenExternal(r.PR.URL); e != nil {
+					w.Status = errcopy.Sentence(e)
+				}
+			}
+		})
 	case "check_pr":
 		ui.Text(c, word("PR 创建结果尚不确定，先检查已有项，勿重复创建。", "PR outcome is unknown. Check existing PRs before creating again.")).FontSize(fonttheme.InterfaceSize(10)).TextColor(fg)
 		if r.PRPlan != nil && widgets.Button(c, colors, word("检查已有 PR（只读）", "Check existing PR (read-only)"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall}).Clicked() {

@@ -37,6 +37,9 @@ type Model struct {
 	PathFilter *string // optional repo-relative path; empty means whole tree
 	Text       *string
 	ErrMsg     *string
+
+	PRReview       *PRReviewModel
+	OnOpenPRReview func(number int)
 }
 
 // LoadDiff runs git diff for root, optionally limited to relPath.
@@ -119,18 +122,33 @@ func View(c *ui.Context, m Model) {
 		paneBg = ui.Transparent
 	}
 	ui.Column(c).Fill().MinWidth(0).Background(paneBg).Label(word("工作区差异", "Diff panel")).Children(func() {
+		inPRReview := prReviewActive(m)
 		ui.Row(c).MinHeight(36).Padding(design.Sp(2), design.Sp(3), design.Sp(2), design.Sp(3)).Gap(design.Sp(2)).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, i18n.T(i18n.KeyDiffTitle)).FontSize(theme.InterfaceSize(14)).Bold().TextColor(fg).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			title := i18n.T(i18n.KeyDiffTitle)
+			if inPRReview {
+				title = word("PR 内联审查", "Inline PR review")
+			}
+			ui.Text(c, title).FontSize(theme.InterfaceSize(14)).Bold().TextColor(fg).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			if m.Unavailable != "" || !captionAdmitted(m) {
 				return
 			}
-			if strings.TrimSpace(m.WorkspaceRoot) != "" && m.Text != nil && strings.TrimSpace(*m.Text) != "" {
+			copySource := ""
+			if inPRReview {
+				copySource = m.PRReview.Patch
+			} else if m.Text != nil {
+				copySource = *m.Text
+			}
+			if strings.TrimSpace(m.WorkspaceRoot) != "" && strings.TrimSpace(copySource) != "" {
 				if widgets.Button(c, colors, i18n.T(i18n.KeyChatCopy), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Clicked() {
-					mygo.Clipboard.WriteText(*m.Text)
+					mygo.Clipboard.WriteText(copySource)
 				}
 			}
 			if widgets.Button(c, colors, i18n.T(i18n.KeyDiffRefresh), widgets.ButtonSpec{Variant: widgets.ButtonToolbar, Size: widgets.ButtonSmall}).Disabled(strings.TrimSpace(m.WorkspaceRoot) == "").Clicked() {
-				refreshWorkbench(m)
+				if inPRReview && m.PRReview.OnRefresh != nil {
+					m.PRReview.OnRefresh()
+				} else {
+					refreshWorkbench(m)
+				}
 			}
 		})
 		if m.Unavailable != "" || m.WorkspaceRoot != "" && !captionAdmitted(m) {
@@ -150,11 +168,16 @@ func View(c *ui.Context, m Model) {
 		if m.Workbench != nil {
 			m.Workbench.localAdmission = m.CaptionAdmission
 		}
-		paintWorkbench(c, m, fg, muted)
-		paintDiffControls(c, m)
-		showHunkReview(c, m)
+		if inPRReview {
+			paintPRReviewHeader(c, m, fg, muted)
+			paintDiffControlsForSource(c, m, m.PRReview.Patch)
+		} else {
+			paintWorkbench(c, m, fg, muted)
+			paintDiffControls(c, m)
+			showHunkReview(c, m)
+		}
 		scope := ""
-		if m.PathFilter != nil {
+		if !inPRReview && m.PathFilter != nil {
 			scope = strings.TrimSpace(*m.PathFilter)
 		}
 		if scope != "" {
@@ -163,28 +186,40 @@ func View(c *ui.Context, m Model) {
 		design.Hairline(c, false, border)
 
 		errMsg := ""
-		if m.ErrMsg != nil {
-			errMsg = *m.ErrMsg
-		}
 		text := ""
-		if m.Text != nil {
-			text = *m.Text
-		}
-		if m.Workbench != nil && m.Workbench.CommitOpen && m.Workbench.Commit != nil && m.Workbench.Commit.Plan != nil {
-			text = m.Workbench.Commit.Plan.Patch
-			errMsg = ""
+		if inPRReview {
+			text = m.PRReview.Patch
+			errMsg = m.PRReview.DiffErr
+		} else {
+			if m.ErrMsg != nil {
+				errMsg = *m.ErrMsg
+			}
+			if m.Text != nil {
+				text = *m.Text
+			}
+			if m.Workbench != nil && m.Workbench.CommitOpen && m.Workbench.Commit != nil && m.Workbench.Commit.Plan != nil {
+				text = m.Workbench.Commit.Plan.Patch
+				errMsg = ""
+			}
 		}
 		if errMsg != "" {
 			ui.Text(c, errMsg).FontSize(theme.InterfaceSize(12)).TextColor(accent).Padding(design.Sp(3), design.Sp(3), design.Sp(3), design.Sp(3))
 			return
 		}
 		if strings.TrimSpace(text) == "" {
-			loading := m.Workbench != nil && (m.Workbench.IsDiffLoading(m.WorkspaceRoot, scope) ||
-				(!m.Workbench.Loaded && m.Workbench.isReloading(m.WorkspaceRoot)) ||
-				(m.Workbench.BaseRef != "" && m.Workbench.comparison != nil))
+			loading := false
+			if inPRReview {
+				loading = m.PRReview.DiffLoading
+			} else if m.Workbench != nil {
+				loading = m.Workbench.IsDiffLoading(m.WorkspaceRoot, scope) ||
+					(!m.Workbench.Loaded && m.Workbench.isReloading(m.WorkspaceRoot)) ||
+					(m.Workbench.BaseRef != "" && m.Workbench.comparison != nil)
+			}
 			hint := i18n.T(i18n.KeyDiffHint)
 			if loading {
 				hint = word("正在加载差异…", "Loading diff…")
+			} else if inPRReview {
+				hint = word("该 PR 暂无可展示的代码差异。", "No diff changes in this PR.")
 			}
 			ui.Text(c, hint).FontSize(theme.InterfaceSize(12)).TextColor(muted).
 				Padding(design.Sp(3), design.Sp(3), design.Sp(3), design.Sp(3))

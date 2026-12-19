@@ -81,14 +81,18 @@ func diffToolButton(c *ui.Context, label string, selected bool, onClick func()) 
 // paintDiffControls paints the tool row above the patch: the view mode as a
 // two-chip choice, then wrap and fold controls.
 func paintDiffControls(c *ui.Context, m Model) {
-	if m.Workbench == nil {
-		return
-	}
-	view := &m.Workbench.View
 	source := ""
 	if m.Text != nil {
 		source = *m.Text
 	}
+	paintDiffControlsForSource(c, m, source)
+}
+
+func paintDiffControlsForSource(c *ui.Context, m Model, source string) {
+	if m.Workbench == nil {
+		return
+	}
+	view := &m.Workbench.View
 	view.update(source)
 	ui.Row(c).FillWidth().Gap(design.Sp(1)).Padding(design.Sp(1.5), design.Sp(3), design.Sp(1.5), design.Sp(3)).Wrap().AlignItems(ui.Center).Children(func() {
 		diffToolButton(c, i18n.T(i18n.KeySurfacesDiffUnified), !view.Split, func() {
@@ -752,7 +756,7 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 // separate commit checklist. The commit dialog keeps its own explicit selection.
 func paintPatchFileActions(c *ui.Context, m Model, path string) {
 	w := m.Workbench
-	if w == nil || w.isReadOnlyDiffScope() || !safePatchPath(path) {
+	if w == nil || prReviewActive(m) || w.isReadOnlyDiffScope() || !safePatchPath(path) {
 		return
 	}
 	busy := w.Operation != nil || w.isStagingBusy() || w.isDiscardPreparing()

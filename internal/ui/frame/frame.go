@@ -310,6 +310,8 @@ type Model struct {
 	DiffPath                *string
 	DiffText                *string
 	DiffErr                 *string
+	DiffPRReview            *diffsurface.PRReviewModel
+	OnOpenPRReview          func(number int)
 
 	ComposerSuggest         *ui.ListState
 	ComposerSlash           []composer.SlashCommand
