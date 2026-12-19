@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/dsh"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
@@ -296,6 +297,141 @@ func TestComposerControlsExpandWithScaledTypographyAndBorderWidth(t *testing.T) 
 	if strings.Contains(string(raw), "design.BorderWidth*0.5") {
 		t.Fatal("attachment_display.go still contains design.BorderWidth*0.5")
 	}
+
+	t.Run("six_composer_text_nodes_use_token_line_heights", func(t *testing.T) {
+		measureSixTexts := func(scale float32) (voiceH, editHintH, nativeOptH, attachFileH, nextPromptH, modelFlipH float32) {
+			p := theme.Defaults()
+			p.Interface.Size = 16 * scale
+			theme.SetPreferences(p)
+			design.TextXS = design.TextStyle{Size: oldXS.Size * scale, LineHeight: oldXS.LineHeight * scale}
+			design.TextSM = design.TextStyle{Size: oldSM.Size * scale, LineHeight: oldSM.LineHeight * scale}
+			design.TextChip = design.TextStyle{Size: oldChip.Size * scale, LineHeight: oldChip.LineHeight * scale}
+
+			start := time.Unix(9000, 0)
+			voiceDraft := NewDraftState("")
+			voiceDraft.VoiceStarted = start
+
+			editDraft := NewDraftState("draft")
+			attachDraft := NewDraftState("")
+			attachDraft.Attachments = []session.ComposerAttachment{{
+				Path: "report.pdf",
+				Name: "report.pdf",
+			}}
+
+			nextDraft := NewDraftState("")
+			nextSnap := session.ViewState{
+				ClientReady:  true,
+				SelectedID:   "s1",
+				HistoryReady: true,
+				Items:        []session.Item{{SessionID: "s1"}},
+			}
+			nextModel := Model{
+				State:      nextDraft,
+				Draft:      &nextDraft.Text,
+				Snapshot:   nextSnap,
+				NextPrompt: session.NextPromptSuggestion{SessionID: "s1", Text: "Summarize the diff"},
+			}
+
+			optRow := NativeCommandOption{ID: "workspace-write", Label: "raw-workspace-option"}
+			optLabel := nativeOptionLabel(optRow)
+			nativeSnap := session.ViewState{
+				ClientReady:         true,
+				SelectedID:          "s1",
+				SelectedPermission:  "workspace-write",
+				NativeContributions: dsh.NativeContributions{Known: true, PermissionCommand: true},
+			}
+			nativeDraft := NewDraftState("/permission")
+			nativeDraft.PermissionCommand = ModelCommandState{
+				Open:      true,
+				SessionID: "s1",
+				popup: &nativeCommandPopup{
+					name:    "permission",
+					owner:   nativeCommandOwner(nativeSnap, "permission"),
+					started: true,
+					rows:    []NativeCommandOption{optRow},
+				},
+			}
+			nativeModel := Model{
+				State:    nativeDraft,
+				Draft:    &nativeDraft.Text,
+				Snapshot: nativeSnap,
+			}
+
+			editModel := Model{
+				State:              editDraft,
+				Draft:              &editDraft.Text,
+				TextInput:          editDraft.Client,
+				UseTextInputClient: true,
+				Editing:            true,
+				Snapshot:           session.ViewState{SelectedID: "s1"},
+			}
+			attachModel := Model{
+				State:    attachDraft,
+				Draft:    &attachDraft.Text,
+				Snapshot: session.ViewState{SelectedID: "s1"},
+			}
+
+			tt := ui.NewTester(func(c *ui.Context) {
+				tok := design.For(c)
+				ui.Column(c).Fill().Gap(design.Sp(2)).Padding(design.Sp(2)).Children(func() {
+					paintVoiceClock(c, Model{State: voiceDraft}, tok.Foreground, tok.MutedForeground)
+					paintAttachmentRail(c, attachModel, tok.Foreground, tok.MutedForeground)
+					paintNextPrompt(c, nextModel, tok.Foreground)
+					modelFlipText(c, "scaled-model-flip", "DeepSeek-V4", tok.Foreground, design.TextChip)
+					card := ui.Box(c).FillWidth().Height(40).Margin(220, 0, 0, 0)
+					card.Children(func() {
+						paintNativeCommandPopup(c, &nativeModel, card)
+					})
+					View(c, editModel)
+				})
+			}, 800, 800)
+			tt.SetTime(start)
+			tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: scale})
+			tt.Frame()
+
+			findHeight := func(label, desc string) float32 {
+				r, ok := tt.Find(label)
+				if !ok {
+					t.Fatalf("scale=%g: %s (%q) missing", scale, desc, label)
+				}
+				return r.H
+			}
+			voiceH = findHeight("0:00", "voice timer")
+			editHintH = findHeight(i18n.T(i18n.KeyChatEditHint), "edit hint")
+			nativeOptH = findHeight(optLabel, "native command option")
+			attachFileH = findHeight("report.pdf", "attachment filename")
+			nextPromptH = findHeight("Summarize the diff", "next prompt")
+			modelFlipH = findHeight("DeepSeek-V4", "model flip label")
+			return
+		}
+
+		voice1, edit1, native1, attach1, next1, flip1 := measureSixTexts(1)
+		voice2, edit2, native2, attach2, next2, flip2 := measureSixTexts(2)
+
+		checks := []struct {
+			name         string
+			h1, h2       float32
+			want1, want2 float32
+		}{
+			{"voice timer", voice1, voice2, oldXS.LineHeight, oldXS.LineHeight * 2},
+			{"edit hint", edit1, edit2, oldXS.LineHeight, oldXS.LineHeight * 2},
+			{"native command option", native1, native2, oldXS.LineHeight, oldXS.LineHeight * 2},
+			{"attachment filename", attach1, attach2, oldSM.LineHeight, 0},
+			{"next prompt", next1, next2, oldSM.LineHeight, oldSM.LineHeight * 2},
+			{"model flip label", flip1, flip2, oldChip.LineHeight, oldChip.LineHeight * 2},
+		}
+		for _, tc := range checks {
+			if tc.h1 != tc.want1 {
+				t.Errorf("%s 1x height = %g, want %g", tc.name, tc.h1, tc.want1)
+			}
+			if tc.h2 <= tc.h1 {
+				t.Errorf("%s height did not expand at 2x token scale: 1x=%g 2x=%g", tc.name, tc.h1, tc.h2)
+			}
+			if tc.want2 > 0 && tc.h2 != tc.want2 {
+				t.Errorf("%s 2x height = %g, want %g", tc.name, tc.h2, tc.want2)
+			}
+		}
+	})
 }
 
 func TestChildEditorMentionDismissAndGestureSend(t *testing.T) {

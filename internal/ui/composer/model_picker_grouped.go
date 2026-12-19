@@ -193,10 +193,10 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 			if hasCurrentChoice {
 				ModelLabel(c, m.Snapshot, selectionLabel, ModelLabelTrigger, true, triggerInk, design.TextChip.Size).Grow(1)
 			} else {
-				modelFlipText(c, "unknown-current:"+binding, name, triggerInk, design.TextChip.Size).Grow(1)
+				modelFlipText(c, "unknown-current:"+binding, name, triggerInk, design.TextChip).Grow(1)
 			}
 			if m.Snapshot.SelectedModelEffort != "" {
-				modelFlipText(c, "trigger-effort:"+binding, formatEffortDisplay(m.Snapshot.SelectedModelEffort), triggerSubInk, design.TextChip.Size).Shrink(1000)
+				modelFlipText(c, "trigger-effort:"+binding, formatEffortDisplay(m.Snapshot.SelectedModelEffort), triggerSubInk, design.TextChip).Shrink(1000)
 			}
 			chevron(c, state.Open, triggerSubInk)
 		})

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 	"whaleisle/internal/store/session"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -102,7 +103,7 @@ func TestAttachmentRailMatchesOriginalFileAndImageSeats(t *testing.T) {
 		t.Fatalf("original file seat 240x64 not retained: %+v", file)
 	}
 	name, ok := tt.Find("note.txt")
-	if !ok || name.W < 100 || name.H != 22 || name.Y < file.Y || name.Y+name.H > file.Y+file.H {
+	if !ok || name.W < 100 || name.H != design.TextSM.LineHeight || name.Y < file.Y || name.Y+name.H > file.Y+file.H {
 		t.Fatalf("file name was clipped inside compact card: %+v", name)
 	}
 	photo, ok := tt.Find("Attachment photo.png")
