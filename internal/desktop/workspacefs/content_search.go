@@ -54,6 +54,8 @@ type ContentSearchOptions struct {
 	IncludeHidden    bool
 	RespectGitignore bool
 	ExcludedPaths    []string
+	IncludeGlobs     []string
+	ExcludeGlobs     []string
 }
 
 // ContentSearchRequest is the optional remote content search payload.
@@ -62,11 +64,11 @@ type ContentSearchRequest struct {
 	Options ContentSearchOptions
 }
 
-// ContentMatch is one matched line within a workspace file.
+// ContentMatch is one matched occurrence within a workspace file.
 type ContentMatch struct {
 	Path       string
 	Line       int // 1-based line number
-	Column     int // 1-based rune column of first match on line
+	Column     int // 1-based rune column of match on line
 	Text       string
 	MatchStart int // rune start offset within Text
 	MatchEnd   int // rune end offset within Text (exclusive)
@@ -104,6 +106,7 @@ type ContentSearchSnapshot struct {
 
 type contentSearchInput struct {
 	binding, root, query, exclusions string
+	includeGlobs, excludeGlobs       string
 	caseSensitive, wholeWord, regex  bool
 	includeHidden, respectGitignore  bool
 	hostOnly, hasRemote              bool
@@ -197,11 +200,15 @@ func (s *ContentSearch) Ensure(binding, root, query string, opts ContentSearchOp
 		return
 	}
 	excluded := slices.Clone(opts.ExcludedPaths)
+	includeGlobs := slices.Clone(opts.IncludeGlobs)
+	excludeGlobs := slices.Clone(opts.ExcludeGlobs)
 	in := contentSearchInput{
 		binding:          binding,
 		root:             root,
 		query:            query,
 		exclusions:       strings.Join(excluded, "\x00"),
+		includeGlobs:     strings.Join(includeGlobs, "\x00"),
+		excludeGlobs:     strings.Join(excludeGlobs, "\x00"),
 		caseSensitive:    opts.CaseSensitive,
 		wholeWord:        opts.WholeWord,
 		regex:            opts.Regex,
@@ -250,6 +257,14 @@ func (s *ContentSearch) Ensure(binding, root, query string, opts ContentSearchOp
 		return
 	}
 
+	globFilter, err := CompileGlobFilter(includeGlobs, excludeGlobs)
+	if err != nil {
+		s.problem = err
+		s.publishLocked()
+		s.mu.Unlock()
+		return
+	}
+
 	s.busy = true
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
@@ -260,6 +275,8 @@ func (s *ContentSearch) Ensure(binding, root, query string, opts ContentSearchOp
 
 	optsCopy := opts
 	optsCopy.ExcludedPaths = excluded
+	optsCopy.IncludeGlobs = includeGlobs
+	optsCopy.ExcludeGlobs = excludeGlobs
 
 	go func() {
 		defer cancel()
@@ -277,7 +294,7 @@ func (s *ContentSearch) Ensure(binding, root, query string, opts ContentSearchOp
 		if hostOnly {
 			result, runErr = runRemoteContentSearch(ctx, remote, ContentSearchRequest{Query: query, Options: optsCopy})
 		} else {
-			result, runErr = searchLocalContent(ctx, root, matcher, optsCopy)
+			result, runErr = searchLocalContent(ctx, root, matcher, globFilter, optsCopy)
 		}
 		s.mu.Lock()
 		if s.generation != generation || ctx.Err() != nil {
@@ -459,22 +476,25 @@ func compileContentMatcher(query string, caseSensitive, wholeWord, useRegex bool
 	}, nil
 }
 
-// findFirst returns byte [start, end) of the first match on line.
-func (m *contentMatcher) findFirst(line string) (int, int, bool) {
+// findAll returns byte [start, end) spans for all non-overlapping matches on line.
+func (m *contentMatcher) findAll(line string) [][2]int {
 	if m.re == nil {
 		if m.literal == "" {
-			return 0, 0, false
+			return nil
 		}
+		var out [][2]int
 		offset := 0
 		for offset <= len(line) {
 			idx := strings.Index(line[offset:], m.literal)
 			if idx < 0 {
-				return 0, 0, false
+				break
 			}
 			start := offset + idx
 			end := start + len(m.literal)
 			if !m.wholeWord || isWordBoundary(line, start, end) {
-				return start, end, true
+				out = append(out, [2]int{start, end})
+				offset = end
+				continue
 			}
 			_, size := utf8.DecodeRuneInString(line[start:])
 			if size <= 0 {
@@ -482,38 +502,66 @@ func (m *contentMatcher) findFirst(line string) (int, int, bool) {
 			}
 			offset = start + size
 		}
-		return 0, 0, false
+		return out
 	}
-	offset := 0
-	for offset <= len(line) {
-		loc := m.re.FindStringIndex(line[offset:])
-		if loc == nil {
-			return 0, 0, false
-		}
-		start := offset + loc[0]
-		end := offset + loc[1]
-		if end > start {
-			if !m.wholeWord || isWordBoundary(line, start, end) {
-				return start, end, true
-			}
-			_, size := utf8.DecodeRuneInString(line[start:])
-			if size <= 0 {
-				size = 1
-			}
-			offset = start + size
+	locs := m.re.FindAllStringIndex(line, -1)
+	if len(locs) == 0 {
+		return nil
+	}
+	var out [][2]int
+	for _, loc := range locs {
+		start, end := loc[0], loc[1]
+		if end <= start {
 			continue
 		}
-		// Zero-length regex match: advance by one rune to prevent infinite loop.
-		if start >= len(line) {
-			return 0, 0, false
+		if !m.wholeWord || isWordBoundary(line, start, end) {
+			out = append(out, [2]int{start, end})
 		}
-		_, size := utf8.DecodeRuneInString(line[start:])
-		if size <= 0 {
-			size = 1
-		}
-		offset = start + size
 	}
-	return 0, 0, false
+	return out
+}
+
+// findAllSubmatches returns submatch byte index slices (like regexp.FindAllStringSubmatchIndex)
+// for all non-overlapping non-empty matches on line, honoring wholeWord.
+func (m *contentMatcher) findAllSubmatches(line string) [][]int {
+	if m.re == nil {
+		spans := m.findAll(line)
+		if len(spans) == 0 {
+			return nil
+		}
+		out := make([][]int, len(spans))
+		for i, sp := range spans {
+			out[i] = []int{sp[0], sp[1]}
+		}
+		return out
+	}
+	subs := m.re.FindAllStringSubmatchIndex(line, -1)
+	if len(subs) == 0 {
+		return nil
+	}
+	var out [][]int
+	for _, sub := range subs {
+		if len(sub) < 2 {
+			continue
+		}
+		start, end := sub[0], sub[1]
+		if end <= start {
+			continue
+		}
+		if !m.wholeWord || isWordBoundary(line, start, end) {
+			out = append(out, sub)
+		}
+	}
+	return out
+}
+
+// findFirst returns byte [start, end) of the first match on line.
+func (m *contentMatcher) findFirst(line string) (int, int, bool) {
+	spans := m.findAll(line)
+	if len(spans) == 0 {
+		return 0, 0, false
+	}
+	return spans[0][0], spans[0][1], true
 }
 
 func isWordRune(r rune) bool {
@@ -536,8 +584,8 @@ func isWordBoundary(s string, start, end int) bool {
 	return true
 }
 
-func searchLocalContent(ctx context.Context, root string, matcher *contentMatcher, opts ContentSearchOptions) (ContentSearchResult, error) {
-	files, err := walkLocalFilesForContent(ctx, root, opts)
+func searchLocalContent(ctx context.Context, root string, matcher *contentMatcher, globFilter *GlobFilter, opts ContentSearchOptions) (ContentSearchResult, error) {
+	files, err := walkLocalFilesForContent(ctx, root, opts, globFilter)
 	if err != nil {
 		return ContentSearchResult{}, err
 	}
@@ -635,7 +683,14 @@ feedLoop:
 	return out, nil
 }
 
-func walkLocalFilesForContent(ctx context.Context, root string, opts ContentSearchOptions) ([]string, error) {
+func walkLocalFilesForContent(ctx context.Context, root string, opts ContentSearchOptions, globFilter *GlobFilter) ([]string, error) {
+	if globFilter == nil && (len(opts.IncludeGlobs) > 0 || len(opts.ExcludeGlobs) > 0) {
+		var err error
+		globFilter, err = CompileGlobFilter(opts.IncludeGlobs, opts.ExcludeGlobs)
+		if err != nil {
+			return nil, err
+		}
+	}
 	first, err := listWorkspaceDirsWithOptions(ctx, root, []string{""}, opts.IncludeHidden, opts.RespectGitignore, opts.ExcludedPaths)
 	if err != nil {
 		return nil, err
@@ -662,8 +717,14 @@ func walkLocalFilesForContent(ctx context.Context, root string, opts ContentSear
 					p = rel + "/" + entry.Name
 				}
 				if entry.IsDir {
+					if globFilter != nil && globFilter.PruneDir(p) {
+						continue
+					}
 					next = append(next, p)
 				} else {
+					if globFilter != nil && !globFilter.MatchFile(p) {
+						continue
+					}
 					out = append(out, p)
 				}
 			}
@@ -723,13 +784,15 @@ func scanFileContent(ctx context.Context, root, rel string, matcher *contentMatc
 		}
 		if len(raw) > 0 && utf8.Valid(raw) {
 			line := string(raw)
-			if start, end, ok := matcher.findFirst(line); ok {
+			spans := matcher.findAll(line)
+			for _, sp := range spans {
 				if len(matches) >= ContentSearchMaxFileMatches {
 					if remainingHasNUL(ctx, reader) {
 						return nil, false
 					}
 					return matches, true
 				}
+				start, end := sp[0], sp[1]
 				snippet, ms, me := buildMatchSnippet(line, start, end)
 				col := utf8.RuneCountInString(line[:start]) + 1
 				matches = append(matches, ContentMatch{

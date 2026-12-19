@@ -58,6 +58,17 @@ type Tabs struct {
 	contentRegex                      bool
 	contentCollapsed                  map[string]bool
 	selectedContentHit                string
+	contentGlobOpen                   bool
+	contentIncludeGlob                string
+	contentExcludeGlob                string
+	contentReplaceOpen                bool
+	contentReplaceQuery               string
+	contentExcludedHits               map[string]bool
+	contentReplaceConfirm             *contentReplaceConfirmState
+	contentReplaceRunner              *workspacefs.ContentReplaceRunner
+	contentLastReplace                *workspacefs.ContentReplaceRecord
+	contentReplaceNotice              string
+	contentReplaceError               string
 }
 type WorkspaceTabs struct {
 	// AutoRefreshDisabled is opt-out, so new workspaces watch by default.
@@ -133,6 +144,8 @@ type FileTab struct {
 	selectionStart, selectionEnd              int
 	lineDraft                                 string
 	revealLine                                int
+	revealColumn                              int
+	revealMatchLen                            int
 	image                                     *imagePreview
 	markdownImages                            map[string]*markdownImageRead
 	imageView                                 imageViewState
@@ -600,8 +613,16 @@ func (t *Tabs) Bind(binding, root string) {
 	if t.ContentSearch != nil {
 		t.ContentSearch.Cancel()
 	}
+	if t.contentReplaceRunner != nil {
+		t.contentReplaceRunner.Cancel()
+	}
 	t.contentCollapsed = nil
 	t.selectedContentHit = ""
+	t.contentExcludedHits = nil
+	t.contentReplaceConfirm = nil
+	t.contentLastReplace = nil
+	t.contentReplaceNotice = ""
+	t.contentReplaceError = ""
 	if t.Tree != nil {
 		t.Tree.Cancel()
 	}

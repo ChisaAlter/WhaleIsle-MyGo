@@ -263,3 +263,90 @@ func TestContentSearchPagingAndCancellation(t *testing.T) {
 		t.Fatalf("Cancel left stale state: %+v", snap)
 	}
 }
+
+func TestContentSearchMultipleMatchesPerLineAndColumns(t *testing.T) {
+	root := t.TempDir()
+	// Include multi-byte UTF-8 runes before matches to verify 1-based rune Column.
+	writeFixture(t, root, "multi.txt", []byte("你好 foo 和 foo 与 foo\n"))
+
+	cs := &ContentSearch{}
+	cs.SetDebounce(0)
+	t.Cleanup(cs.Cancel)
+
+	cs.Ensure("b1", root, "foo", ContentSearchOptions{CaseSensitive: true}, false, nil, nil)
+	snap := waitContentSearch(t, cs)
+	if snap.Problem != nil {
+		t.Fatalf("unexpected error: %v", snap.Problem)
+	}
+	if snap.TotalFiles != 1 || snap.TotalMatches != 3 {
+		t.Fatalf("got %d files / %d matches, want 1 / 3: %+v", snap.TotalFiles, snap.TotalMatches, snap.Groups)
+	}
+	wantCols := []int{4, 10, 16}
+	for i, wantCol := range wantCols {
+		m := snap.Groups[0].Matches[i]
+		if m.Line != 1 || m.Column != wantCol {
+			t.Fatalf("match[%d] = line %d col %d, want line 1 col %d", i, m.Line, m.Column, wantCol)
+		}
+		runes := []rune(m.Text)
+		if got := string(runes[m.MatchStart:m.MatchEnd]); got != "foo" {
+			t.Fatalf("match[%d] highlight = %q, want foo", i, got)
+		}
+	}
+
+	// Zero-width regex must not loop infinitely and should not emit empty matches.
+	cs.Ensure("b1", root, "z*", ContentSearchOptions{Regex: true}, false, nil, nil)
+	snap = waitContentSearch(t, cs)
+	if snap.Problem != nil || snap.TotalMatches != 0 {
+		t.Fatalf("zero-width regex got matches=%d err=%v, want 0 / nil", snap.TotalMatches, snap.Problem)
+	}
+}
+
+func TestContentSearchGlobIncludeExcludeAndRemoteForwarding(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "internal/ui/a.go", []byte("needle\n"))
+	writeFixture(t, root, "internal/ui/a_test.go", []byte("needle\n"))
+	writeFixture(t, root, "internal/gen/skip.go", []byte("needle\n"))
+	writeFixture(t, root, "docs/readme.md", []byte("needle\n"))
+
+	cs := &ContentSearch{}
+	cs.SetDebounce(0)
+	t.Cleanup(cs.Cancel)
+
+	cs.Ensure("b1", root, "needle", ContentSearchOptions{
+		IncludeGlobs: []string{"internal/**/*.go"},
+		ExcludeGlobs: []string{"**/*_test.go", "internal/gen/**"},
+	}, false, nil, nil)
+	snap := waitContentSearch(t, cs)
+	if snap.Problem != nil {
+		t.Fatalf("unexpected error: %v", snap.Problem)
+	}
+	if snap.TotalFiles != 1 || snap.Groups[0].Path != "internal/ui/a.go" {
+		t.Fatalf("glob filtered groups = %+v, want only internal/ui/a.go", snap.Groups)
+	}
+
+	// Invalid glob fails immediately with ErrInvalidGlob without background scan.
+	cs.SetDebounce(50 * time.Millisecond)
+	cs.Ensure("b1", root, "needle", ContentSearchOptions{
+		IncludeGlobs: []string{"[unclosed"},
+	}, false, nil, nil)
+	snap = cs.View()
+	if snap.Busy || !errors.Is(snap.Problem, ErrInvalidGlob) {
+		t.Fatalf("invalid glob snap = %+v, want busy=false ErrInvalidGlob", snap)
+	}
+
+	// HostOnly forwards IncludeGlobs and ExcludeGlobs to RemoteContentSearch.
+	cs.SetDebounce(0)
+	var gotReq ContentSearchRequest
+	cs.Ensure("remote-glob", root, "needle", ContentSearchOptions{
+		IncludeGlobs: []string{"src/**/*.go"},
+		ExcludeGlobs: []string{"*_test.go"},
+	}, true, func(ctx context.Context, req ContentSearchRequest) (ContentSearchResult, error) {
+		gotReq = req
+		return ContentSearchResult{}, nil
+	}, nil)
+	_ = waitContentSearch(t, cs)
+	if len(gotReq.Options.IncludeGlobs) != 1 || gotReq.Options.IncludeGlobs[0] != "src/**/*.go" ||
+		len(gotReq.Options.ExcludeGlobs) != 1 || gotReq.Options.ExcludeGlobs[0] != "*_test.go" {
+		t.Fatalf("remote request did not forward globs: %+v", gotReq.Options)
+	}
+}

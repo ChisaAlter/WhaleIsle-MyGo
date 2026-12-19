@@ -197,6 +197,7 @@ func View(c *ui.Context, m Model) {
 	syncTextRead(m)
 	syncDocumentSurfaces(m)
 	syncSaveResults(m)
+	syncContentReplace(m)
 	observeFileResource(m)
 	if t := selectedTab(m); t != nil && t.Editing {
 		_ = ensureSaveQueue(m, t)
@@ -299,6 +300,7 @@ func View(c *ui.Context, m Model) {
 		}
 		if isContentSearchMode(m) {
 			ensureContentSearch(c, m, m.WorkspaceRoot, filter)
+			paintContentSearchSummary(c, m, filter, muted, border)
 		} else {
 			ensureFileSearch(c, m, m.WorkspaceRoot, filter)
 		}
@@ -308,6 +310,7 @@ func View(c *ui.Context, m Model) {
 			previewPane(c, m, fg, muted, border, field)
 		}).Fill()
 		paintTreeDeleteDialog(c, m)
+		paintContentReplaceDialog(c, m)
 	})
 }
 
@@ -331,18 +334,20 @@ const (
 )
 
 type fileTreeVirtualRow struct {
-	kind       fileTreeRowKind
-	key        string
-	rel        string
-	name       string
-	dir        string
-	depth      int
-	line       int
-	matchStart int
-	matchEnd   int
-	expanded   bool
-	shownCount int
-	totalCount int
+	kind        fileTreeRowKind
+	key         string
+	rel         string
+	name        string
+	dir         string
+	depth       int
+	line        int
+	column      int
+	multiOnLine bool
+	matchStart  int
+	matchEnd    int
+	expanded    bool
+	shownCount  int
+	totalCount  int
 }
 
 var filesTreeVirtualRowHook func(mode string, index int, key string)

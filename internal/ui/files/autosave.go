@@ -258,6 +258,9 @@ func (t *Tabs) Dispose() {
 	if t.ContentSearch != nil {
 		t.ContentSearch.Cancel()
 	}
+	if t.contentReplaceRunner != nil {
+		t.contentReplaceRunner.Cancel()
+	}
 	if t.Tree != nil {
 		t.Tree.Cancel()
 	}
