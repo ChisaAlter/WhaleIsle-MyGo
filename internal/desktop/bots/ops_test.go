@@ -454,7 +454,7 @@ func TestPutRoutineLimits(t *testing.T) {
 	if len(routines) != 1 || routines[0].ID == "" || routines[0].CreatedAt == 0 {
 		t.Fatalf("routines = %+v", routines)
 	}
-	if err := s.DeleteRoutine(routines[0].ID); err != nil {
+	if _, err := s.DeleteRoutine(routines[0].ID); err != nil {
 		t.Fatalf("delete routine: %v", err)
 	}
 	if len(s.Routines()) != 0 {

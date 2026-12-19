@@ -409,3 +409,87 @@ func TestOverviewDecisionsSection(t *testing.T) {
 		t.Fatal("empty ledger must not render the section")
 	}
 }
+
+func planApprovalModel(t *testing.T) (Model, *State) {
+	t.Helper()
+	m, st := fixtureModel()
+	item := Item{
+		UID: "wi-plan", Number: 21, Title: "批准计划：发布前检查", Status: StatusNeedsYou,
+		AssigneeKind: "owner", Revision: 1, UpdatedAt: testNow - 5*60*1000,
+		Description: "房间「crew」的机器人提交了执行计划（第 1 版）。",
+		Links:       []Link{{Kind: "plan", Ref: "plan:rp-1"}},
+	}
+	m.Snapshot.Items = append(m.Snapshot.Items, item)
+	st.OpenUID = item.UID
+	m.Snapshot.Detail = &Detail{Item: item, Events: []Event{}}
+	return m, st
+}
+
+func TestPlanApprovalItemShowsPlanActions(t *testing.T) {
+	m, _ := planApprovalModel(t)
+	approved := ""
+	m.OnPlanApprove = func(uid string) { approved = uid }
+	tt := newTester(&m, 380, 900)
+	tt.Frame()
+	if _, ok := tt.Find("批准计划"); !ok {
+		t.Fatal("missing 批准计划")
+	}
+	if _, ok := tt.Find("驳回"); !ok {
+		t.Fatal("missing 驳回")
+	}
+	// The generic accept flow is replaced on approval items: accepting the
+	// item directly would close the question without starting execution.
+	if _, ok := tt.Find("验收通过"); ok {
+		t.Fatal("generic accept visible on a plan approval item")
+	}
+	if err := tt.Click("批准计划"); err != nil {
+		t.Fatal(err)
+	}
+	if approved != "wi-plan" {
+		t.Fatalf("approve = %q", approved)
+	}
+}
+
+func TestPlanRejectDialogRequiresReason(t *testing.T) {
+	m, st := planApprovalModel(t)
+	rejected := false
+	m.OnPlanReject = func(uid, reason string) { rejected = true }
+	tt := newTester(&m, 380, 900)
+	tt.Frame()
+	if err := tt.Click("驳回"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !st.RejectOpen {
+		t.Fatal("reject dialog did not open")
+	}
+	if _, ok := tt.Find("驳回原因（必填）"); !ok {
+		t.Fatal("missing reason field")
+	}
+	if err := tt.Click("确认驳回"); err == nil {
+		tt.Frame()
+		if rejected {
+			t.Fatal("reject fired without a reason")
+		}
+	}
+}
+
+func TestPlanStepItemKeepsGenericActions(t *testing.T) {
+	// A step item (plan link with a step suffix, bot assignee) is ordinary
+	// work: the plan buttons must not appear.
+	m, _ := fixtureModel()
+	item := Item{
+		UID: "wi-step", Number: 22, Title: "write tests", Status: StatusNeedsYou,
+		AssigneeKind: "owner", Revision: 1, UpdatedAt: testNow,
+		Links: []Link{{Kind: "plan", Ref: "plan:rp-1/step-1"}},
+	}
+	m.Snapshot.Items = append(m.Snapshot.Items, item)
+	m.Snapshot.Detail = &Detail{Item: item, Events: []Event{}}
+	st := &State{OpenUID: item.UID}
+	m.State = st
+	tt := newTester(&m, 380, 900)
+	tt.Frame()
+	if _, ok := tt.Find("批准计划"); ok {
+		t.Fatal("plan buttons visible on a step item")
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 )
@@ -16,18 +17,20 @@ import (
 // rewrites existing lines verbatim, so unknown fields and record types
 // introduced by newer versions survive round-trips through this one.
 type record struct {
-	Type      string        `json:"type"`
-	Item      *Item         `json:"item,omitempty"`
-	ItemID    string        `json:"itemId,omitempty"`
-	Section   *Section      `json:"section,omitempty"`
-	SectionID string        `json:"sectionId,omitempty"`
-	Routine   *Routine      `json:"routine,omitempty"`
-	RoutineID string        `json:"routineId,omitempty"`
-	Task      *Task         `json:"task,omitempty"`
-	TaskID    string        `json:"taskId,omitempty"`
-	Audit     *AuditEntry   `json:"audit,omitempty"`
-	Meta      *Meta         `json:"meta,omitempty"`
-	Import    *ImportMarker `json:"import,omitempty"`
+	Type        string        `json:"type"`
+	Item        *Item         `json:"item,omitempty"`
+	ItemID      string        `json:"itemId,omitempty"`
+	Section     *Section      `json:"section,omitempty"`
+	SectionID   string        `json:"sectionId,omitempty"`
+	Routine     *Routine      `json:"routine,omitempty"`
+	RoutineID   string        `json:"routineId,omitempty"`
+	Task        *Task         `json:"task,omitempty"`
+	TaskID      string        `json:"taskId,omitempty"`
+	Audit       *AuditEntry   `json:"audit,omitempty"`
+	Meta        *Meta         `json:"meta,omitempty"`
+	Import      *ImportMarker `json:"import,omitempty"`
+	RoomRuntime *RoomRuntime  `json:"roomRuntime,omitempty"`
+	RoomPlan    *RoomPlan     `json:"roomPlan,omitempty"`
 	// SectionOrder replaces the section ordering wholesale (section/move).
 	SectionOrder []string `json:"sectionOrder,omitempty"`
 }
@@ -55,17 +58,20 @@ type Service struct {
 	disk       []byte
 	diskExists bool
 
-	items        map[string]*Item
-	itemOrder    []string
-	sections     map[string]*Section
-	sectionOrder []string
-	routines     map[string]*Routine
-	routineOrder []string
-	tasks        map[string]*Task
-	taskOrder    []string
-	audit        []AuditEntry
-	meta         Meta
-	imports      map[string]ImportMarker
+	items         map[string]*Item
+	itemOrder     []string
+	sections      map[string]*Section
+	sectionOrder  []string
+	routines      map[string]*Routine
+	routineOrder  []string
+	tasks         map[string]*Task
+	taskOrder     []string
+	roomRuntimes  map[string]*RoomRuntime
+	roomPlans     map[string]*RoomPlan
+	roomPlanOrder []string
+	audit         []AuditEntry
+	meta          Meta
+	imports       map[string]ImportMarker
 
 	version uint64
 	active  bool
@@ -95,14 +101,16 @@ func Open(userData string) (*Service, error) {
 		return nil, fmt.Errorf("bots user data directory is required")
 	}
 	s := &Service{
-		path:     filepath.Join(Dir(userData), "bots-catalog.ndjson"),
-		userData: userData,
-		now:      time.Now,
-		items:    map[string]*Item{},
-		sections: map[string]*Section{},
-		routines: map[string]*Routine{},
-		tasks:    map[string]*Task{},
-		imports:  map[string]ImportMarker{},
+		path:         filepath.Join(Dir(userData), "bots-catalog.ndjson"),
+		userData:     userData,
+		now:          time.Now,
+		items:        map[string]*Item{},
+		sections:     map[string]*Section{},
+		routines:     map[string]*Routine{},
+		tasks:        map[string]*Task{},
+		imports:      map[string]ImportMarker{},
+		roomRuntimes: map[string]*RoomRuntime{},
+		roomPlans:    map[string]*RoomPlan{},
 	}
 	f, err := os.Open(s.path)
 	if os.IsNotExist(err) {
@@ -195,6 +203,21 @@ func (s *Service) applyRecord(rec record) error {
 			s.taskOrder = append(s.taskOrder, t.ID)
 		}
 		s.tasks[t.ID] = &t
+	case "roomRuntime":
+		if rec.RoomRuntime == nil || rec.RoomRuntime.RoomID == "" {
+			return fmt.Errorf("invalid persisted room runtime")
+		}
+		rt := *rec.RoomRuntime
+		s.roomRuntimes[rt.RoomID] = &rt
+	case "roomPlan":
+		if rec.RoomPlan == nil || rec.RoomPlan.ID == "" {
+			return fmt.Errorf("invalid persisted room plan")
+		}
+		p := *rec.RoomPlan
+		if _, seen := s.roomPlans[p.ID]; !seen {
+			s.roomPlanOrder = append(s.roomPlanOrder, p.ID)
+		}
+		s.roomPlans[p.ID] = &p
 	case "task.delete":
 		if rec.TaskID == "" {
 			return fmt.Errorf("invalid persisted task delete")
@@ -328,6 +351,7 @@ func (s *Service) mutate(fn func(tx *tx) error) error {
 		}
 	}
 	s.version++
+	s.maybeCompactLocked()
 	s.notifyLocked()
 	return nil
 }
@@ -415,6 +439,26 @@ func (t *tx) putImport(marker ImportMarker) {
 	t.records = append(t.records, record{Type: "import", Import: &cp})
 }
 
+// roomRuntimeOrder returns deterministic (sorted) room ids for compaction.
+func (s *Service) roomRuntimeOrder() []string {
+	out := make([]string, 0, len(s.roomRuntimes))
+	for id := range s.roomRuntimes {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (t *tx) putRoomRuntime(rt RoomRuntime) {
+	cp := rt
+	t.records = append(t.records, record{Type: "roomRuntime", RoomRuntime: &cp})
+}
+
+func (t *tx) putRoomPlan(p RoomPlan) {
+	cp := p
+	t.records = append(t.records, record{Type: "roomPlan", RoomPlan: &cp})
+}
+
 // nowMs returns the service clock in the plugin's millisecond epoch format.
 func (s *Service) nowMs() int64 {
 	return s.now().UnixMilli()
@@ -451,4 +495,23 @@ func (s *Service) ActivateMemoryWrites() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.active = true
+}
+
+// NowMs exposes the service clock in the plugin's unix-ms epoch. The routine
+// scheduler consumes it so tests pinning the clock see one consistent 'now'
+// across scan, queue and settle.
+func (s *Service) NowMs() int64 {
+	return s.nowMs()
+}
+
+// SetClockForTest overrides the service clock; passing nil restores the real
+// clock. Nothing outside tests may call this — production time is real time.
+func (s *Service) SetClockForTest(now func() time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now == nil {
+		s.now = time.Now
+		return
+	}
+	s.now = now
 }

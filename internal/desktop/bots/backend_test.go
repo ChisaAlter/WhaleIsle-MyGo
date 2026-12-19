@@ -229,9 +229,6 @@ func TestBackendMemoryGateAndApply(t *testing.T) {
 
 func TestBackendDeferredMethodsNameTheirPhase(t *testing.T) {
 	backend, _ := backendWithHost(t)
-	if _, err := backend.DshbotControlObjective(t.Context(), dshapi.DshbotObjectiveCommand{}); err == nil || !strings.Contains(err.Error(), "objective") {
-		t.Fatalf("objective err = %v", err)
-	}
 	if _, err := backend.DshbotCreateRoom(t.Context(), dshapi.DshbotRoomCreateCommand{}); err == nil || !strings.Contains(err.Error(), "room") {
 		t.Fatalf("room err = %v", err)
 	}
@@ -275,3 +272,204 @@ var (
 	_ pluginrpc.DshbotBackend = (*Backend)(nil)
 	_ pluginrpc.DshbotBackend = (*pluginrpc.Client)(nil)
 )
+
+func TestBackendObjectiveAndTaskSeamNative(t *testing.T) {
+	backend, _ := backendWithHost(t)
+	profile := ProfileInput{ID: "bot-a", Kind: "bot", Name: "Alpha", SessionID: "session-bot-a"}
+	objective := "keep things green"
+	profile.Objective = &objective
+	if _, err := backend.svc.SaveProfile(profile, 0); err != nil {
+		t.Fatal(err)
+	}
+	item, _ := backend.svc.Item("bot-a")
+	expected := dshapi.DshbotObjectiveStatus{
+		Bot: dshapi.DshbotObjectiveBot{
+			DshbotCatalogItem:  dshapi.DshbotCatalogItem{ID: "bot-a", SessionID: "session-bot-a", Kind: "bot"},
+			Objective:          objective,
+			ObjectiveMaxRounds: item.ObjectiveMaxRounds,
+		},
+		Revision:  item.Revision,
+		GoalKnown: true,
+	}
+	// Start records the control intent; the status view carries it.
+	started, err := backend.DshbotControlObjective(t.Context(), dshapi.DshbotObjectiveCommand{Action: "start", Expected: expected})
+	if err != nil || !started.Attempted {
+		t.Fatalf("start: %v %+v", err, started)
+	}
+	item, _ = backend.svc.Item("bot-a")
+	if item.ObjectiveControl != "started" {
+		t.Fatalf("control intent = %q", item.ObjectiveControl)
+	}
+	// Pause then clear with the fresh revision.
+	expected.Revision = item.Revision
+	if _, err := backend.DshbotControlObjective(t.Context(), dshapi.DshbotObjectiveCommand{Action: "pause", Expected: expected}); err != nil {
+		t.Fatal(err)
+	}
+	item, _ = backend.svc.Item("bot-a")
+	expected.Revision = item.Revision
+	if _, err := backend.DshbotControlObjective(t.Context(), dshapi.DshbotObjectiveCommand{Action: "clear", Expected: expected}); err != nil {
+		t.Fatal(err)
+	}
+	item, _ = backend.svc.Item("bot-a")
+	if item.Objective != "" || item.ObjectiveControl != "" {
+		t.Fatalf("clear: %+v / %q", item.Objective, item.ObjectiveControl)
+	}
+	// Stale revision on clear conflicts.
+	if _, err := backend.svc.SaveProfile(ProfileInput{ID: "bot-a", Name: "Alpha", Objective: &objective}, item.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backend.DshbotControlObjective(t.Context(), dshapi.DshbotObjectiveCommand{Action: "clear", Expected: dshapi.DshbotObjectiveStatus{
+		Bot:       expected.Bot,
+		Revision:  1,
+		GoalKnown: true,
+	}}); err == nil {
+		t.Fatal("stale revision must conflict")
+	}
+
+	// Task control seam: delegate → user cancel through the typed command.
+	if _, err := backend.svc.SaveProfile(ProfileInput{ID: "bot-b", Kind: "bot", Name: "Beta", SessionID: "session-bot-b"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	peer, _ := backend.svc.Item("bot-b")
+	if _, err := backend.svc.SaveProfile(ProfileInput{ID: "bot-b", Name: "Beta", AllowedSenderIDs: []string{"bot-a"}}, peer.Revision); err != nil {
+		t.Fatal(err)
+	}
+	delegated, err := backend.svc.DelegateTask("bot-a", "bot-b", "work", nil, "", "")
+	if err != nil || !delegated.OK {
+		t.Fatalf("delegate: %v %+v", err, delegated)
+	}
+	cancelled, err := backend.DshbotControlTask(t.Context(), dshapi.DshbotTaskCommand{Action: "cancel", TaskID: delegated.TaskID, BotID: "bot-b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cancelled.View == nil || cancelled.WakeAccepted {
+		t.Fatalf("cancel result: %+v", cancelled)
+	}
+	found := false
+	for _, task := range cancelled.View.Value.Tasks {
+		if task.ID == delegated.TaskID && task.Status == TaskCancelled {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("cancelled task missing from view: %+v", cancelled.View.Value.Tasks)
+	}
+	// Retry of a cancelled/failed lineage creates a replacement natively.
+	retried, err := backend.DshbotControlTask(t.Context(), dshapi.DshbotTaskCommand{Action: "retry", TaskID: delegated.TaskID, BotID: "bot-b", RequestID: "r-1"})
+	if err != nil || !retried.Created || retried.OriginalTaskID != delegated.TaskID {
+		t.Fatalf("retry: %v %+v", err, retried)
+	}
+	dupe, err := backend.DshbotControlTask(t.Context(), dshapi.DshbotTaskCommand{Action: "retry", TaskID: delegated.TaskID, BotID: "bot-b", RequestID: "r-1"})
+	if err != nil || !dupe.Idempotent || dupe.TaskID != retried.TaskID {
+		t.Fatalf("retry dedupe: %v %+v", err, dupe)
+	}
+}
+
+func TestBackendDispatchA2AActions(t *testing.T) {
+	backend, _ := backendWithHost(t)
+	for _, profile := range []ProfileInput{
+		{ID: "bot-a", Kind: "bot", Name: "Alpha", SessionID: "session-bot-a"},
+		{ID: "bot-b", Kind: "bot", Name: "Beta", SessionID: "session-bot-b"},
+	} {
+		if _, err := backend.svc.SaveProfile(profile, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// send → claim → turn-end cycle through the bridge dispatch surface.
+	send, err := backend.DispatchBridged(t.Context(), "a2a/send", "bot-a", json.RawMessage(`{"targetId":"bot-b","text":"hi"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sendOut struct {
+		OK   bool `json:"ok"`
+		Wake struct {
+			SessionID string `json:"sessionId"`
+			Relay     bool   `json:"relay"`
+		} `json:"wake"`
+	}
+	if err := json.Unmarshal([]byte(mustJSON(t, send)), &sendOut); err != nil || !sendOut.OK {
+		t.Fatalf("send: %v %s", err, send)
+	}
+	if sendOut.Wake.SessionID != "session-bot-b" || !sendOut.Wake.Relay {
+		t.Fatalf("wake plan: %s", send)
+	}
+	claim, err := backend.DispatchBridged(t.Context(), "inbox/claim", "bot-b", json.RawMessage(`{"sessionId":"session-bot-b","turn":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var claimOut struct {
+		Claimed []struct {
+			Text string `json:"text"`
+		} `json:"claimed"`
+		Prompt string `json:"prompt"`
+	}
+	if err := json.Unmarshal([]byte(mustJSON(t, claim)), &claimOut); err != nil || len(claimOut.Claimed) != 1 {
+		t.Fatalf("claim: %v %s", err, claim)
+	}
+	if claimOut.Claimed[0].Text != "hi" {
+		t.Fatalf("claimed text: %s", claim)
+	}
+	end, err := backend.DispatchBridged(t.Context(), "inbox/turn-end", "bot-b", json.RawMessage(`{"turn":1,"reasonKind":"completed"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var endOut struct {
+		Acked int `json:"acked"`
+	}
+	if err := json.Unmarshal([]byte(mustJSON(t, end)), &endOut); err != nil || endOut.Acked != 1 {
+		t.Fatalf("turn-end: %v %s", err, end)
+	}
+	beta, _ := backend.svc.Item("bot-b")
+	if len(beta.Inbox) != 0 {
+		t.Fatalf("inbox after ack: %+v", beta.Inbox)
+	}
+	// Forged recipient in the payload cannot redirect the principal's actions.
+	forged, err := backend.DispatchBridged(t.Context(), "inbox/claim", "bot-b", json.RawMessage(`{"sessionId":"session-bot-a","turn":5}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var forgedOut struct {
+		Claimed []any `json:"claimed"`
+	}
+	if err := json.Unmarshal([]byte(mustJSON(t, forged)), &forgedOut); err != nil {
+		t.Fatal(err)
+	}
+	if len(forgedOut.Claimed) != 0 {
+		t.Fatal("forged session id must not claim foreign mail")
+	}
+	// Drain pending/wake-done round-trip. WakePending is a seam-originated
+	// handoff (user task control), not the synchronous send path: delegate,
+	// pause and resume through the typed control surface.
+	peer, _ := backend.svc.Item("bot-b")
+	if _, err := backend.svc.SaveProfile(ProfileInput{ID: "bot-b", Name: "Beta", AllowedSenderIDs: []string{"bot-a"}}, peer.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backend.DispatchBridged(t.Context(), "a2a/delegate", "bot-a", json.RawMessage(`{"targetId":"bot-b","task":"wake me"}`)); err != nil {
+		t.Fatal(err)
+	}
+	var taskID string
+	for _, task := range backend.svc.Tasks() {
+		if task.ToID == "bot-b" {
+			taskID = task.ID
+		}
+	}
+	if taskID == "" {
+		t.Fatal("delegated task missing")
+	}
+	if _, err := backend.DshbotControlTask(t.Context(), dshapi.DshbotTaskCommand{Action: "pause", TaskID: taskID, BotID: "bot-b"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backend.DshbotControlTask(t.Context(), dshapi.DshbotTaskCommand{Action: "resume", TaskID: taskID, BotID: "bot-b"}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := backend.DispatchBridged(t.Context(), "drain/pending", "bot-b", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(mustJSON(t, rows), "bot-b") {
+		t.Fatalf("drain rows: %s", mustJSON(t, rows))
+	}
+	if _, err := backend.DispatchBridged(t.Context(), "drain/wake-done", "bot-b", json.RawMessage(`{"botId":"bot-b"}`)); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -57,10 +57,14 @@ func TestDispatchBotsFromHostDerivesPrincipal(t *testing.T) {
 	t.Cleanup(svc.SuspendAll)
 	attachNative(t, svc)
 
-	// catalog is the sessionless cache feed.
+	// catalog is the sessionless cache feed; drain/pending is the sessionless
+	// drain-poll listing.
 	catalog, err := svc.DispatchBotsFromHost(t.Context(), "catalog", "", json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := svc.DispatchBotsFromHost(t.Context(), "drain/pending", "", json.RawMessage(`{}`)); err != nil {
+		t.Fatalf("drain/pending must be sessionless: %v", err)
 	}
 	raw, _ := json.Marshal(catalog)
 	if !strings.Contains(string(raw), "bot-a") {
