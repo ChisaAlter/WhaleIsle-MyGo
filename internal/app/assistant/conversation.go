@@ -234,7 +234,6 @@ func (s *Service) openConversationIntent(ep harness.Endpoint, mode assiststore.M
 	}
 	asst.SetBusy(true)
 	asst.SetLastAction(i18n.T(i18n.KeyCmdOpeningCanonicalConversation), nil)
-	rpc := host.PluginRPCClient(ep)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
@@ -243,7 +242,7 @@ func (s *Service) openConversationIntent(ep harness.Endpoint, mode assiststore.M
 		if mode == assiststore.ModeDshbot {
 			_, sid, openErr = s.ResolveDshbot(ctx, ep, sessions, botID)
 		} else {
-			result, err := rpc.WhaleEnsureTyped(ctx)
+			result, err := s.safeHost().PluginRPCClient(ep).WhaleEnsureTyped(ctx)
 			sid, openErr = result.SessionID, err
 		}
 		host.WindowUpdate(win, func() {

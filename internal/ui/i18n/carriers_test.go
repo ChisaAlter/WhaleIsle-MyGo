@@ -68,6 +68,7 @@ var carrierScan = []struct {
 	// Audited UI packages whose painted status, alerts and labels must route
 	// failures through internal/errcopy instead of painting raw error strings.
 	{"../agents", regexp.MustCompile(`Label\(|Description\(`)},
+	{"../captain", regexp.MustCompile(`WriteError|LoadError`)},
 	{"../webview", regexp.MustCompile(`Label\(`)},
 	{"../browserpreview", regexp.MustCompile(`ActionMessage\s*=|\.Error\s*=|Label\(`)},
 	{"../market", regexp.MustCompile(`Label\(`)},

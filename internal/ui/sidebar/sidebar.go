@@ -147,7 +147,10 @@ type Model struct {
 	OnMoveWorkspaceSessionBefore func(string, string, string)
 	OnMoveLocalSessionBefore     func(uint64, string, string, string)
 
-	Projects         projects.Model
+	Projects projects.Model
+	// Legacy is the read-only legacy-project import section; rendered only
+	// when the controller reports legacy data.
+	Legacy           projects.LegacyModel
 	HideArchivedList bool
 	// Account is the bottom account seat (avatar, name, menu). The shell fills
 	// it from the account details snapshot and the sign-out flow; the zero value
@@ -178,12 +181,16 @@ type Model struct {
 	OnRefresh            func()
 	OnCreate             func()
 	// ActivePanel is the built-in route or live NativeView handle; empty means conversation.
-	ActivePanel           string
-	NewSessionShortcut    string
-	MenuShortcutLabels    map[string]string
-	OnNoDirectory         func()
-	OnOpenMarket          func()
-	PluginEntries         []PluginEntry
+	ActivePanel        string
+	NewSessionShortcut string
+	MenuShortcutLabels map[string]string
+	OnNoDirectory      func()
+	OnOpenMarket       func()
+	PluginEntries      []PluginEntry
+	// Teammates is the dshbot roster bot section (大肥鱼队友); the shell
+	// passes an empty slice when dshbot is disabled or the roster is empty.
+	Teammates             []Teammate
+	OnOpenTeammate        func(Teammate)
 	OnOpenPlugin          func(string)
 	OnCreatePlugin        func()
 	OnOpenSchedule        func()
@@ -541,6 +548,11 @@ func ViewPtr(c *ui.Context, m *Model) {
 						nav(panel.active, "builtin:"+panel.id, func(ink ui.Color) { sidebarPanelIcon(c, panel.id, ink) }, panel.label, panel.run, menu)
 					}
 				})
+				if len(m.Teammates) > 0 {
+					ui.Column(c.Key("sidebar-teammates-memo")).FillWidth().Shrink(0).Padding(0, design.Sp(0.5), design.Sp(1), design.Sp(0.5)).Gap(design.Sp(0.25)).Memo(sidebarTeammatesMemoVersion(m)).Children(func() {
+						teammatesSectionPtr(c, m, fg, muted)
+					})
+				}
 				menuOpen := &workspaceMenuFB
 				if m.WorkspaceMenuOpen != nil {
 					menuOpen = m.WorkspaceMenuOpen
@@ -557,6 +569,11 @@ func ViewPtr(c *ui.Context, m *Model) {
 							sessionSearchResultsView(c, *m, fg, muted)
 							// Project 功能已改版，侧栏区块暂时下线；恢复时取消注释。
 							// projects.View(c, m.Projects)
+							legacySearch := m.Legacy
+							if m.SearchQuery != nil {
+								legacySearch.SearchQuery = *m.SearchQuery
+							}
+							projects.LegacyView(c, legacySearch)
 						})
 					} else {
 						filter := browseArchiveFilter(*m)
@@ -569,6 +586,7 @@ func ViewPtr(c *ui.Context, m *Model) {
 							workspaceListFeedbackWithRows(c, *m, hasGroups || len(archivedItems) > 0, fg, muted)
 							// Project 功能已改版，侧栏区块暂时下线；恢复时取消注释。
 							// projects.View(c, m.Projects)
+							projects.LegacyView(c, m.Legacy)
 							if showArchived {
 								archivedSectionPtr(c, m, archivedItems, sectionInk, muted)
 							}

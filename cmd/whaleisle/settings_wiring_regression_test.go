@@ -82,12 +82,15 @@ func TestAsyncConfigReadsUseEffectiveConfigDuringDebounceWindow(t *testing.T) {
 	if accepted, err := s.setShowArchivedListPreference(false); err != nil || accepted {
 		t.Fatalf("setShowArchivedListPreference(false) = %v, %v", accepted, err)
 	}
+	if accepted, err := s.setShellIntegrationPreference(false); err != nil || accepted {
+		t.Fatalf("setShellIntegrationPreference(false) = %v, %v", accepted, err)
+	}
 
 	// Re-seeding desktopDraft immediately inside the 120ms window must see the
 	// queued optimistic edits rather than rolling them back to stale store.Get().
 	s.desktopDraft.seeded = false
 	s.seedDesktopDraft()
-	if s.desktopDraft.locale != "en" || s.desktopDraft.showViewTabs || s.desktopDraft.showArchivedList {
+	if s.desktopDraft.locale != "en" || s.desktopDraft.showViewTabs || s.desktopDraft.showArchivedList || s.desktopDraft.shellIntegration {
 		t.Fatalf("seedDesktopDraft rolled back pending async config edits: %+v", s.desktopDraft)
 	}
 	if !s.conversationViewTabsHidden(settingsstore.ViewState{}) {
@@ -104,7 +107,7 @@ func TestAsyncConfigReadsUseEffectiveConfigDuringDebounceWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := reopened.Get()
-	if got.Locale != "en" || !got.HideChatViewTabs || !got.HideArchivedList || !got.CloseToTray {
+	if got.Locale != "en" || !got.HideChatViewTabs || !got.HideArchivedList || !got.CloseToTray || got.ShellIntegrationEnabled() {
 		t.Fatalf("pending async edits lost across flush/update: %+v", got)
 	}
 }

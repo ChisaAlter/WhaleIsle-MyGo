@@ -42,12 +42,18 @@ func (s *mainState) openProactive(userData string) {
 	s.assistantService().OpenProactive(userData)
 }
 
+func (s *mainState) openCaptain(userData string) {
+	s.assistantService().OpenCaptain(userData)
+}
+
 func (s *mainState) dispatchProactive(ctx context.Context, action string, payload json.RawMessage) (any, error) {
 	return s.assistantService().DispatchProactive(ctx, action, payload)
 }
 
 func (s *mainState) bindProactiveRunner(ctx context.Context, client *dsh.Client) {
 	s.assistantService().BindProactiveRunner(ctx, client)
+	s.assistantService().BindCaptainWorkRunner(ctx, client)
+	s.assistantService().RunNativeBotsHygiene(ctx, client)
 }
 
 func (s *mainState) stopProactiveMonitor() {
@@ -451,4 +457,12 @@ func (d mainAssistantDeps) asstHostDeps() assistantctl.HostDeps {
 		SelectMainPanel:        d.s.selectMainPanel,
 		SetAssistantFlag:       d.s.setAssistantFlag,
 	}
+}
+
+func (s *mainState) dispatchCaptainFromHost(ctx context.Context, action, sessionID string, payload json.RawMessage) (any, error) {
+	return s.assistantService().DispatchCaptainFromHost(ctx, action, sessionID, payload)
+}
+
+func (s *mainState) dispatchBotsFromHost(ctx context.Context, action, sessionID string, payload json.RawMessage) (any, error) {
+	return s.assistantService().DispatchBotsFromHost(ctx, action, sessionID, payload)
 }

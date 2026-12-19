@@ -18,7 +18,7 @@
 
 B 的来源不同，获得方式也不同：
 
-- **B1 自有插件**：`dsh-im`、`dsh-remote`、`dsh-pad`、`dsh-usage-panel`、`dsh-acp`。MyGo 随附的是同名但更早的制品（如 `dsh-acp-agents@0.1.0` 对 Wisle `dsh-acp@0.5.0`；`dsh-pad@0.3.1` 对 `0.4.6`）。需按 `scripts/build-harness.ps1` 的受控来源重新出包并过 `session-runtime(-composition).mjs verify`。**助手（Bots）不在此列**：MyGo 的助手跑在 `dshbot@0.2.0`（`/dshbot`，Go 侧约 224 个文件引用），随附的 `dsh-whale@0.1.0` 没有 `lib/bots/`；Wisle 的助手是 `dsh-whale/lib/bots/`（`/dsh-bots/rpc`，125 个方法），且已在启动时清除 dshbot 预置（`src/main/harness-startup-prep.js`），没有 dshbot 数据迁移。凡依赖 Wisle 助手的条目（DX-21～DX-26）都要先换后端，见「结构性变化」1。
+- **B1 自有插件**：`dsh-im`、`dsh-remote`、`dsh-pad`、`dsh-usage-panel`、`dsh-acp`。MyGo 随附的是同名但更早的制品（如 `dsh-acp-agents@0.1.0` 对 Wisle `dsh-acp@0.5.0`；`dsh-pad@0.3.1` 对 `0.4.6`）。其中用户可感知的新能力按模块融合（规则在 Go、Host 只留薄桥）实现，重新出包只用于跟随插件自身的修复。**助手（Bots）不在此列**：MyGo 的助手跑在 `dshbot@0.2.0`（`/dshbot`，Go 侧约 224 个文件引用），随附的 `dsh-whale@0.1.0` 没有 `lib/bots/`；Wisle 的助手是 `dsh-whale/lib/bots/`（`/dsh-bots/rpc`，125 个方法），且已在启动时清除 dshbot 预置（`src/main/harness-startup-prep.js`），没有 dshbot 数据迁移。凡依赖 Wisle 助手的条目（DX-21～DX-26）都要先换后端，见「结构性变化」1。
 - **B2 Wisle 对官方 harness 的 fork 改动**：Wisle `vendor/deepseek-harness` 是官方 `dsh-v0.2.3-alpha.2` 的 fork（`src/shared/harness-desktop-forks-files.js` 登记 417 个 fork 路径）；MyGo 用官方 0.2.2-rc.5。fork 内的 Host 侧改动不会随官方版本升级自动到达，需上游化，或由 MyGo 另定合同。
 - **云**：`dsh-cloud` 与 Electron 主进程中的云隧道/设备/代理。MyGo 运行时图中没有 `dsh-cloud`，统一归 Host 台账 `CLD-01`～`CLD-07`，仍受服务合同阻断。
 
@@ -33,11 +33,12 @@ B 的来源不同，获得方式也不同：
 | C | 24 | 归并为 22 个 `DX-*`（#724 与 #884 同归 DX-16，#811 与 #863 同归 DX-29），含 3 条安全对照 |
 | M | 13 | 归 `REM-07` |
 
-去重后共 30 个 `DX-*`（另有 DX-20 来自 #923 的非视觉部分，DX-24 为纯 B）。本次已原生实现 3 个（DX-12、DX-13、DX-28，受控夹具级）；MyGo 能追到原生入口的 5 个（DX-07、DX-08、DX-14、DX-16、DX-17）；部分具备的 5 个（DX-01、DX-04、DX-05、DX-06、DX-10）；需核对的 5 个（DX-11、DX-18、DX-20、DX-29、DX-30）；其余为未见或依赖 Host 侧。
+去重后共 30 个 `DX-*`（另有 DX-20 来自 #923 的非视觉部分，DX-24 为纯 B）。已原生实现 4 个（DX-02、DX-12、DX-13、DX-28，受控夹具级）；MyGo 能追到原生入口的 5 个（DX-07、DX-08、DX-14、DX-16、DX-17）；部分具备的 5 个（DX-01、DX-04、DX-05、DX-06、DX-10）；需核对的 5 个（DX-11、DX-18、DX-20、DX-29、DX-30）；其余为未见或依赖 Host 侧。
 
 ## 结构性变化（先决策，再接入）
 
 1. **dsh-project 与 dshbot 都已在上游退役，助手与项目统一为 Captain。** Wisle #890（2026-12-12）清退 dsh-project，能力并入 `dsh-whale/lib/bots/`（代号 Captain，`bots.db` SQLite v6～v8，`/dsh-bots/rpc` 125 个方法）：工作项 `bots.items.*`（依赖图、两阶段发布审阅、单一写入口 `applyItemCommand` 与同事务日志）取代需求/任务；执行 `bots.work.*` 由 `execution-engine.js` 统一提交（请求幂等、双闸预算、本机/云/配对设备/SSH 四种载体、`worktree-runner.js` 独立工作树与验证命令、离线挂起、带 `lease_epoch` 的回执）；群组 `groups-plan-gate.js` 先计划后执行并可续跑；`brief-aggregator.js`（1500ms 汇总）与 `turn-stopping-gate.js`（阻塞决策 `needs_you` 必须先交给用户）；安全由 `fencing-guard.js`（单写入方）、`writable-dir.js`（可写目录不得位于 Git 仓库内）、`service-projects.js`（解析不了标记 `needs_rebind`，不退回 cwd）保证。MyGo 的 Project 原生入口建在 `dsh-project@0.1.0`，助手建在 `dshbot@0.2.0`，两者在上游都已不再演进；Host 台账 `PRJ-05`～`PRJ-13` 与「四项待接」的目标需改为 Captain 合同。采用分阶段接入：先验证 Wisle `dsh-whale` 能否在官方 0.2.2-rc.5 Host 上加载并响应 `/dsh-bots/rpc`；再只读接入；再写 dshbot → bots.db 迁移并切换写入；最后退役 dshbot。云与配对设备载体依赖 Wisle Electron 主进程的控制桥（`src/main/cloud/desktop-captain-routes.js`），先只做本机与 SSH；#920 的工作区授权需在 Go 侧另行实现。#752、#734、#789、#770 随 Captain 处理。
+   **接入方式（2026-12-17 更正）**：Captain 作为 MyGo 原生模块融合，不随附 Wisle 的 JS 插件。沿用 `internal/desktop/proactive` 的既有模式：业务规则、持久化、审批在 Go（单写入方事件日志、同目录原子替换），Host 经桌面控制端点回调 Go 的 `Dispatch`，Host 侧只保留一层不含业务的内嵌桥注册 agent 工具与轮次钩子，界面直接对接 Go 模块。Wisle `dsh-whale/lib/bots/` 只作行为规格，移植规则与不变量，不运行、不照抄。工作项挂在 MyGo 现有助手的 bot ID 上，不另起 bot 体系。阶段：1 工作项（`internal/desktop/captain`，已实现：6 种状态、指派、依赖图、事件、链接，统一写入口 `Apply`，请求 ID 幂等、版本号防覆盖、拒绝循环依赖，事件日志 `<userData>/assistant/captain-items.ndjson`）；2 Host 薄桥（`bot_items_*` 工具，bot 身份由会话绑定推导）；3 执行（幂等派发、预算、本机与 SSH 载体、独立工作树、验证命令、离线挂起）；4 决策收件箱、进度汇总与轮次结束检查；5 群组先计划后执行；6 迁移现有助手（dshbot）与 Project（dsh-project@0.1.0）后退役两插件。工作项看板等新界面先出可交互原型再实现。此前“随附 Wisle dsh-whale 并发布材料”的第二步作废；插件加载验证只作参考（官方 rc.5 Host 上放宽 8 个对等依赖即可加载，`[rpc]`，隔离资料）。
 2. **ACP 插件跨版本。** `dsh-acp` 0.1.0 → 0.5.0（#758），#728 增加 `bot_work_start` / `bot_delegate` 的 ACP worker 后端，#922 依赖其辅助补全。重新出包前需核对 MyGo `cmd/whaleisle/settings_acp.go` 的既有开关语义。
 3. **fork 与官方 Host 的分叉在扩大。** 部分用户功能（如 DX-01 的 Host 侧逻辑）位于 Wisle fork 的 harness 包内；是否已上游化未核。MyGo 不应为获得这些能力而切换到 Wisle fork。
 
@@ -46,9 +47,9 @@ B 的来源不同，获得方式也不同：
 | ID | Wisle PR | 用户结果 | 类 | MyGo 现状（static） | 原生做法 / 门槛 |
 | --- | --- | --- | --- | --- | --- |
 | DX-01 | #922 | 下一句建议：可选专用模型、手动重新生成 | B2+C | 部分：已读取 Host `conversation.next-prompt` 并有设置项（`internal/dsh/next_prompt.go`、`internal/ui/composer/next_prompt.go`、`internal/ui/settings/conversation.go`）；无专用模型选择与重新生成 | Host 侧 `ui-conversation/src/next-prompt.ts` 在 Wisle fork 内（+707 行）；先确认官方 Host 是否提供，再在设置页加模型选择（排除 provider 托管与 `acp:` 模型）、在建议条加重新生成 |
-| DX-02 | #738 | 终端 OSC 133 命令块（命令/输出/退出码分段）与只读 agent 读取 | C | 未见；`internal/ui/terminal` 仅处理 OSC 0/2 标题 | 在 ghostty-vt 解析层接 OSC 133 语义提示，原生渲染命令块；agent 只读桥需与 `TR-04` 一并设计权限 |
+| DX-02 | #738 | 终端 OSC 133 命令块（命令/输出/退出码分段）与只读 agent 读取 | C | 已实现（受控夹具 + 真实 shell 进程）：libghostty 行语义提示驱动的命令分隔线与非零退出标记、可配置的上一个/下一个命令（默认 `Mod+Up`/`Mod+Down`）、本地终端 Shell 集成（bash/zsh/PowerShell，默认开启，可在界面设置关闭，不改用户 rc 文件）；Host 终端在其 shell 自带 OSC 133 时同样显示 | agent 只读桥、命令块复制/重跑未做；实机键入未验；Git Bash 与 Windows PowerShell 已实跑，zsh/pwsh 未实跑 |
 | DX-03 | #735、#892 | 从外部 IDE（VS Code/Cursor 等）导入设置；声明式工作区包导入导出 | C | 未见；现有导入仅 Wisle 数据迁移（发行台账 `REL-M08`/`REL-M09`）；`internal/desktop/editors` 只用于「在编辑器中打开」 | 原生导入预览 + 显式确认；包内路径做规范化边界、拒绝符号链接（#892 的安全要求） |
-| DX-04 | #733 | SSH 远端工作区里的终端、Git、Diff、预览走同一受权连接 | C | 部分：`internal/ui/remote` 有 SSH 镜像 + SFTP 同步 + 端口转发；远端 Git 为桌面台账 `GT-08` 阻断；远端终端未见 | 复用现有 SSH 会话身份，补远端 PTY；Git/Diff 与 `GT-08`/`GT-09` 共用身份绑定 |
+| DX-04 | #733 | SSH 远端工作区里的终端、Git、Diff、预览走同一受权连接 | C | 终端部分已实现（受控夹具 + 进程内 SSH 服务）：SSH 镜像工作区的终端 Shell 选择器出现「SSH：<机器>」，经 Host `resolve-mirror` 定位远端目录，按镜像绑定与 dsh-remote 机器登记取凭据，主机密钥策略与端口转发一致（已变更的密钥一律拒绝），在远端目录起交互 shell；连接中、失败可重试，关闭即断开（`internal/desktop/sshremote/{dial,shell,mirror}.go`、`internal/ui/terminal/remote.go`、`cmd/whaleisle/remote_shell.go`） | 远端 Git/Diff/预览仍为 `GT-08` 阻断；未连真实 SSH 主机，实机未验 |
 | DX-05 | #739 | 工作台标签内的多窗口实时文件预览；OpenUI 卡片框架 | C | 部分：桌面台账 `FE-01` 已有面板/浮窗间转移 | 核对文件变更时浮窗是否实时刷新；不引入常驻 WebView2 |
 | DX-06 | #904 | Whale UI 卡片流式渲染、`statePatch`、上下文/能力握手 | C | 部分：`internal/openui` 原生解析器含流式（`lang/runtime.go` 的 `Streaming`）；`statePatch` 与能力握手未见 | 以原生 openui 运行时实现状态补丁与能力声明；协议字段以 Host 实际下发为准 |
 | DX-07 | #869 | 各窗口统一的右键菜单（文本剪切/复制/粘贴等） | C | 已有：MyGo 框架为文本输入默认提供剪切/复制/粘贴/全选（`third_party/mygo/ui/menu_test.go` 的 `TestTextInputContextMenu`），可选文本可经 `Menu.EditItems()` 并入（`textselection_test.go`） | 复核各页面可选文本是否都接了 `EditItems` |
@@ -113,9 +114,9 @@ B 的来源不同，获得方式也不同：
 
 ## 建议顺序
 
-1. **Captain 分阶段接入**（DX-23）：第一步验证 Wisle `dsh-whale` 在官方 rc.5 Host 上可加载并响应 `/dsh-bots/rpc`，结果回填本节；据此改写 Host 台账 `PRJ-*` 与「四项待接」的门槛。
-2. **本机可直接做的原生项**：DX-12、DX-13、DX-28 已完成（受控夹具）；下一批 DX-02、DX-04，随后视需要 DX-03。DX-09、DX-15、DX-10、DX-01 暂缓。
-3. **Captain 接入后再做**：DX-21、DX-22、DX-25、DX-26、DX-27；dsh-im/dsh-acp 按 B1 重新出包。
+1. **Captain 原生模块**（DX-23）：阶段 1 工作项（#438）、阶段 2 Host 薄桥（#439，`bot_items_*` 工具，身份由会话推导）、原生界面（右侧「大肥鱼」面板 + 侧栏「大肥鱼队友」）已实现，界面为 ui.Tester 级验证、实机窗口未验；阶段 3a 执行已实现（`bot_work_*` 工具、本机独立工作树、Host 工作者会话、无 shell 的白名单验证命令、结果回写条目、重启标记中断；仅测试替身 Host 验证），3b 执行的 owner 界面与操作已实现（工作者列表、执行详情、打开工作者会话、按 CAS 合并 --no-ff 并在允许时自动验收、丢弃、停止；变更暂以 diffstat 内联展示），3c SSH 载体与离线挂起已实现（远端工作树、按 dsh-remote 镜像格式登记的工作者会话、远端验证/合并/丢弃、传输类错误挂起与 30 分钟期限；镜像路由未在真实 Host 上验证），阶段 4 决策账本与轮末门禁已实现（needs_you 阻塞决策未呈现时经 agent/turn-stopping 拦截并 steer 回引导，按 (session,turn) 3 次/15 秒预算与冻结义务集；所有者答复/验收/取消/合并/丢弃与 worker 结算决策随动作同事务入账，bot 经 bot_decisions_read 只读；监听未在真实 Host 上端到端验证），下一步收窄工作者权限、群组编排；据此改写 Host 台账 `PRJ-*` 与「四项待接」的门槛。
+2. **本机可直接做的原生项**：DX-12、DX-13、DX-28、DX-02、DX-04（终端部分）已完成（受控夹具）；随后视需要 DX-03。DX-09、DX-15、DX-10、DX-01 暂缓。
+3. **随 Captain 模块推进**：DX-21、DX-22、DX-25、DX-26、DX-27 同样按“规则在 Go、Host 只留薄桥”实现；dsh-im、dsh-acp 的新能力也按模块融合评估，不以重新出包代替。
 4. **复核即可升级的**：DX-07、DX-08、DX-11、DX-14、DX-16、DX-18 对应的既有 ID，按既有台账规则补可重放证据。
 
 ## 附录：200 个 PR 分类全表
