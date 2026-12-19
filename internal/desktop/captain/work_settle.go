@@ -30,6 +30,7 @@ type ItemOutcome struct {
 // row and writes nothing — the winning settle carries its own outcome.
 // A missing item never blocks the settlement itself.
 func (s *Service) SettleWorkOutcome(dispatchID string, epoch int, expected []string, state string, receipt *Receipt, outcome *ItemOutcome) (*Execution, error) {
+	defer s.maybeCompact()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	x, ok := s.executions[dispatchID]
@@ -80,7 +81,7 @@ func (s *Service) SettleWorkOutcome(dispatchID string, epoch int, expected []str
 		s.storeDecisionLocked(*decisionRow)
 	}
 	s.executions[dispatchID] = &updated
-	s.version++
+	s.version.Add(1)
 	s.notifySubsLocked()
 	dup := updated
 	return &dup, nil

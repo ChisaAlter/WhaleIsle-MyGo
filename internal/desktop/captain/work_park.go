@@ -15,6 +15,7 @@ import (
 // resume keeps the original deadline, mirroring deliverResume's re-park).
 // A stale park is a no-op returning the current row.
 func (s *Service) ParkWork(dispatchID string, epoch int, expected []string, reason, step string) (*Execution, error) {
+	defer s.maybeCompact()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	x, ok := s.executions[dispatchID]
@@ -49,7 +50,7 @@ func (s *Service) ParkWork(dispatchID string, epoch int, expected []string, reas
 		return nil, err
 	}
 	s.executions[dispatchID] = &updated
-	s.version++
+	s.version.Add(1)
 	s.notifySubsLocked()
 	dup := updated
 	return &dup, nil
@@ -60,6 +61,7 @@ func (s *Service) ParkWork(dispatchID string, epoch int, expected []string, reas
 // fields clear; the deadline is forgotten with them because a settled or
 // re-parked row always writes fresh ones.
 func (s *Service) ResumeWork(dispatchID string, epoch int) (*Execution, bool, error) {
+	defer s.maybeCompact()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	x, ok := s.executions[dispatchID]
@@ -84,7 +86,7 @@ func (s *Service) ResumeWork(dispatchID string, epoch int) (*Execution, bool, er
 		return nil, false, err
 	}
 	s.executions[dispatchID] = &updated
-	s.version++
+	s.version.Add(1)
 	s.notifySubsLocked()
 	dup := updated
 	return &dup, true, nil

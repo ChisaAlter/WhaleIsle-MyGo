@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -50,13 +51,20 @@ type ImportMarker struct {
 // Service is the sole journal writer in a desktop profile. The application's
 // profile lock owns interprocess exclusion; mu serializes all callers.
 type Service struct {
-	mu         sync.Mutex
-	path       string
-	userData   string
-	now        func() time.Time
-	records    []json.RawMessage
-	disk       []byte
-	diskExists bool
+	mu              sync.Mutex
+	path            string
+	userData        string
+	now             func() time.Time
+	diskExists      bool
+	diskSize        int64
+	diskModTime     time.Time
+	diskInfo        os.FileInfo
+	diskEndsNewline bool
+	recordCount     int
+	unknownRecords  []json.RawMessage
+	commitSeq       uint64
+	needsCompact    atomic.Bool
+	compacting      atomic.Bool
 
 	items         map[string]*Item
 	itemOrder     []string
@@ -73,17 +81,19 @@ type Service struct {
 	meta          Meta
 	imports       map[string]ImportMarker
 
-	version uint64
+	version atomic.Uint64
 	active  bool
 	subs    map[chan struct{}]bool
+
+	// Optional unexported hooks for deterministic failure and scaling tests.
+	writeAppend func(f *os.File, payload []byte) error
+	syncFile    func(f *os.File) error
 }
 
 // Version is the service's mutation epoch, incremented by every committed
-// write. UI shells compare it cheaply to invalidate repaints.
+// write. UI shells compare it cheaply and lock-free to invalidate repaints.
 func (s *Service) Version() uint64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.version
+	return s.version.Load()
 }
 
 // Dir returns the native bots storage root under userData.
@@ -101,16 +111,17 @@ func Open(userData string) (*Service, error) {
 		return nil, fmt.Errorf("bots user data directory is required")
 	}
 	s := &Service{
-		path:         filepath.Join(Dir(userData), "bots-catalog.ndjson"),
-		userData:     userData,
-		now:          time.Now,
-		items:        map[string]*Item{},
-		sections:     map[string]*Section{},
-		routines:     map[string]*Routine{},
-		tasks:        map[string]*Task{},
-		imports:      map[string]ImportMarker{},
-		roomRuntimes: map[string]*RoomRuntime{},
-		roomPlans:    map[string]*RoomPlan{},
+		path:            filepath.Join(Dir(userData), "bots-catalog.ndjson"),
+		userData:        userData,
+		now:             time.Now,
+		diskEndsNewline: true,
+		items:           map[string]*Item{},
+		sections:        map[string]*Section{},
+		routines:        map[string]*Routine{},
+		tasks:           map[string]*Task{},
+		imports:         map[string]ImportMarker{},
+		roomRuntimes:    map[string]*RoomRuntime{},
+		roomPlans:       map[string]*RoomPlan{},
 	}
 	f, err := os.Open(s.path)
 	if os.IsNotExist(err) {
@@ -120,22 +131,34 @@ func Open(userData string) (*Service, error) {
 		return nil, err
 	}
 	defer f.Close()
-	s.diskExists = true
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
 	r := bufio.NewReader(f)
 	line := 0
+	var lastByte byte
+	var hasBytes bool
 	for {
 		raw, readErr := r.ReadBytes('\n')
-		s.disk = append(s.disk, raw...)
+		if len(raw) > 0 {
+			lastByte = raw[len(raw)-1]
+			hasBytes = true
+		}
 		line++
-		if len(bytes.TrimSpace(raw)) > 0 {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) > 0 {
 			var rec record
-			if err := json.Unmarshal(raw, &rec); err != nil {
+			if err := json.Unmarshal(trimmed, &rec); err != nil {
 				return nil, fmt.Errorf("bots journal line %d: %w; original file preserved", line, err)
 			}
 			if err := s.applyRecord(rec); err != nil {
 				return nil, fmt.Errorf("bots journal line %d: %w; original file preserved", line, err)
 			}
-			s.records = append(s.records, bytes.Clone(bytes.TrimSpace(raw)))
+			s.recordCount++
+			if !compactKnownTypes[rec.Type] {
+				s.unknownRecords = append(s.unknownRecords, bytes.Clone(trimmed))
+			}
 		}
 		if readErr == io.EOF {
 			break
@@ -143,6 +166,11 @@ func Open(userData string) (*Service, error) {
 		if readErr != nil {
 			return nil, readErr
 		}
+	}
+	s.recordDiskStateLocked(info)
+	s.diskEndsNewline = !hasBytes || lastByte == '\n'
+	if s.diskSize >= compactBytesThreshold || s.recordCount >= compactRecordsThreshold {
+		s.needsCompact.Store(true)
 	}
 	return s, nil
 }
@@ -270,69 +298,131 @@ func (s *Service) applyRecord(rec record) error {
 	return nil
 }
 
-// commit serializes the new records, writes the whole journal to a
-// same-directory temporary file, fsyncs, verifies the on-disk journal has not
-// changed since load/last commit, and atomically replaces it. Only then is the
-// journal log published; callers apply state mutations after commit returns
-// nil — the whole transaction lands before any publish.
+func (s *Service) recordDiskStateLocked(info os.FileInfo) {
+	s.diskExists = true
+	s.diskInfo = info
+	s.diskSize = info.Size()
+	s.diskModTime = info.ModTime()
+}
+
+func (s *Service) verifyDiskLocked() error {
+	curInfo, err := os.Stat(s.path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			if !s.diskExists {
+				return nil
+			}
+			return fmt.Errorf("bots journal changed on disk; reopen it before writing")
+		}
+		return err
+	}
+	if !s.diskExists {
+		return fmt.Errorf("bots journal changed on disk; reopen it before writing")
+	}
+	if s.diskInfo == nil || !os.SameFile(s.diskInfo, curInfo) ||
+		curInfo.Size() != s.diskSize ||
+		!curInfo.ModTime().Equal(s.diskModTime) {
+		return fmt.Errorf("bots journal changed on disk; reopen it before writing")
+	}
+	return nil
+}
+
+func (s *Service) rollbackAppendLocked(f *os.File) {
+	if !s.diskExists {
+		_ = f.Truncate(0)
+		_ = f.Sync()
+		_ = f.Close()
+		_ = os.Remove(s.path)
+		return
+	}
+	truncErr := f.Truncate(s.diskSize)
+	syncErr := f.Sync()
+	closeErr := f.Close()
+	if truncErr == nil && syncErr == nil && closeErr == nil {
+		if info, statErr := os.Stat(s.path); statErr == nil && info.Size() == s.diskSize {
+			s.diskInfo = info
+			s.diskModTime = info.ModTime()
+		}
+	}
+}
+
+// commit serializes only the new records into a contiguous NDJSON buffer,
+// verifies on-disk file metadata via os.Stat, appends once via O_APPEND, and
+// fsyncs before closing. On partial write or sync failure, the file is
+// truncated back to s.diskSize and synced so no half-line garbage remains.
+// Callers apply state mutations only after commit returns nil.
 func (s *Service) commit(records ...record) error {
 	if len(records) == 0 {
 		return nil
 	}
-	encoded := make([]json.RawMessage, len(records))
-	var next bytes.Buffer
-	for _, raw := range s.records {
-		next.Write(raw)
-		next.WriteByte('\n')
+	var payload bytes.Buffer
+	payload.Grow(len(records) * 256)
+	if s.diskExists && s.diskSize > 0 && !s.diskEndsNewline {
+		payload.WriteByte('\n')
 	}
 	for i := range records {
 		raw, err := json.Marshal(records[i])
 		if err != nil {
 			return err
 		}
-		encoded[i] = raw
-		next.Write(raw)
-		next.WriteByte('\n')
+		payload.Write(raw)
+		payload.WriteByte('\n')
 	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
+	if err := s.verifyDiskLocked(); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(s.path), ".bots-*.tmp")
+	if !s.diskExists {
+		if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+			return err
+		}
+	}
+	f, err := os.OpenFile(s.path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	if _, err := f.Write(next.Bytes()); err != nil {
-		_ = f.Close()
-		return err
+	buf := payload.Bytes()
+	if s.writeAppend != nil {
+		err = s.writeAppend(f, buf)
+	} else {
+		var n int
+		n, err = f.Write(buf)
+		if err == nil && n != len(buf) {
+			err = io.ErrShortWrite
+		}
 	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
+	if err == nil {
+		if s.syncFile != nil {
+			err = s.syncFile(f)
+		} else {
+			err = f.Sync()
+		}
+	}
+	if err != nil {
+		s.rollbackAppendLocked(f)
 		return err
 	}
 	if err := f.Close(); err != nil {
 		return err
 	}
-	current, err := os.ReadFile(s.path)
-	if err != nil && !os.IsNotExist(err) {
+	info, err := os.Stat(s.path)
+	if err != nil {
 		return err
 	}
-	if s.diskExists != (err == nil) || !bytes.Equal(s.disk, current) {
-		return fmt.Errorf("bots journal changed on disk; reopen it before writing")
+	s.recordDiskStateLocked(info)
+	s.diskEndsNewline = true
+	s.recordCount += len(records)
+	s.commitSeq++
+	if s.diskSize >= compactBytesThreshold || s.recordCount >= compactRecordsThreshold {
+		s.needsCompact.Store(true)
 	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		return err
-	}
-	s.disk, s.diskExists = next.Bytes(), true
-	s.records = append(s.records, encoded...)
 	return nil
 }
 
 // mutate runs fn under the service lock; fn stages entity changes on the
 // transaction and returns the records to commit. State is only published when
-// the commit succeeds.
+// the commit succeeds. Threshold compaction runs after releasing s.mu.
 func (s *Service) mutate(fn func(tx *tx) error) error {
+	defer s.maybeCompact()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := &tx{s: s, records: nil}
@@ -350,8 +440,7 @@ func (s *Service) mutate(fn func(tx *tx) error) error {
 			return fmt.Errorf("committed record failed replay: %w", err)
 		}
 	}
-	s.version++
-	s.maybeCompactLocked()
+	s.version.Add(1)
 	s.notifyLocked()
 	return nil
 }
