@@ -21,7 +21,9 @@ const (
 // WebViewWindowSite records one production call site that creates a MyGo window
 // configured with WindowOptions.URL, WindowOptions.Page, missing/nil Content,
 // opaque WindowOptions, indirect mygo.NewWindow references, or secondary
-// WebView2 entrypoints (desktopwebview.NewHost / previewprocess.CaptureExperimental).
+// WebView2 entrypoints (desktopwebview.NewHost / desktopwebview.newHost bypass /
+// previewprocess.CaptureExperimental / previewprocess.OpenExperimental /
+// previewprocess.StartInteractive / previewprocess.OpenUIWorkbench.Open).
 type WebViewWindowSite struct {
 	File          string
 	Line          int
@@ -143,7 +145,11 @@ func CheckWebViewWindowSites(repoRoot string) ([]WebViewWindowSite, error) {
 // internal/ (regardless of OS build tags) for direct calls, aliases, and
 // indirect references to secondary WebView2 entrypoints:
 //   - whaleisle/internal/desktop/webview.NewHost
+//   - whaleisle/internal/desktop/webview.newHost (outside NewHost)
 //   - whaleisle/internal/desktop/previewprocess.CaptureExperimental
+//   - whaleisle/internal/desktop/previewprocess.OpenExperimental
+//   - whaleisle/internal/desktop/previewprocess.StartInteractive
+//   - whaleisle/internal/desktop/previewprocess.OpenUIWorkbench.Open
 func CheckSecondaryWebViewEntrypoints(repoRoot string) ([]WebViewWindowSite, error) {
 	pkgFiles, pkgDirs, err := parseProductionPackages(repoRoot)
 	if err != nil {
@@ -969,10 +975,231 @@ func inspectNodeForCalls(
 }
 
 type secondaryTarget struct {
-	canonical string
-	pkgDir    string
-	symbol    string
-	matchExpr func(pf *webViewParsedFile, expr ast.Expr) (string, bool)
+	canonical             string
+	pkgDir                string
+	symbol                string
+	onlyInPkgDir          string
+	exemptFunc            string
+	matchExpr             func(pf *webViewParsedFile, expr ast.Expr, pkgReceivers, localReceivers map[string]bool) (string, bool)
+	collectPkgReceivers   func(files []*webViewParsedFile) map[string]bool
+	collectLocalReceivers func(pf *webViewParsedFile, fn *ast.FuncDecl, pkgReceivers map[string]bool) map[string]bool
+}
+
+func matchPreviewProcessFunc(symbol string) func(pf *webViewParsedFile, expr ast.Expr, pkgReceivers, localReceivers map[string]bool) (string, bool) {
+	return func(pf *webViewParsedFile, expr ast.Expr, _, _ map[string]bool) (string, bool) {
+		expr = unwrapParens(expr)
+		switch node := expr.(type) {
+		case *ast.SelectorExpr:
+			id, ok := node.X.(*ast.Ident)
+			if ok && pf.previewProcNames[id.Name] && node.Sel.Name == symbol {
+				return id.Name + "." + symbol, true
+			}
+		case *ast.Ident:
+			if (pf.previewProcDot || pf.pkgDir == "internal/desktop/previewprocess") && node.Name == symbol {
+				return symbol, true
+			}
+		}
+		return "", false
+	}
+}
+
+func isOpenUIWorkbenchType(pf *webViewParsedFile, expr ast.Expr) bool {
+	for {
+		expr = unwrapParens(expr)
+		star, ok := expr.(*ast.StarExpr)
+		if !ok {
+			break
+		}
+		expr = star.X
+	}
+	switch node := expr.(type) {
+	case *ast.SelectorExpr:
+		id, ok := node.X.(*ast.Ident)
+		return ok && pf.previewProcNames[id.Name] && node.Sel.Name == "OpenUIWorkbench"
+	case *ast.Ident:
+		return (pf.previewProcDot || pf.pkgDir == "internal/desktop/previewprocess") && node.Name == "OpenUIWorkbench"
+	}
+	return false
+}
+
+func isDefaultOpenUIWorkbenchExpr(pf *webViewParsedFile, expr ast.Expr) (string, bool) {
+	expr = unwrapParens(expr)
+	switch node := expr.(type) {
+	case *ast.SelectorExpr:
+		id, ok := node.X.(*ast.Ident)
+		if ok && pf.previewProcNames[id.Name] && node.Sel.Name == "DefaultOpenUIWorkbench" {
+			return id.Name + ".DefaultOpenUIWorkbench", true
+		}
+	case *ast.Ident:
+		if (pf.previewProcDot || pf.pkgDir == "internal/desktop/previewprocess") && node.Name == "DefaultOpenUIWorkbench" {
+			return "DefaultOpenUIWorkbench", true
+		}
+	}
+	return "", false
+}
+
+func isOpenUIWorkbenchValueExpr(pf *webViewParsedFile, expr ast.Expr, pkgVars, localVars map[string]bool) bool {
+	expr = unwrapParens(expr)
+	if _, ok := isDefaultOpenUIWorkbenchExpr(pf, expr); ok {
+		return true
+	}
+	switch node := expr.(type) {
+	case *ast.UnaryExpr:
+		if node.Op == token.AND {
+			return isOpenUIWorkbenchValueExpr(pf, node.X, pkgVars, localVars)
+		}
+	case *ast.CompositeLit:
+		return isOpenUIWorkbenchType(pf, node.Type)
+	case *ast.CallExpr:
+		if id, ok := unwrapParens(node.Fun).(*ast.Ident); ok && id.Name == "new" && len(node.Args) == 1 {
+			return isOpenUIWorkbenchType(pf, node.Args[0])
+		}
+	case *ast.Ident:
+		return pkgVars[node.Name] || localVars[node.Name]
+	}
+	return false
+}
+
+func collectOpenUIWorkbenchPkgVars(files []*webViewParsedFile) map[string]bool {
+	vars := map[string]bool{}
+	for changed := true; changed; {
+		changed = false
+		for _, pf := range files {
+			for _, decl := range pf.file.Decls {
+				gd, ok := decl.(*ast.GenDecl)
+				if !ok || gd.Tok != token.VAR {
+					continue
+				}
+				for _, spec := range gd.Specs {
+					vs, ok := spec.(*ast.ValueSpec)
+					if !ok {
+						continue
+					}
+					if vs.Type != nil && isOpenUIWorkbenchType(pf, vs.Type) {
+						for _, name := range vs.Names {
+							if name.Name != "_" && !vars[name.Name] {
+								vars[name.Name] = true
+								changed = true
+							}
+						}
+					}
+					for i, val := range vs.Values {
+						if i >= len(vs.Names) {
+							break
+						}
+						name := vs.Names[i].Name
+						if name == "_" || vars[name] {
+							continue
+						}
+						if isOpenUIWorkbenchValueExpr(pf, val, vars, nil) {
+							vars[name] = true
+							changed = true
+						}
+					}
+				}
+			}
+			for _, decl := range pf.file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Recv != nil || fn.Name.Name != "init" || fn.Body == nil {
+					continue
+				}
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					assign, ok := n.(*ast.AssignStmt)
+					if !ok || assign.Tok != token.ASSIGN {
+						return true
+					}
+					for i, rhs := range assign.Rhs {
+						if i >= len(assign.Lhs) {
+							break
+						}
+						lhsID, ok := assign.Lhs[i].(*ast.Ident)
+						if !ok || lhsID.Name == "_" || vars[lhsID.Name] {
+							continue
+						}
+						if isOpenUIWorkbenchValueExpr(pf, rhs, vars, nil) {
+							vars[lhsID.Name] = true
+							changed = true
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+	return vars
+}
+
+func collectOpenUIWorkbenchLocalVars(pf *webViewParsedFile, fn *ast.FuncDecl, pkgVars map[string]bool) map[string]bool {
+	localVars := map[string]bool{}
+	recordFieldList := func(fl *ast.FieldList) {
+		if fl == nil {
+			return
+		}
+		for _, field := range fl.List {
+			if !isOpenUIWorkbenchType(pf, field.Type) {
+				continue
+			}
+			for _, name := range field.Names {
+				if name.Name != "_" {
+					localVars[name.Name] = true
+				}
+			}
+		}
+	}
+	if fn != nil {
+		recordFieldList(fn.Recv)
+		if fn.Type != nil {
+			recordFieldList(fn.Type.Params)
+		}
+	}
+	if fn == nil || fn.Body == nil {
+		return localVars
+	}
+	for changed := true; changed; {
+		changed = false
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.AssignStmt:
+				for i, rhs := range node.Rhs {
+					if i >= len(node.Lhs) {
+						break
+					}
+					lhsID, ok := node.Lhs[i].(*ast.Ident)
+					if !ok || lhsID.Name == "_" || localVars[lhsID.Name] {
+						continue
+					}
+					if isOpenUIWorkbenchValueExpr(pf, rhs, pkgVars, localVars) {
+						localVars[lhsID.Name] = true
+						changed = true
+					}
+				}
+			case *ast.ValueSpec:
+				if node.Type != nil && isOpenUIWorkbenchType(pf, node.Type) {
+					for _, name := range node.Names {
+						if name.Name != "_" && !localVars[name.Name] {
+							localVars[name.Name] = true
+							changed = true
+						}
+					}
+				}
+				for i, rhs := range node.Values {
+					if i >= len(node.Names) {
+						break
+					}
+					name := node.Names[i].Name
+					if name == "_" || localVars[name] {
+						continue
+					}
+					if isOpenUIWorkbenchValueExpr(pf, rhs, pkgVars, localVars) {
+						localVars[name] = true
+						changed = true
+					}
+				}
+			}
+			return true
+		})
+	}
+	return localVars
 }
 
 var secondaryWebViewTargets = []secondaryTarget{
@@ -980,7 +1207,7 @@ var secondaryWebViewTargets = []secondaryTarget{
 		canonical: "desktopwebview.NewHost",
 		pkgDir:    "internal/desktop/webview",
 		symbol:    "NewHost",
-		matchExpr: func(pf *webViewParsedFile, expr ast.Expr) (string, bool) {
+		matchExpr: func(pf *webViewParsedFile, expr ast.Expr, _, _ map[string]bool) (string, bool) {
 			expr = unwrapParens(expr)
 			switch node := expr.(type) {
 			case *ast.SelectorExpr:
@@ -997,21 +1224,56 @@ var secondaryWebViewTargets = []secondaryTarget{
 		},
 	},
 	{
+		canonical:    "desktopwebview.newHost",
+		pkgDir:       "internal/desktop/webview",
+		symbol:       "newHost",
+		onlyInPkgDir: "internal/desktop/webview",
+		exemptFunc:   "NewHost",
+		matchExpr: func(pf *webViewParsedFile, expr ast.Expr, _, _ map[string]bool) (string, bool) {
+			expr = unwrapParens(expr)
+			if id, ok := expr.(*ast.Ident); ok && pf.pkgDir == "internal/desktop/webview" && id.Name == "newHost" {
+				return "newHost", true
+			}
+			return "", false
+		},
+	},
+	{
 		canonical: "previewprocess.CaptureExperimental",
 		pkgDir:    "internal/desktop/previewprocess",
 		symbol:    "CaptureExperimental",
-		matchExpr: func(pf *webViewParsedFile, expr ast.Expr) (string, bool) {
-			expr = unwrapParens(expr)
-			switch node := expr.(type) {
-			case *ast.SelectorExpr:
-				id, ok := node.X.(*ast.Ident)
-				if ok && pf.previewProcNames[id.Name] && node.Sel.Name == "CaptureExperimental" {
-					return id.Name + ".CaptureExperimental", true
-				}
-			case *ast.Ident:
-				if (pf.previewProcDot || pf.pkgDir == "internal/desktop/previewprocess") && node.Name == "CaptureExperimental" {
-					return "CaptureExperimental", true
-				}
+		matchExpr: matchPreviewProcessFunc("CaptureExperimental"),
+	},
+	{
+		canonical: "previewprocess.OpenExperimental",
+		pkgDir:    "internal/desktop/previewprocess",
+		symbol:    "OpenExperimental",
+		matchExpr: matchPreviewProcessFunc("OpenExperimental"),
+	},
+	{
+		canonical: "previewprocess.StartInteractive",
+		pkgDir:    "internal/desktop/previewprocess",
+		symbol:    "StartInteractive",
+		matchExpr: matchPreviewProcessFunc("StartInteractive"),
+	},
+	{
+		canonical:             "previewprocess.OpenUIWorkbench.Open",
+		pkgDir:                "internal/desktop/previewprocess",
+		symbol:                "OpenUIWorkbench.Open",
+		collectPkgReceivers:   collectOpenUIWorkbenchPkgVars,
+		collectLocalReceivers: collectOpenUIWorkbenchLocalVars,
+		matchExpr: func(pf *webViewParsedFile, expr ast.Expr, pkgReceivers, localReceivers map[string]bool) (string, bool) {
+			sel, ok := unwrapParens(expr).(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "Open" {
+				return "", false
+			}
+			if recv, ok := isDefaultOpenUIWorkbenchExpr(pf, sel.X); ok {
+				return recv + ".Open", true
+			}
+			if isOpenUIWorkbenchType(pf, sel.X) {
+				return "(*OpenUIWorkbench).Open", true
+			}
+			if id, ok := unwrapParens(sel.X).(*ast.Ident); ok && (pkgReceivers[id.Name] || localReceivers[id.Name]) {
+				return id.Name + ".Open", true
 			}
 			return "", false
 		},
@@ -1026,9 +1288,9 @@ func inspectPackageForSecondaryEntrypoints(files []*webViewParsedFile) []WebView
 	return sites
 }
 
-func isSecondaryAliasExpr(pf *webViewParsedFile, expr ast.Expr, target secondaryTarget, pkgAliases, localAliases map[string]bool) bool {
+func isSecondaryAliasExpr(pf *webViewParsedFile, expr ast.Expr, target secondaryTarget, pkgAliases, localAliases, pkgReceivers, localReceivers map[string]bool) bool {
 	expr = unwrapParens(expr)
-	if _, ok := target.matchExpr(pf, expr); ok {
+	if _, ok := target.matchExpr(pf, expr, pkgReceivers, localReceivers); ok {
 		return true
 	}
 	if id, ok := expr.(*ast.Ident); ok {
@@ -1037,9 +1299,9 @@ func isSecondaryAliasExpr(pf *webViewParsedFile, expr ast.Expr, target secondary
 	return false
 }
 
-func matchSecondaryCallee(pf *webViewParsedFile, expr ast.Expr, target secondaryTarget, pkgAliases, localAliases map[string]bool) (string, bool) {
+func matchSecondaryCallee(pf *webViewParsedFile, expr ast.Expr, target secondaryTarget, pkgAliases, localAliases, pkgReceivers, localReceivers map[string]bool) (string, bool) {
 	expr = unwrapParens(expr)
-	if callee, ok := target.matchExpr(pf, expr); ok {
+	if callee, ok := target.matchExpr(pf, expr, pkgReceivers, localReceivers); ok {
 		return callee, true
 	}
 	if id, ok := expr.(*ast.Ident); ok {
@@ -1051,6 +1313,17 @@ func matchSecondaryCallee(pf *webViewParsedFile, expr ast.Expr, target secondary
 }
 
 func inspectPackageForSecondaryTarget(files []*webViewParsedFile, target secondaryTarget) []WebViewWindowSite {
+	if target.onlyInPkgDir != "" {
+		if len(files) == 0 || files[0].pkgDir != target.onlyInPkgDir {
+			return nil
+		}
+	}
+
+	var pkgReceivers map[string]bool
+	if target.collectPkgReceivers != nil {
+		pkgReceivers = target.collectPkgReceivers(files)
+	}
+
 	// 1. Collect package-level aliases to fixpoint.
 	pkgAliases := map[string]bool{}
 	for changed := true; changed; {
@@ -1074,7 +1347,7 @@ func inspectPackageForSecondaryTarget(files []*webViewParsedFile, target seconda
 						if name == "_" || pkgAliases[name] {
 							continue
 						}
-						if isSecondaryAliasExpr(pf, val, target, pkgAliases, nil) {
+						if isSecondaryAliasExpr(pf, val, target, pkgAliases, nil, pkgReceivers, nil) {
 							pkgAliases[name] = true
 							changed = true
 						}
@@ -1085,6 +1358,10 @@ func inspectPackageForSecondaryTarget(files []*webViewParsedFile, target seconda
 				fn, ok := decl.(*ast.FuncDecl)
 				if !ok || fn.Recv != nil || fn.Name.Name != "init" || fn.Body == nil {
 					continue
+				}
+				var localReceivers map[string]bool
+				if target.collectLocalReceivers != nil {
+					localReceivers = target.collectLocalReceivers(pf, fn, pkgReceivers)
 				}
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
 					assign, ok := n.(*ast.AssignStmt)
@@ -1099,7 +1376,7 @@ func inspectPackageForSecondaryTarget(files []*webViewParsedFile, target seconda
 						if !ok || lhsID.Name == "_" || pkgAliases[lhsID.Name] {
 							continue
 						}
-						if isSecondaryAliasExpr(pf, rhs, target, pkgAliases, nil) {
+						if isSecondaryAliasExpr(pf, rhs, target, pkgAliases, nil, pkgReceivers, localReceivers) {
 							pkgAliases[lhsID.Name] = true
 							changed = true
 						}
@@ -1128,7 +1405,7 @@ func inspectPackageForSecondaryTarget(files []*webViewParsedFile, target seconda
 						if i < len(vs.Names) && vs.Names[i].Name != "_" {
 							enclosing = "var " + vs.Names[i].Name
 						}
-						sites = append(sites, inspectNodeForSecondaryTarget(pf, val, enclosing, target, pkgAliases, nil)...)
+						sites = append(sites, inspectNodeForSecondaryTarget(pf, val, enclosing, target, pkgAliases, nil, pkgReceivers, nil)...)
 					}
 				}
 			case *ast.FuncDecl:
@@ -1136,15 +1413,22 @@ func inspectPackageForSecondaryTarget(files []*webViewParsedFile, target seconda
 					continue
 				}
 				enclosing := formatFuncDeclName(node)
-				localAliases := collectLocalSecondaryAliases(pf, node.Body, target, pkgAliases)
-				sites = append(sites, inspectNodeForSecondaryTarget(pf, node.Body, enclosing, target, pkgAliases, localAliases)...)
+				if target.exemptFunc != "" && enclosing == target.exemptFunc {
+					continue
+				}
+				var localReceivers map[string]bool
+				if target.collectLocalReceivers != nil {
+					localReceivers = target.collectLocalReceivers(pf, node, pkgReceivers)
+				}
+				localAliases := collectLocalSecondaryAliases(pf, node.Body, target, pkgAliases, pkgReceivers, localReceivers)
+				sites = append(sites, inspectNodeForSecondaryTarget(pf, node.Body, enclosing, target, pkgAliases, localAliases, pkgReceivers, localReceivers)...)
 			}
 		}
 	}
 	return sites
 }
 
-func collectLocalSecondaryAliases(pf *webViewParsedFile, body *ast.BlockStmt, target secondaryTarget, pkgAliases map[string]bool) map[string]bool {
+func collectLocalSecondaryAliases(pf *webViewParsedFile, body *ast.BlockStmt, target secondaryTarget, pkgAliases, pkgReceivers, localReceivers map[string]bool) map[string]bool {
 	localAliases := map[string]bool{}
 	for changed := true; changed; {
 		changed = false
@@ -1159,7 +1443,7 @@ func collectLocalSecondaryAliases(pf *webViewParsedFile, body *ast.BlockStmt, ta
 					if !ok || lhsID.Name == "_" || localAliases[lhsID.Name] {
 						continue
 					}
-					if isSecondaryAliasExpr(pf, rhs, target, pkgAliases, localAliases) {
+					if isSecondaryAliasExpr(pf, rhs, target, pkgAliases, localAliases, pkgReceivers, localReceivers) {
 						localAliases[lhsID.Name] = true
 						changed = true
 					}
@@ -1173,7 +1457,7 @@ func collectLocalSecondaryAliases(pf *webViewParsedFile, body *ast.BlockStmt, ta
 					if name == "_" || localAliases[name] {
 						continue
 					}
-					if isSecondaryAliasExpr(pf, rhs, target, pkgAliases, localAliases) {
+					if isSecondaryAliasExpr(pf, rhs, target, pkgAliases, localAliases, pkgReceivers, localReceivers) {
 						localAliases[name] = true
 						changed = true
 					}
@@ -1192,6 +1476,8 @@ func inspectNodeForSecondaryTarget(
 	target secondaryTarget,
 	pkgAliases map[string]bool,
 	localAliases map[string]bool,
+	pkgReceivers map[string]bool,
+	localReceivers map[string]bool,
 ) []WebViewWindowSite {
 	var sites []WebViewWindowSite
 	allowedExprs := map[ast.Node]bool{}
@@ -1208,19 +1494,19 @@ func inspectNodeForSecondaryTarget(
 	ast.Inspect(node, func(n ast.Node) bool {
 		switch stmt := n.(type) {
 		case *ast.CallExpr:
-			if _, matched := matchSecondaryCallee(pf, stmt.Fun, target, pkgAliases, localAliases); matched {
+			if _, matched := matchSecondaryCallee(pf, stmt.Fun, target, pkgAliases, localAliases, pkgReceivers, localReceivers); matched {
 				markAllowed(stmt.Fun)
 			}
 		case *ast.ValueSpec:
 			for i, rhs := range stmt.Values {
-				if i < len(stmt.Names) && stmt.Names[i].Name != "_" && isSecondaryAliasExpr(pf, rhs, target, pkgAliases, localAliases) {
+				if i < len(stmt.Names) && stmt.Names[i].Name != "_" && isSecondaryAliasExpr(pf, rhs, target, pkgAliases, localAliases, pkgReceivers, localReceivers) {
 					markAllowed(rhs)
 				}
 			}
 		case *ast.AssignStmt:
 			for i, rhs := range stmt.Rhs {
 				if i < len(stmt.Lhs) {
-					if lhsID, ok := stmt.Lhs[i].(*ast.Ident); ok && lhsID.Name != "_" && isSecondaryAliasExpr(pf, rhs, target, pkgAliases, localAliases) {
+					if lhsID, ok := stmt.Lhs[i].(*ast.Ident); ok && lhsID.Name != "_" && isSecondaryAliasExpr(pf, rhs, target, pkgAliases, localAliases, pkgReceivers, localReceivers) {
 						markAllowed(rhs)
 					}
 				}
@@ -1229,7 +1515,7 @@ func inspectNodeForSecondaryTarget(
 		return true
 	})
 
-	if rootExpr, ok := node.(ast.Expr); ok && strings.HasPrefix(enclosing, "var ") && isSecondaryAliasExpr(pf, rootExpr, target, pkgAliases, localAliases) {
+	if rootExpr, ok := node.(ast.Expr); ok && strings.HasPrefix(enclosing, "var ") && isSecondaryAliasExpr(pf, rootExpr, target, pkgAliases, localAliases, pkgReceivers, localReceivers) {
 		markAllowed(rootExpr)
 	}
 
@@ -1240,7 +1526,7 @@ func inspectNodeForSecondaryTarget(
 		}
 		switch cur := n.(type) {
 		case *ast.CallExpr:
-			if callee, matched := matchSecondaryCallee(pf, cur.Fun, target, pkgAliases, localAliases); matched {
+			if callee, matched := matchSecondaryCallee(pf, cur.Fun, target, pkgAliases, localAliases, pkgReceivers, localReceivers); matched {
 				sites = append(sites, WebViewWindowSite{
 					File:          pf.rel,
 					Line:          pf.fset.Position(cur.Pos()).Line,
@@ -1255,7 +1541,7 @@ func inspectNodeForSecondaryTarget(
 			}
 		case *ast.SelectorExpr:
 			if !allowedExprs[cur] {
-				if callee, matched := matchSecondaryCallee(pf, cur, target, pkgAliases, localAliases); matched {
+				if callee, matched := matchSecondaryCallee(pf, cur, target, pkgAliases, localAliases, pkgReceivers, localReceivers); matched {
 					sites = append(sites, WebViewWindowSite{
 						File:          pf.rel,
 						Line:          pf.fset.Position(cur.Pos()).Line,
@@ -1270,7 +1556,7 @@ func inspectNodeForSecondaryTarget(
 			return
 		case *ast.Ident:
 			if !allowedExprs[cur] {
-				if callee, matched := matchSecondaryCallee(pf, cur, target, pkgAliases, localAliases); matched {
+				if callee, matched := matchSecondaryCallee(pf, cur, target, pkgAliases, localAliases, pkgReceivers, localReceivers); matched {
 					sites = append(sites, WebViewWindowSite{
 						File:          pf.rel,
 						Line:          pf.fset.Position(cur.Pos()).Line,

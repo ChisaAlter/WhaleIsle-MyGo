@@ -221,10 +221,13 @@ func (b *Controller) stopFloatingDocument() {
 		}
 	}
 	b.floatingDocument = nil
-	f.close()
+	f.closeWith(b.closeHost)
 	b.update()
 }
 func (f *floatingDocumentWindow) close() {
+	f.closeWith(nil)
+}
+func (f *floatingDocumentWindow) closeWith(closeHost func(*desktop.Host) error) {
 	if f.closed {
 		return
 	}
@@ -233,7 +236,11 @@ func (f *floatingDocumentWindow) close() {
 		close(f.done)
 	}
 	if f.host != nil {
-		_ = f.host.Close()
+		if closeHost != nil {
+			_ = closeHost(f.host)
+		} else {
+			_ = f.host.Close()
+		}
 	}
 	if f.win != nil && !f.win.IsDestroyed() {
 		f.win.Destroy()

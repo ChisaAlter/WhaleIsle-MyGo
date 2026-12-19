@@ -42,7 +42,6 @@ func (b *Controller) openPictureInPicture(t *Tab) {
 	w := mygo.NewWindow(mygo.WindowOptions{
 		Title: browserChromeLabel("Browser · 画中画", "Browser · Picture-in-picture"), Width: 480, Height: 320, MinWidth: 240, MinHeight: 180,
 		Parent: b.parent, AlwaysOnTop: true, SkipTaskbar: true, DisableMaximize: true, DisableFullScreen: true,
-		Page: mygo.PageOptions{DevTools: mygo.DevToolsDisabled},
 		Content: ui.View(func(c *ui.Context) {
 			fonttheme.ApplyInterface(c)
 			ui.Column(c).Fill().MinHeight(0).Padding(design.Sp(2)).Gap(design.Sp(1.5)).Children(func() {

@@ -84,23 +84,6 @@ func SaveBrowserScreenshot(ctx context.Context, data []byte) (string, error) {
 	return path, nil
 }
 
-// ReclaimTimer schedules a single delayed hidden-host reclamation callback.
-type ReclaimTimer struct {
-	timer *time.Timer
-}
-
-// ScheduleReclaim arms a one-shot timer to run fn after ttl.
-func ScheduleReclaim(ttl time.Duration, fn func()) *ReclaimTimer {
-	return &ReclaimTimer{timer: time.AfterFunc(ttl, fn)}
-}
-
-// Stop cancels the pending reclamation callback if it has not fired yet.
-func (r *ReclaimTimer) Stop() {
-	if r != nil && r.timer != nil {
-		r.timer.Stop()
-	}
-}
-
 // StartPickElement runs Host.PickElement off the UI thread and invokes onDone
 // with the resulting markdown and error.
 func (h *Host) StartPickElement(ctx context.Context, onDone func(PickedElement, error)) {
