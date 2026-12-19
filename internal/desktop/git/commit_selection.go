@@ -45,7 +45,8 @@ func selectedCommand(ctx context.Context, root, index string, args ...string) ([
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	cmd := gitCommand(ctx, "git", args...)
+	cmd, cleanup := prepareGitCommand(ctx, root, "git", args...)
+	defer cleanup()
 	cmd.Dir = root
 	for _, e := range gitChildEnv() {
 		key := strings.SplitN(e, "=", 2)[0]

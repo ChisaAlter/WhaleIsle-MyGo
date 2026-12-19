@@ -31,12 +31,12 @@ func isGitExecutable(name string) bool {
 // gitCommand is the single place a git child is constructed: every git call
 // must carry the shared pipe grace, or a descendant that inherited the output
 // pipe keeps CombinedOutput blocked long after the deadline killed the child.
-// It also disables core.fsmonitor for every git invocation so inspecting
+// It also injects baseline security overrides so inspecting or operating on
 // untrusted repositories cannot silently execute external commands.
 func gitCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
 	if isGitExecutable(name) {
-		prefixed := make([]string, 0, len(args)+2)
-		prefixed = append(prefixed, "-c", "core.fsmonitor=false")
+		prefixed := make([]string, 0, len(gitBaselineConfigArgs)+len(args))
+		prefixed = append(prefixed, gitBaselineConfigArgs...)
 		prefixed = append(prefixed, args...)
 		args = prefixed
 	}
@@ -60,7 +60,8 @@ func combinedExecRunner(ctx context.Context, dir, name string, args ...string) (
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	cmd := gitCommand(ctx, name, args...)
+	cmd, cleanup := prepareGitCommand(ctx, dir, name, args...)
+	defer cleanup()
 	cmd.Dir = dir
 	cmd.Env = gitChildEnv()
 	return observedCombinedOutput(ctx, cmd)
@@ -70,7 +71,8 @@ func combinedReadExecRunner(ctx context.Context, dir, name string, args ...strin
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	cmd := gitCommand(ctx, name, args...)
+	cmd, cleanup := prepareGitCommand(ctx, dir, name, args...)
+	defer cleanup()
 	cmd.Dir = dir
 	cmd.Env = append(gitChildEnv(), "GIT_OPTIONAL_LOCKS=0")
 	return observedCombinedOutput(ctx, cmd)
@@ -83,7 +85,8 @@ func stdoutReadExecRunner(ctx context.Context, dir, name string, args ...string)
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	cmd := gitCommand(ctx, name, args...)
+	cmd, cleanup := prepareGitCommand(ctx, dir, name, args...)
+	defer cleanup()
 	cmd.Dir = dir
 	cmd.Env = append(gitChildEnv(), "GIT_OPTIONAL_LOCKS=0")
 	var stdout, stderr bytes.Buffer
@@ -240,7 +243,8 @@ func combinedDiffRunner(ctx context.Context, dir, name string, args ...string) (
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	cmd := gitCommand(ctx, name, args...)
+	cmd, cleanup := prepareGitCommand(ctx, dir, name, args...)
+	defer cleanup()
 	cmd.Dir = dir
 	cmd.Env = append(gitChildEnv(), "GIT_OPTIONAL_LOCKS=0")
 	out, err := cmd.CombinedOutput()

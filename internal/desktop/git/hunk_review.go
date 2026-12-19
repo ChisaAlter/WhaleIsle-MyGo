@@ -263,7 +263,8 @@ func PrepareHunkDiscard(ctx context.Context, root, path, displayed string, ordin
 		return HunkReview{}, err
 	}
 	defer os.RemoveAll(hooks)
-	checkCmd := gitCommand(ctx, "git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath="+hooks, "apply", "--check", "--reverse", "--whitespace=nowarn", "-")
+	checkCmd, cleanup := prepareGitCommand(ctx, target.repo, "git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath="+hooks, "apply", "--check", "--reverse", "--whitespace=nowarn", "-")
+	defer cleanup()
 	checkCmd.Dir = target.repo
 	checkCmd.Env = append(gitChildEnv(), "GIT_OPTIONAL_LOCKS=0")
 	checkCmd.Stdin = strings.NewReader(patch)
@@ -451,7 +452,8 @@ func ApplyReviewedHunk(ctx context.Context, review HunkReview) error {
 	if review.staged {
 		args = append(args, "--reverse")
 	}
-	cmd := gitCommand(ctx, "git", append(args, "-")...)
+	cmd, cleanup := prepareGitCommand(ctx, target.repo, "git", append(args, "-")...)
+	defer cleanup()
 	cmd.Dir = target.repo
 	cmd.Env = append(gitChildEnv(), "GIT_INDEX_FILE="+scratch.Name(), "GIT_OPTIONAL_LOCKS=0")
 	cmd.Stdin = strings.NewReader(review.patch)
@@ -536,7 +538,8 @@ func DiscardReviewedHunk(ctx context.Context, review HunkReview) error {
 	if err := os.WriteFile(scratchFile, originalFile, fileMode.Perm()); err != nil {
 		return err
 	}
-	cmd := gitCommand(ctx, "git", "-c", "core.fsmonitor=false", "-c", "core.autocrlf=false", "-c", "core.hooksPath="+hooks, "apply", "--reverse", "--whitespace=nowarn", "-")
+	cmd, cleanup := prepareGitCommand(ctx, target.repo, "git", "-c", "core.fsmonitor=false", "-c", "core.autocrlf=false", "-c", "core.hooksPath="+hooks, "apply", "--reverse", "--whitespace=nowarn", "-")
+	defer cleanup()
 	cmd.Dir = scratchDir
 	cmd.Env = append(gitChildEnv(), "GIT_OPTIONAL_LOCKS=0")
 	cmd.Stdin = strings.NewReader(review.patch)
