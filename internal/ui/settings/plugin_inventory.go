@@ -22,6 +22,95 @@ type PluginInventoryAccess struct {
 	OnQuery, OnSelectPreset, OnToggleRow func(string)
 }
 
+func pluginInventoryTargetName(r plugininventory.DisplayRow) string {
+	name := strings.TrimSpace(strings.TrimPrefix(r.EntryID, "include:"))
+	if name == "" {
+		name = strings.TrimSpace(r.Module)
+	}
+	if name == "" {
+		title, _ := pluginInventoryCopy(r)
+		name = strings.TrimSpace(title)
+	}
+	return name
+}
+
+func appendPluginInventorySearchEntries(entries []searchEntry, inv *PluginInventoryAccess, seen map[string]bool) []searchEntry {
+	if inv == nil {
+		return entries
+	}
+	addInventoryRow := func(r plugininventory.DisplayRow, presetID string, isGlobal bool) {
+		title, desc := pluginInventoryCopy(r)
+		name := pluginInventoryTargetName(r)
+		if title == "" {
+			title = name
+		}
+		if name == "" {
+			return
+		}
+		dedupName := strings.ToLower(name)
+		dedupTitle := strings.ToLower(strings.TrimSpace(title))
+		if seen[dedupName] || (dedupTitle != "" && seen[dedupTitle]) {
+			return
+		}
+		seen[dedupName] = true
+		if dedupTitle != "" {
+			seen[dedupTitle] = true
+		}
+		parts := make([]string, 0, 3)
+		if status := inventoryRowState(r); status != "" {
+			parts = append(parts, status)
+		}
+		if name != title {
+			parts = append(parts, name)
+		}
+		if desc != "" {
+			parts = append(parts, desc)
+		}
+		entries = append(entries, searchEntry{
+			section: SectionPlugins,
+			title:   title,
+			detail:  strings.Join(parts, " · "),
+			target:  "builtin-plugin/" + name,
+			prepare: func() {
+				if strings.TrimSpace(inv.Snapshot.Query) != "" && inv.OnQuery != nil {
+					inv.OnQuery("")
+				}
+				if isGlobal && !inv.Snapshot.GlobalOpen && inv.OnToggleGlobal != nil {
+					inv.OnToggleGlobal()
+				}
+				if !isGlobal && presetID != "" && inv.Snapshot.SelectedID != presetID && inv.OnSelectPreset != nil {
+					inv.OnSelectPreset(presetID)
+				}
+			},
+		})
+	}
+	baseSnap := inv.Snapshot
+	baseSnap.Query = ""
+	view := baseSnap.View(i18n.Locale())
+	for _, r := range view.Global {
+		addInventoryRow(r, "", true)
+	}
+	for _, p := range view.Presets {
+		for _, r := range p.Rows {
+			addInventoryRow(r, p.ID, false)
+		}
+	}
+	for _, p := range baseSnap.Presets {
+		if p.ID == view.SelectedID {
+			continue
+		}
+		ps := baseSnap
+		ps.SelectedID = p.ID
+		pv := ps.View(i18n.Locale())
+		for _, dp := range pv.Presets {
+			for _, r := range dp.Rows {
+				addInventoryRow(r, dp.ID, false)
+			}
+		}
+	}
+	return entries
+}
+
 func inventoryEnablement(value string) string {
 	switch value {
 	case "enabled":
@@ -385,6 +474,7 @@ func pluginInventoryCard(c *ui.Context, a *PluginInventoryAccess, r plugininvent
 	if !open && hasExpanded {
 		card.AlignSelf(ui.Start)
 	}
+	settingsSearchTarget(c, "builtin-plugin/"+pluginInventoryTargetName(r), title, card)
 	card.Children(func() {
 		button := ui.ButtonBase(c.Key("inventory-toggle-"+r.Key)).Label(title).Description(inventoryRowState(r)+"; "+inventoryPhase(r.Phase)).Role(ui.RoleDisclosure).Expanded(open).FillWidth().MinWidth(0).AlignItems(ui.Stretch).Padding(design.Sp(3), design.Sp(3.5)).Cursor(ui.CursorPointer)
 		if uniformHeight {

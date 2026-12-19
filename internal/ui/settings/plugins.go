@@ -200,6 +200,7 @@ func builtinPluginGrid(c *ui.Context, a *PluginsAccess, fg, muted ui.Color) {
 			}
 			card := chrome.FrostSurface(ui.Column(c.Key("builtin-plugin/"+plugin.Name)).MinWidth(0).Height(60).Gap(design.Sp(0.5)).Padding(design.Sp(3), design.Sp(4)),
 				fonttheme.Default().ActiveFor(c, c.Theme().Dark), c.Theme().Dark, c.Theme().Surface, 12).Border(.5, muted.Alpha(.2)).Justify(ui.Center)
+			settingsSearchTarget(c, "builtin-plugin/"+plugin.Name, plugin.Name, card)
 			card.Children(func() {
 				ui.Text(c, plugin.Name).FillWidth().FontSize(fonttheme.InterfaceSize(14)).FontWeight(design.WeightMedium).TextColor(fg).SingleLine().Ellipsis("…")
 				if detail != "" {

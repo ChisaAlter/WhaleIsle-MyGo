@@ -12,6 +12,28 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type settingsSearch struct {
+	Query       string
+	Highlight   int
+	LastQuery   string
+	ScrollToHit bool
+	Composing   bool
+	InputHandle ui.Handle
+}
+
+func settingsSearchState(c *ui.Context) *settingsSearch {
+	return ui.Local(c.Root(), "settings-search-state", func() settingsSearch { return settingsSearch{} })
+}
+
+func resetSettingsSearchState(c *ui.Context) {
+	s := settingsSearchState(c)
+	s.Query = ""
+	s.Highlight = 0
+	s.LastQuery = ""
+	s.ScrollToHit = false
+	s.Composing = false
+}
+
 type settingsSearchJump struct {
 	Section, Active, BaseActive SectionID
 	Target                      string
@@ -23,6 +45,7 @@ type settingsSearchJump struct {
 	HighlightedKey              string
 	HighlightedTitle            string
 	HitFill                     ui.Color
+	FocusHandle                 ui.Handle
 }
 
 func settingsSearchJumpState(c *ui.Context) *settingsSearchJump {
@@ -125,8 +148,12 @@ func settingsSearchTarget(c *ui.Context, key, title string, row ui.Element) {
 	if !jumpMatch && !filterMatch {
 		return
 	}
+	if jumpMatch {
+		row.Focusable().Bind(&jump.FocusHandle)
+	}
 	if jumpMatch && jump.Pending {
 		row.ScrollIntoView()
+		jump.FocusHandle.RequestFocus(c)
 		jump.Pending = false
 		jump.HighlightUntil = c.Now().Add(settingsHitDuration)
 	}

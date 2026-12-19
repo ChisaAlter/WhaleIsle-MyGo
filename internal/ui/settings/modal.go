@@ -1,6 +1,8 @@
 package settings
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/ui/chrome"
@@ -9,9 +11,12 @@ import (
 	"whaleisle/internal/ui/theme"
 )
 
-// ModalView keeps the workspace tree mounted. DialogBase owns input isolation,
-// Tab focus containment and restoring the invoking control when dismissed.
-// All dismissal paths use the existing OnClose, including its draft policy.
+// ModalView keeps the workspace tree mounted. DialogBaseWithOptions owns input
+// isolation, Tab focus containment and restoring the invoking control when
+// dismissed. All dismissal paths use the existing OnClose, including its draft
+// policy. When a search query is active, Escape first clears the search and
+// returns to the current section; pressing Escape again with an empty query
+// closes the settings modal.
 //
 // The panel is coss's dialog popup at settings size: popover surface, 1 DIP
 // border, the 2xl radius, shadow-lg/5 over a black/32 backdrop, fading and
@@ -28,9 +33,20 @@ func ModalView(c *ui.Context, m Model) {
 	bar := c.TitleBar()
 	topInset, bottomInset, sideInset := settingsModalInsets(vw, vh, bar)
 	w, h := settingsModalSizeFor(vw, vh, bar)
-	ui.DialogBase(c.Key("settings-modal"), &open, func(backdrop, panel ui.Element) {
+	search := settingsSearchState(c)
+	searching := strings.TrimSpace(search.Query) != ""
+	shortcutRecording := m.Desktop != nil && m.Desktop.Shortcuts != nil && (m.Desktop.Shortcuts.Recording != "" || m.Desktop.Shortcuts.ReferenceOpen)
+	ui.DialogBaseWithOptions(c.Key("settings-modal"), &open, ui.DialogOptions{DismissDisabled: searching}, func(backdrop, panel ui.Element) {
 		chrome.NoteBackdropOverlayActive()
 		ui.ShortcutModalScope(panel, "settings")
+		if !shortcutRecording && !search.Composing && (panel.OverlayShortcut(ui.Super, ui.KeyF) || panel.OverlayShortcut(ui.Ctrl, ui.KeyF)) {
+			search.InputHandle.RequestFocus(c)
+		}
+		if searching && panel.OverlayShortcut(0, ui.KeyEscape) {
+			resetSettingsSearchState(c)
+			*settingsSearchJumpState(c) = settingsSearchJump{}
+			searching = false
+		}
 		if topInset > design.Sp(4) {
 			backdrop.Padding(topInset, sideInset, bottomInset, sideInset)
 		}
@@ -75,6 +91,8 @@ func ModalView(c *ui.Context, m Model) {
 		})
 	})
 	if !open && m.OnClose != nil {
+		resetSettingsSearchState(c)
+		*settingsSearchJumpState(c) = settingsSearchJump{}
 		ClearPreferenceErrorNotices(c)
 		m.OnClose()
 	}

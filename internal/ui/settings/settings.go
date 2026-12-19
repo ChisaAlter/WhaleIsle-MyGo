@@ -4,6 +4,7 @@ package settings
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -161,7 +162,8 @@ func View(c *ui.Context, m Model) {
 		*paneHint = innerW
 	}
 	defer func() { *paneHint = prevPaneW }()
-	query := ui.Local(root, "settings-search", func() string { return "" })
+	search := settingsSearchState(c)
+	query := &search.Query
 	searching := strings.TrimSpace(*query) != ""
 	root.Children(func() {
 		nsList(c, m, snap, fg, muted, border, query)
@@ -183,6 +185,9 @@ func View(c *ui.Context, m Model) {
 				})
 			}
 			formPane(c, m, snap, fg, muted, border, ui.Transparent, query)
+			if searching {
+				settingsSearchFooter(c, t)
+			}
 		})
 	})
 }
@@ -215,6 +220,7 @@ func headerWithTitle(c *ui.Context, m Model, title string) {
 		if m.OnClose != nil {
 			close := coss.Button(c, "", coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonIconSM, Icon: coss.IconX, Label: i18n.T(i18n.KeySettingsBack)})
 			if close.Clicked() {
+				resetSettingsSearchState(c)
 				*settingsSearchJumpState(c) = settingsSearchJump{}
 				m.OnClose()
 			}
@@ -308,6 +314,39 @@ func effectiveActiveSection(c *ui.Context, m Model, snap settings.ViewState) Sec
 	return base
 }
 
+type settingsRailFocus struct {
+	handles      map[SectionID]*ui.Handle
+	scrollTarget SectionID
+}
+
+func (f *settingsRailFocus) handle(id SectionID) *ui.Handle {
+	if f.handles == nil {
+		f.handles = map[SectionID]*ui.Handle{}
+	}
+	h := f.handles[id]
+	if h == nil {
+		h = &ui.Handle{}
+		f.handles[id] = h
+	}
+	return h
+}
+
+func settingsSearchFooter(c *ui.Context, t *design.Tokens) {
+	ui.Row(c.Key("settings-search-footer")).FillWidth().Shrink(0).
+		Padding(design.Sp(2.5), design.Sp(6)).AlignItems(ui.Center).
+		BorderWidth(design.BorderWidth/2, 0, 0, 0).BorderColor(settingsGlassDivider(t)).
+		Label(i18n.T(i18n.KeySettingsNavSearchFooter)).Children(func() {
+		kText(c, i18n.T(i18n.KeySettingsNavSearchFooter), design.TextXS, design.WeightMedium, t.MutedForeground).SingleLine()
+	})
+}
+
+func settingsSearchShortcutBadgeText() string {
+	if runtime.GOOS == "darwin" {
+		return "⌘F"
+	}
+	return "Ctrl+F"
+}
+
 // nsList is the settings rail as coss's Sidebar: the sidebar surface and
 // border, a title, the search field, then labelled groups of menu buttons
 // (32 DIPs, rounded-lg). The scroll container spans the rail's full inner width
@@ -321,8 +360,6 @@ func nsList(c *ui.Context, m Model, snap settings.ViewState, fg, muted, border u
 	// The search hit pulse fills with the same sidebar-accent wash.
 	settingsSearchJumpState(c).HitFill = t.SidebarAccent
 	glassActive := settingsGlassActive(t)
-	key := newMemoKey(m.rev()).u(design.Revision()).u(theme.Revision()).s(string(active), i18n.Locale()).b(searching, glassActive, t.IsDark())
-	navigationMemoKey(key, m, snap)
 	railBg := t.Sidebar
 	if glassActive {
 		railBg = settingsRailGlassFill(t.IsDark())
@@ -330,6 +367,11 @@ func nsList(c *ui.Context, m Model, snap settings.ViewState, fg, muted, border u
 	rail := ui.Column(c).Key("settings-rail").Width(design.Sp(52)).Shrink(0).MinHeight(0).Padding(design.Sp(4), 0, 0, 0).Gap(design.Sp(3)).
 		Background(railBg).BorderWidth(0, design.BorderWidth/2, 0, 0).BorderColor(settingsGlassDivider(t)).
 		Label(providerCopy("设置导航", "Settings navigation"))
+	railFocus := ui.Local(rail, "rail-focus-handles", func() settingsRailFocus {
+		return settingsRailFocus{handles: map[SectionID]*ui.Handle{}}
+	})
+	key := newMemoKey(m.rev()).u(design.Revision()).u(theme.Revision()).s(string(active), i18n.Locale(), string(railFocus.scrollTarget)).b(searching, glassActive, t.IsDark())
+	navigationMemoKey(key, m, snap)
 	rail.Children(func() {
 		kText(c, i18n.T(i18n.KeySettingsTitle), design.TextBase, design.WeightSemibold, t.SidebarAccentForeground).PaddingX(design.Sp(4)).Role(ui.RoleHeading)
 		settingsRailSearch(c, m, snap, query, fg, muted, border)
@@ -340,6 +382,11 @@ func nsList(c *ui.Context, m Model, snap settings.ViewState, fg, muted, border u
 		ui.Scroll(c.Key("settings-rail-scroll")).FillWidth().Grow(1).MinHeight(0).Padding(0, design.Sp(4), 0, design.Sp(2)).Children(func() {
 			ui.Column(c.Key("settings-rail-groups")).FillWidth().MinWidth(0).Memo(key.sum()).Children(func() {
 				groups := navigationGroups(m, snap)
+				flat := make([]navigationEntry, 0, 16)
+				for _, group := range groups {
+					flat = append(flat, group.entries...)
+				}
+				flatIndex := 0
 				for _, group := range groups {
 					ui.Column(c.Key("settings-group-"+group.label)).FillWidth().MinWidth(0).Gap(design.Sp(1)).Padding(0, 0, design.Sp(2), 0).Children(func() {
 						ui.Row(c).FillWidth().Height(design.Sp(8)).Shrink(0).PaddingX(design.Sp(2)).AlignItems(ui.Center).Children(func() {
@@ -347,7 +394,8 @@ func nsList(c *ui.Context, m Model, snap settings.ViewState, fg, muted, border u
 						})
 						for _, entry := range group.entries {
 							// The rail keeps no selection while the search lists results.
-							railButton(c, m, entry, entry.id == active && !searching, query)
+							railButtonNav(c, m, entry, entry.id == active && !searching, query, railFocus, flat, flatIndex)
+							flatIndex++
 						}
 					})
 				}
@@ -362,10 +410,21 @@ func nsList(c *ui.Context, m Model, snap settings.ViewState, fg, muted, border u
 // active section. Font weight stays constant across states so text width
 // never shifts on hover or selection.
 func railButton(c *ui.Context, m Model, entry navigationEntry, selected bool, query *string) {
+	railButtonNav(c, m, entry, selected, query, nil, nil, 0)
+}
+
+func railButtonNav(c *ui.Context, m Model, entry navigationEntry, selected bool, query *string, railFocus *settingsRailFocus, flat []navigationEntry, index int) {
 	t := tk(c)
 	label := navigationLabel(m, entry.id)
 	button := ui.ButtonBase(c.Key(string(entry.id))).Label(label).FillWidth().Height(design.Sp(8)).Shrink(0).
 		Radius(design.RadiusLG).BorderWidth(0).Padding(0, design.Sp(2)).Gap(design.Sp(2)).AlignItems(ui.Center).FocusRing(false).Cursor(ui.CursorPointer)
+	if railFocus != nil {
+		button.Bind(railFocus.handle(entry.id))
+		if railFocus.scrollTarget == entry.id {
+			button.ScrollIntoView()
+			railFocus.scrollTarget = ""
+		}
+	}
 	if selected {
 		button.Selected(true)
 	}
@@ -400,8 +459,26 @@ func railButton(c *ui.Context, m Model, entry navigationEntry, selected bool, qu
 		ui.Icon(c, settingsIcons[entry.icon]).Size(design.IconSM, design.IconSM).Shrink(0).TextColor(iconInk).PassThrough()
 		kText(c, label, design.TextSM, weight, textInk).Grow(1).MinWidth(0).SingleLine()
 	})
+	if railFocus != nil && len(flat) > 0 {
+		next := -1
+		switch {
+		case button.Shortcut(0, ui.KeyDown):
+			next = (index + 1) % len(flat)
+		case button.Shortcut(0, ui.KeyUp):
+			next = (index + len(flat) - 1) % len(flat)
+		case button.Shortcut(0, ui.KeyHome):
+			next = 0
+		case button.Shortcut(0, ui.KeyEnd):
+			next = len(flat) - 1
+		}
+		if next >= 0 && next < len(flat) {
+			targetID := flat[next].id
+			railFocus.scrollTarget = targetID
+			railFocus.handle(targetID).RequestFocus(c)
+		}
+	}
 	if button.Clicked() {
-		*query = ""
+		resetSettingsSearchState(c)
 		*settingsSearchJumpState(c) = settingsSearchJump{}
 		if entry.onSelect != nil {
 			entry.onSelect()
@@ -410,8 +487,11 @@ func railButton(c *ui.Context, m Model, entry navigationEntry, selected bool, qu
 }
 
 // settingsRailSearch is the rail's SidebarInput: a small coss input group
-// with the search icon, and a clear button once there is text.
+// with the search icon, a shortcut hint when empty, and a clear button once
+// there is text.
 func settingsRailSearch(c *ui.Context, m Model, snap settings.ViewState, query *string, fg, muted, border ui.Color) {
+	t := tk(c)
+	search := settingsSearchState(c)
 	label := i18n.T(i18n.KeySettingsNavSearch)
 	var end func()
 	if *query != "" {
@@ -420,8 +500,16 @@ func settingsRailSearch(c *ui.Context, m Model, snap settings.ViewState, query *
 			clear := coss.Button(c, "", coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonIconXS, Icon: coss.IconX, Label: clearLabel})
 			clear.Tooltip(clearLabel)
 			if clear.Clicked() {
-				*query = ""
+				resetSettingsSearchState(c)
+				*settingsSearchJumpState(c) = settingsSearchJump{}
 			}
+		}
+	} else {
+		end = func() {
+			ui.Row(c).Shrink(0).Padding(design.Sp(0.25), design.Sp(1.25)).Radius(design.RadiusSM).
+				Background(t.Muted).Border(design.BorderWidth/2, t.Border).AlignItems(ui.Center).PassThrough().Children(func() {
+				kText(c, settingsSearchShortcutBadgeText(), design.TextXS, design.WeightMedium, t.MutedForeground).SingleLine()
+			})
 		}
 	}
 	ui.Box(c.Key("settings-search")).FillWidth().Shrink(0).PaddingX(design.Sp(2)).Label(label).Children(func() {
@@ -430,15 +518,45 @@ func settingsRailSearch(c *ui.Context, m Model, snap settings.ViewState, query *
 			Start:        func() { coss.AddonIcon(c, coss.IconSearch) },
 			End:          end,
 		})
-		input.OnSubmit(func() {
+		input.Bind(&search.InputHandle)
+		search.Composing = input.Composing()
+		trimmed := strings.TrimSpace(*query)
+		if trimmed != search.LastQuery {
+			search.LastQuery = trimmed
+			search.Highlight = 0
+			search.ScrollToHit = false
+		}
+		var matches []searchEntry
+		if trimmed != "" {
 			ids := map[SectionID]bool{}
 			for _, entry := range primaryNavigation(m, snap) {
 				ids[entry.id] = true
 			}
-			if matches := settingsSearchMatches(m, ids, *query); len(matches) > 0 {
-				activateSettingsSearchEntry(c, m, snap, matches[0], func() { *query = "" })
+			matches = settingsSearchMatches(m, ids, *query)
+			if search.Highlight < 0 || search.Highlight >= len(matches) {
+				search.Highlight = 0
 			}
-		})
+		}
+		switch {
+		case input.Shortcut(0, ui.KeyDown):
+			if len(matches) > 0 {
+				search.Highlight = (search.Highlight + 1) % len(matches)
+				search.ScrollToHit = true
+			}
+		case input.Shortcut(0, ui.KeyUp):
+			if len(matches) > 0 {
+				search.Highlight = (search.Highlight + len(matches) - 1) % len(matches)
+				search.ScrollToHit = true
+			}
+		case input.Submitted() && !input.Composing():
+			if len(matches) > 0 {
+				idx := search.Highlight
+				if idx < 0 || idx >= len(matches) {
+					idx = 0
+				}
+				activateSettingsSearchEntry(c, m, snap, matches[idx], func() { resetSettingsSearchState(c) })
+			}
+		}
 		if input.Changed() {
 			*settingsSearchJumpState(c) = settingsSearchJump{}
 		}
@@ -481,7 +599,7 @@ func formPane(c *ui.Context, m Model, snap settings.ViewState, fg, muted, border
 	pane.Opacity(chrome.Reveal(c, pane, chrome.SwapDuration))
 	renderBody := func() {
 		if searching {
-			settingsSearchResults(c, m, snap, *query, fg, muted, tk(c).Accent, func() { *query = "" })
+			settingsSearchResults(c, m, snap, *query, fg, muted, tk(c).Accent, func() { resetSettingsSearchState(c) })
 			return
 		}
 		if m.SectionContent != nil && m.ActiveSection != "" {
