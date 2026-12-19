@@ -382,8 +382,12 @@ func paintNativeCommandPopup(c *ui.Context, m *Model, card ui.Element) {
 			if bounds.Y < 160 {
 				below = true
 				if rootBounds := c.Root().Bounds(); rootBounds.H > 0 {
-					avail := rootBounds.H - (bounds.Y + bounds.H) - 8
-					height = min(height, max(float32(120), avail))
+					avail := rootBounds.H - (bounds.Y + bounds.H) - design.Sp(2)
+					if avail > 0 {
+						height = min(height, avail)
+					} else {
+						height = min(height, max(float32(0), rootBounds.H-(bounds.Y+bounds.H)-design.Sp(1)))
+					}
 				}
 			} else {
 				height = min(height, max(float32(120), bounds.Y-8))
@@ -405,55 +409,64 @@ func paintNativeCommandPopup(c *ui.Context, m *Model, card ui.Element) {
 			return
 		}
 		pane.Children(func() {
-			coss.Input(c, &p.query, coss.InputOptions{
-				Size:        coss.InputSM,
-				Label:       composerText("搜索命令选项", "Search command options"),
-				Placeholder: nativePopupSearchPlaceholder(p.name),
-				Disabled:    p.busy || p.confirmation != nil,
-			}).AutoFocus().Margin(design.Sp(0.5), design.Sp(0.5), design.Sp(1), design.Sp(0.5)).OnChange(func() { p.active = 0; p.reveal = true }).HandleInput(func(ev ui.InputEvent) bool {
-				if ev.Kind == ui.InputCompose {
-					p.composing = ev.Text != ""
-					return false
-				}
-				if ev.Kind != ui.InputKeyDown || p.composing || p.busy || p.loading || p.confirmation != nil || ev.Mods != 0 {
-					return false
-				}
-				switch ev.Key {
-				case ui.KeyDown:
-					if len(visible) > 0 {
-						p.active = (p.active + 1) % len(visible)
-						p.reveal = true
+			reserved := float32(48)
+			ui.Box(c).FillWidth().Shrink(0).Children(func() {
+				coss.Input(c, &p.query, coss.InputOptions{
+					Size:        coss.InputSM,
+					Label:       composerText("搜索命令选项", "Search command options"),
+					Placeholder: nativePopupSearchPlaceholder(p.name),
+					Disabled:    p.busy || p.confirmation != nil,
+				}).Shrink(0).AutoFocus().Margin(design.Sp(0.5), design.Sp(0.5), design.Sp(1), design.Sp(0.5)).OnChange(func() { p.active = 0; p.reveal = true }).HandleInput(func(ev ui.InputEvent) bool {
+					if ev.Kind == ui.InputCompose {
+						p.composing = ev.Text != ""
+						return false
 					}
-					return true
-				case ui.KeyUp:
-					if len(visible) > 0 {
-						p.active = (p.active + len(visible) - 1) % len(visible)
-						p.reveal = true
+					if ev.Kind != ui.InputKeyDown || p.composing || p.busy || p.loading || p.confirmation != nil || ev.Mods != 0 {
+						return false
 					}
-					return true
-				case ui.KeyEnter, ui.KeyTab:
-					if len(visible) > 0 {
-						p.settle(*m, visible[p.active])
+					switch ev.Key {
+					case ui.KeyDown:
+						if len(visible) > 0 {
+							p.active = (p.active + 1) % len(visible)
+							p.reveal = true
+						}
 						return true
+					case ui.KeyUp:
+						if len(visible) > 0 {
+							p.active = (p.active + len(visible) - 1) % len(visible)
+							p.reveal = true
+						}
+						return true
+					case ui.KeyEnter, ui.KeyTab:
+						if len(visible) > 0 {
+							p.settle(*m, visible[p.active])
+							return true
+						}
+						return false
 					}
 					return false
-				}
-				return false
+				})
 			})
 			if p.loading {
-				ui.Text(c, composerText("正在加载…", "Loading…")).FontSize(design.TextXS.Size).TextColor(muted).Padding(design.Sp(1), design.Sp(2))
+				reserved += design.TextXS.LineHeight + design.Sp(2)
+				ui.Text(c, composerText("正在加载…", "Loading…")).FontSize(design.TextXS.Size).TextColor(muted).Padding(design.Sp(1), design.Sp(2)).Shrink(0)
 			}
 			if p.errorText != "" {
-				ui.Text(c, p.errorText).FontSize(design.TextXS.Size).TextColor(t.DestructiveForeground).MaxHeight(48).Padding(design.Sp(1), design.Sp(2))
-				if !p.busy && !p.loading && len(p.rows) == 0 && coss.Button(c, composerText("重试", "Retry"), coss.ButtonOptions{
-					Variant: coss.ButtonOutline,
-					Size:    coss.ButtonXS,
-				}).Clicked() {
-					p.load(*m)
+				reserved += 48
+				ui.Text(c, p.errorText).FontSize(design.TextXS.Size).TextColor(t.DestructiveForeground).MaxHeight(48).Padding(design.Sp(1), design.Sp(2)).Shrink(0)
+				if !p.busy && !p.loading && len(p.rows) == 0 {
+					reserved += coss.ButtonXS.Metrics().Height
+					if coss.Button(c, composerText("重试", "Retry"), coss.ButtonOptions{
+						Variant: coss.ButtonOutline,
+						Size:    coss.ButtonXS,
+					}).Shrink(0).Clicked() {
+						p.load(*m)
+					}
 				}
 			}
 			if !p.loading && len(visible) == 0 {
-				ui.Text(c, composerText("没有可用选项", "No matching options")).FontSize(design.TextXS.Size).TextColor(muted).Padding(design.Sp(1), design.Sp(2))
+				reserved += design.TextXS.LineHeight + design.Sp(2)
+				ui.Text(c, composerText("没有可用选项", "No matching options")).FontSize(design.TextXS.Size).TextColor(muted).Padding(design.Sp(1), design.Sp(2)).Shrink(0)
 			}
 			coss.ScrollArea(c, coss.ScrollAreaOptions{}, func() {
 				ui.Column(c).FillWidth().Gap(0).Children(func() {
@@ -518,7 +531,7 @@ func paintNativeCommandPopup(c *ui.Context, m *Model, card ui.Element) {
 						}
 					}
 				})
-			}).FillWidth().MinHeight(0).MaxHeight(max(float32(72), height-48))
+			}).FillWidth().MinHeight(0).MaxHeight(max(float32(0), height-reserved))
 		})
 		p.reveal = false
 		if pane.PressedOutside() {

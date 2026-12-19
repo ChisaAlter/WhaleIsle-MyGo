@@ -389,7 +389,7 @@ func TestChildEditorMentionDismissAndGestureSend(t *testing.T) {
 		}
 	})
 
-	t.Run("escape_dismisses_with_empty_candidates", func(t *testing.T) {
+	t.Run("no_empty_shell_without_reference_query", func(t *testing.T) {
 		d := NewDraftState("")
 		d.Client.input.ReplaceText(nil, "@zzznomatch")
 		tt := ui.NewTester(func(c *ui.Context) {
@@ -400,8 +400,41 @@ func TestChildEditorMentionDismissAndGestureSend(t *testing.T) {
 			})
 		}, 600, 360)
 		tt.Frame()
+		if _, open := tt.Find(i18n.T(i18n.KeyComposerMentionMenuTitle)); open {
+			t.Fatal("child mention popup should not render an empty shell without OnQueryReferences or matching candidates")
+		}
+	})
+
+	t.Run("escape_dismisses_with_empty_reference_query", func(t *testing.T) {
+		d := NewDraftState("")
+		d.Client.input.ReplaceText(nil, "@zzznomatch")
+		done := make(chan struct{}, 1)
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Fill().Padding(design.Sp(2)).Children(func() {
+				ChildEditor(c, ChildEditorModel{
+					Draft: d,
+					OnQueryReferences: func(context.Context, string, bool) ([]session.ReferenceCandidate, error) {
+						select {
+						case done <- struct{}{}:
+						default:
+						}
+						return nil, nil
+					},
+				})
+			})
+		}, 600, 360)
+		tt.Frame()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("empty reference query did not complete")
+		}
+		tt.Frame()
 		if _, open := tt.Find(i18n.T(i18n.KeyComposerMentionMenuTitle)); !open {
-			t.Fatal("expected empty mention popup open")
+			t.Fatal("expected mention popup open for active empty reference query")
+		}
+		if _, ok := tt.Find("没有匹配的引用"); !ok {
+			t.Fatalf("expected empty-state copy in mention popup; texts=%q", tt.Texts())
 		}
 		if err := tt.Click("Composer draft"); err != nil {
 			t.Fatal(err)
@@ -409,7 +442,7 @@ func TestChildEditorMentionDismissAndGestureSend(t *testing.T) {
 		tt.Key(0, ui.KeyEscape)
 		tt.Frame()
 		if _, open := tt.Find(i18n.T(i18n.KeyComposerMentionMenuTitle)); open {
-			t.Fatal("Escape did not dismiss child mention popup with empty candidates")
+			t.Fatal("Escape did not dismiss child mention popup with empty reference query")
 		}
 	})
 
@@ -459,6 +492,206 @@ func TestChildEditorMentionDismissAndGestureSend(t *testing.T) {
 		}
 		if calls != 1 || gotText != "gesture send" || gotAccel {
 			t.Fatalf("gesture-only send click got calls=%d text=%q accel=%v, want 1 %q false", calls, gotText, gotAccel, "gesture send")
+		}
+	})
+}
+
+func TestChildEditorSuggestPopupShortWindowAnchorAndScroll(t *testing.T) {
+	prevLocale := i18n.Locale()
+	t.Cleanup(func() { i18n.SetLocale(prevLocale) })
+	i18n.SetLocale(i18n.LocaleEN)
+
+	makeCandidates := func(n int) []session.ReferenceCandidate {
+		out := make([]session.ReferenceCandidate, 0, n)
+		for i := range n {
+			p := "pkg/file-" + string(rune('a'+i)) + ".go"
+			out = append(out, session.ReferenceCandidate{Kind: "file", Label: p, Path: p})
+		}
+		return out
+	}
+
+	t.Run("downward_flip_with_attachments_toolbar_and_error_clamps_and_scrolls", func(t *testing.T) {
+		d := NewDraftState("")
+		d.Client.input.ReplaceText(nil, "@")
+		d.Error = "Send failed: temporary error"
+		candidates := makeCandidates(20)
+		done := make(chan struct{}, 1)
+
+		const rootH = float32(340)
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Fill().Padding(design.Sp(2)).Children(func() {
+				ChildEditor(c, ChildEditorModel{
+					Draft:        d,
+					Images:       []string{"/tmp/example-shot.png"},
+					OnPickImages: func() {},
+					OnSend:       func(string) {},
+					OnQueryReferences: func(context.Context, string, bool) ([]session.ReferenceCandidate, error) {
+						select {
+						case done <- struct{}{}:
+						default:
+						}
+						return candidates, nil
+					},
+				})
+			})
+		}, 600, int(rootH))
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+		tt.Frame()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("reference query did not complete")
+		}
+		tt.Frame()
+		tt.Frame()
+
+		errRect, ok := tt.Find(FormatComposerError(d.Error))
+		if !ok {
+			t.Fatalf("child editor error text missing; texts=%q", tt.Texts())
+		}
+		title, ok := tt.Find(i18n.T(i18n.KeyComposerMentionMenuTitle))
+		if !ok {
+			t.Fatalf("child editor suggest popup title missing; texts=%q", tt.Texts())
+		}
+		if title.Y < errRect.Y+errRect.H {
+			t.Fatalf("expected downward-flipped popup below error text (%g), got title Y=%g", errRect.Y+errRect.H, title.Y)
+		}
+		footer, ok := tt.Find(i18n.T(i18n.KeyComposerMenuFooter))
+		if !ok {
+			t.Fatal("child editor suggest popup footer missing")
+		}
+		if footer.Y+footer.H > rootH+0.5 {
+			t.Fatalf("child editor popup footer overflows root viewport: footer bottom=%g > rootH=%g", footer.Y+footer.H, rootH)
+		}
+
+		firstBefore, ok := tt.Find("pkg/file-a.go")
+		if !ok {
+			t.Fatal("first suggest item missing")
+		}
+		tt.Scroll(firstBefore.X+firstBefore.W/2, firstBefore.Y+firstBefore.H/2, 0, 120)
+		tt.Frame()
+		firstAfter, ok := tt.Find("pkg/file-a.go")
+		if !ok {
+			t.Fatal("first suggest item missing after scroll")
+		}
+		if firstAfter.Y >= firstBefore.Y {
+			t.Fatalf("child editor suggest popup did not scroll: before Y=%g after Y=%g", firstBefore.Y, firstAfter.Y)
+		}
+	})
+
+	t.Run("threshold_with_attachment_rail_flips_below_instead_of_clipping_above", func(t *testing.T) {
+		d := NewDraftState("")
+		d.Client.input.ReplaceText(nil, "@")
+		candidates := makeCandidates(12)
+		done := make(chan struct{}, 1)
+
+		// Top spacer 120 puts root.Y == 120 (< 160), while the 66px attachment rail
+		// pushes the text input area.Y past 180 (>= 160). Anchoring to root must
+		// flip downward instead of expanding upward and clipping.
+		const rootH = float32(420)
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Fill().Children(func() {
+				ui.Box(c).Height(120)
+				ChildEditor(c, ChildEditorModel{
+					Draft:        d,
+					Images:       []string{"/tmp/example-shot.png"},
+					OnPickImages: func() {},
+					OnSend:       func(string) {},
+					OnQueryReferences: func(context.Context, string, bool) ([]session.ReferenceCandidate, error) {
+						select {
+						case done <- struct{}{}:
+						default:
+						}
+						return candidates, nil
+					},
+				})
+			})
+		}, 600, int(rootH))
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+		tt.Frame()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("reference query did not complete")
+		}
+		tt.Frame()
+		tt.Frame()
+
+		sendBtn, ok := tt.Find(i18n.T(i18n.KeyComposerSend))
+		if !ok {
+			t.Fatal("child editor send button missing")
+		}
+		title, ok := tt.Find(i18n.T(i18n.KeyComposerMentionMenuTitle))
+		if !ok {
+			t.Fatalf("child editor suggest popup title missing; texts=%q", tt.Texts())
+		}
+		if title.Y < sendBtn.Y+sendBtn.H {
+			t.Fatalf("expected popup to flip below root when root.Y < 160 with attachment rail: send bottom=%g title Y=%g", sendBtn.Y+sendBtn.H, title.Y)
+		}
+		footer, ok := tt.Find(i18n.T(i18n.KeyComposerMenuFooter))
+		if !ok {
+			t.Fatal("child editor suggest popup footer missing")
+		}
+		if footer.Y+footer.H > rootH+0.5 {
+			t.Fatalf("threshold downward-flipped popup overflows viewport: footer bottom=%g > rootH=%g", footer.Y+footer.H, rootH)
+		}
+	})
+
+	t.Run("scaled_typography_clamps_within_short_viewport", func(t *testing.T) {
+		oldPrefs := theme.CurrentPreferences()
+		oldXS, oldSM, oldChip := design.TextXS, design.TextSM, design.TextChip
+		t.Cleanup(func() {
+			theme.SetPreferences(oldPrefs)
+			design.TextXS, design.TextSM, design.TextChip = oldXS, oldSM, oldChip
+		})
+		const scale = float32(1.5)
+		p := theme.Defaults()
+		p.Interface.Size = 16 * scale
+		theme.SetPreferences(p)
+		design.TextXS = design.TextStyle{Size: oldXS.Size * scale, LineHeight: oldXS.LineHeight * scale}
+		design.TextSM = design.TextStyle{Size: oldSM.Size * scale, LineHeight: oldSM.LineHeight * scale}
+		design.TextChip = design.TextStyle{Size: oldChip.Size * scale, LineHeight: oldChip.LineHeight * scale}
+
+		d := NewDraftState("")
+		d.Client.input.ReplaceText(nil, "@")
+		d.Error = "Scaled error banner"
+		candidates := makeCandidates(12)
+		done := make(chan struct{}, 1)
+
+		const rootH = float32(380)
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Fill().Padding(design.Sp(2)).Children(func() {
+				ChildEditor(c, ChildEditorModel{
+					Draft:        d,
+					Images:       []string{"/tmp/example-shot.png"},
+					OnPickImages: func() {},
+					OnSend:       func(string) {},
+					OnQueryReferences: func(context.Context, string, bool) ([]session.ReferenceCandidate, error) {
+						select {
+						case done <- struct{}{}:
+						default:
+						}
+						return candidates, nil
+					},
+				})
+			})
+		}, 600, int(rootH))
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: scale})
+		tt.Frame()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("reference query did not complete")
+		}
+		tt.Frame()
+		tt.Frame()
+
+		footer, ok := tt.Find(i18n.T(i18n.KeyComposerMenuFooter))
+		if !ok {
+			t.Fatal("scaled child editor suggest popup footer missing")
+		}
+		if footer.Y+footer.H > rootH+0.5 {
+			t.Fatalf("scaled child editor popup footer overflows viewport: footer bottom=%g > rootH=%g", footer.Y+footer.H, rootH)
 		}
 	})
 }
