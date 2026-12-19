@@ -406,12 +406,14 @@ type Model struct {
 	OnVoiceSettings                  func()
 	// ModalOverlayActive reports that a foreground modal covers the main shell,
 	// letting underlying glass surfaces (such as the composer) pause live blur.
-	ModalOverlayActive bool
-	OnToggleTools      func()
-	OnToggleTerminal   func()
-	OnOpenHostTerminal func()
-	OnRestartTerminal  func()
-	OnCloseTerminal    func()
+	ModalOverlayActive        bool
+	OnToggleTools             func()
+	OnToggleTerminal          func()
+	OnOpenHostTerminal        func()
+	OnSendCodeBlockToTerminal func(language, code string)
+	OnSaveCodeBlock           func(language, code string)
+	OnRestartTerminal         func()
+	OnCloseTerminal           func()
 
 	Terminal                  *termui.Panel
 	HostTerminalStore         *hostterminal.Store

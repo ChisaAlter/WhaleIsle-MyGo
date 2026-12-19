@@ -58,6 +58,11 @@ const (
 	KeyCmdHostOfflineReopenAfterConnecting       = "cmd.host_offline_reopen_after_connecting"
 	KeyCmdPublishedHtmlUnavailable               = "cmd.published_html_unavailable"
 	KeyCmdSavePublishedHtml                      = "cmd.save_published_html"
+	KeyCmdSaveCodeBlock                          = "cmd.save_code_block"
+	KeyCmdSendCodeConfirmTitle                   = "cmd.send_code_confirm_title"
+	KeyCmdSendCodeConfirmMultiline               = "cmd.send_code_confirm_multiline"
+	KeyCmdSendCodeConfirmControl                 = "cmd.send_code_confirm_control"
+	KeyCmdSendCodeConfirmAction                  = "cmd.send_code_confirm_action"
 	KeyCmdIsolatedPreviewHelperIsNotInstalled    = "cmd.isolated_preview_helper_is_not_installed"
 	KeyCmdTrayUnavailable                        = "cmd.tray_unavailable"
 	KeyCmdTheSystemTrayCouldNotBeCreatedTheWin   = "cmd.the_system_tray_could_not_be_created_the_win"
@@ -364,6 +369,11 @@ func init() {
 	Register(KeyCmdHostOfflineReopenAfterConnecting, "Host 未连接。恢复后重新点聊聊。", "Host offline; reopen after connecting.")
 	Register(KeyCmdPublishedHtmlUnavailable, "已发布 HTML 读取不可用：", "Published HTML unavailable: ")
 	Register(KeyCmdSavePublishedHtml, "另存已发布 HTML", "Save published HTML")
+	Register(KeyCmdSaveCodeBlock, "另存代码块", "Save code block")
+	Register(KeyCmdSendCodeConfirmTitle, "确认发送到 Host 终端？", "Send to Host terminal?")
+	Register(KeyCmdSendCodeConfirmMultiline, "即将向 Host 终端预填多行内容（共 %d 行，不自动回车执行）。请确认预览内容：\n\n%s", "Paste %d lines into the Host terminal without pressing Enter. Review the preview:\n\n%s")
+	Register(KeyCmdSendCodeConfirmControl, "内容包含终端控制序列，将以安全粘贴方式预填至 Host 终端（不自动回车执行）。请确认预览内容：\n\n%s", "This snippet contains terminal control sequences and will be pasted into the Host terminal without pressing Enter. Review the preview:\n\n%s")
+	Register(KeyCmdSendCodeConfirmAction, "粘贴到终端", "Paste to terminal")
 	Register(KeyCmdIsolatedPreviewHelperIsNotInstalled, "隔离 helper 未随应用安装", "Isolated preview helper is not installed")
 	Register(KeyCmdTrayUnavailable, "托盘不可用", "Tray unavailable")
 	Register(KeyCmdTheSystemTrayCouldNotBeCreatedTheWin, "系统托盘未能创建，已保留窗口和后台任务。可以保留窗口，或明确退出应用。", "The system tray could not be created. The window and background work were kept open. Keep the window, or explicitly quit the application.")

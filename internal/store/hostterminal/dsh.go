@@ -30,3 +30,8 @@ func (s *Store) Bind(client *dsh.Client, mux *dsh.Mux, ready bool, notify func()
 // Transport is called by the application's existing mux supervisor. It does not
 // create another connection and ignores callbacks from replaced Hosts.
 func (s *Store) Transport(client *dsh.Client, ready bool) { s.transport(client, ready) }
+
+// BindRemote binds an explicit Remote transport implementation.
+func (s *Store) BindRemote(owner any, r Remote, ready bool, notify func()) {
+	s.bind(owner, r, ready, notify)
+}

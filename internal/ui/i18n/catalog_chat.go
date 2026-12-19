@@ -343,12 +343,16 @@ const (
 	KeyChatRowExpand   = "chat.row.expand"
 	KeyChatRowCollapse = "chat.row.collapse"
 
-	KeyMarkdownCode      = "markdown.code"
-	KeyMarkdownCopyCode  = "markdown.copy_code"
-	KeyMarkdownCopied    = "markdown.copied"
-	KeyMarkdownWrap      = "markdown.wrap"
-	KeyMarkdownNoWrap    = "markdown.nowrap"
-	KeyMarkdownTableWide = "markdown.table_wide"
+	KeyMarkdownCode           = "markdown.code"
+	KeyMarkdownCopyCode       = "markdown.copy_code"
+	KeyMarkdownCopied         = "markdown.copied"
+	KeyMarkdownWrap           = "markdown.wrap"
+	KeyMarkdownNoWrap         = "markdown.nowrap"
+	KeyMarkdownTableWide      = "markdown.table_wide"
+	KeyMarkdownSendToTerminal = "markdown.send_to_terminal"
+	KeyMarkdownSentToTerminal = "markdown.sent_to_terminal"
+	KeyMarkdownSaveCode       = "markdown.save_code"
+	KeyMarkdownSavedCode      = "markdown.saved_code"
 )
 
 func init() {
@@ -564,6 +568,10 @@ func init() {
 	Register(KeyMarkdownWrap, "自动换行", "Wrap lines")
 	Register(KeyMarkdownNoWrap, "保留列宽", "Preserve columns")
 	Register(KeyMarkdownTableWide, "宽表格，可横向滚动", "Wide table, scrolls horizontally")
+	Register(KeyMarkdownSendToTerminal, "发送到终端", "Send to terminal")
+	Register(KeyMarkdownSentToTerminal, "已发送到终端", "Sent to terminal")
+	Register(KeyMarkdownSaveCode, "另存为文件", "Save as file")
+	Register(KeyMarkdownSavedCode, "已保存", "Saved")
 	Register(KeyChatRetryWaiting, "等待重试模型请求", "Waiting to retry")
 	Register(KeyChatRetryStarted, "已重试模型请求", "Retried model request")
 	Register(KeyChatRetryCancelled, "模型请求重试已取消", "Model request retry cancelled")

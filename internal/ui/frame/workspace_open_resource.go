@@ -16,6 +16,32 @@ func (w *WorkspacePanes) NewHostTerminal() string {
 	return added.ID
 }
 
+// EnsureHostTerminal focuses an existing host-terminal occurrence (preferring
+// the currently active pane) or creates a fresh one, returning its pane ID.
+func (w *WorkspacePanes) EnsureHostTerminal() string {
+	if w == nil {
+		return ""
+	}
+	var target *WorkspacePane
+	if active := w.Root.find(w.Active); active != nil && active.Kind == "host-terminal" {
+		target = active
+	} else if existing := w.Root.kind("host-terminal"); existing != nil {
+		target = existing
+	}
+	if target == nil {
+		return w.NewHostTerminal()
+	}
+	if target.Float != nil {
+		target.Float.Minimized = false
+	} else {
+		w.activateDockTab(target.ID)
+	}
+	w.Active = target.ID
+	w.focusPending = target.ID
+	w.route = "host-terminal"
+	return target.ID
+}
+
 // PresentOpenedResource changes only the accepted resource's in-shell
 // presentation. A document's pending open is consumed first, so Browser content
 // floats as the same occurrence instead of spawning an unrelated native window.

@@ -626,6 +626,8 @@ func paintConversationChatPane(c *ui.Context, m *Model, snap *session.ViewState,
 		OnReadVisualReply:            m.OnReadVisualReply,
 		OnSaveVisualReply:            m.OnSaveVisualReply,
 		OnCloseVisualReply:           m.OnCloseVisualReply,
+		OnSendCodeBlockToTerminal:    m.OnSendCodeBlockToTerminal,
+		OnSaveCodeBlock:              m.OnSaveCodeBlock,
 	})
 	if inspectorActive {
 		syncInspectorChatProjection(*m, navigation)

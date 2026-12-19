@@ -29,15 +29,19 @@ func transcriptMarkdownStyle(fg, muted, field, accent, hover ui.Color, size floa
 		CodeSurface: func(e ui.Element, radius float32) ui.Element {
 			return e.Background(tokens.Code).Border(design.BorderWidth, tokens.Border).Radius(radius)
 		},
-		InlineCodeBG:  tokens.CodeHighlight,
-		Dark:          dark,
-		QuoteInset:    14,
-		ToolCodeHover: hover,
-		CopyLabel:     i18n.T(i18n.KeyMarkdownCopyCode),
-		CopiedLabel:   i18n.T(i18n.KeyMarkdownCopied),
-		WrapLabel:     wrapLabel,
-		NoWrapLabel:   noWrapLabel,
-		CodeLabel:     i18n.T(i18n.KeyMarkdownCode),
+		InlineCodeBG:        tokens.CodeHighlight,
+		Dark:                dark,
+		QuoteInset:          14,
+		ToolCodeHover:       hover,
+		CopyLabel:           i18n.T(i18n.KeyMarkdownCopyCode),
+		CopiedLabel:         i18n.T(i18n.KeyMarkdownCopied),
+		WrapLabel:           wrapLabel,
+		NoWrapLabel:         noWrapLabel,
+		CodeLabel:           i18n.T(i18n.KeyMarkdownCode),
+		SendToTerminalLabel: i18n.T(i18n.KeyMarkdownSendToTerminal),
+		SentToTerminalLabel: i18n.T(i18n.KeyMarkdownSentToTerminal),
+		SaveCodeLabel:       i18n.T(i18n.KeyMarkdownSaveCode),
+		SavedCodeLabel:      i18n.T(i18n.KeyMarkdownSavedCode),
 	}
 }
 
