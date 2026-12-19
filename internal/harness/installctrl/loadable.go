@@ -7,6 +7,14 @@ import (
 	"strings"
 )
 
+func isDirEntryOrLinkTarget(fullPath string, entry os.DirEntry) bool {
+	if entry.IsDir() {
+		return true
+	}
+	st, err := os.Stat(fullPath)
+	return err == nil && st.IsDir()
+}
+
 // ListNodeModuleNames returns top-level package names under profile/node_modules
 // (including @scope/name). Mirrors Electron marketplace-install listNodeModuleNames.
 func ListNodeModuleNames(profileDir string) []string {
@@ -17,18 +25,27 @@ func ListNodeModuleNames(profileDir string) []string {
 	}
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.IsDir() || entry.Name() == ".bin" || entry.Name() == ".pnpm" {
+		name := entry.Name()
+		// Skip .bin, .pnpm, .modules.yaml, .pnpm-store, and other hidden entries.
+		if strings.HasPrefix(name, ".") {
 			continue
 		}
-		name := entry.Name()
+		fullPath := filepath.Join(root, name)
+		if !isDirEntryOrLinkTarget(fullPath, entry) {
+			continue
+		}
 		if strings.HasPrefix(name, "@") {
-			nested, err := os.ReadDir(filepath.Join(root, name))
+			nested, err := os.ReadDir(fullPath)
 			if err != nil {
 				continue
 			}
 			for _, child := range nested {
-				if child.IsDir() {
-					names = append(names, name+"/"+child.Name())
+				childName := child.Name()
+				if strings.HasPrefix(childName, ".") {
+					continue
+				}
+				if isDirEntryOrLinkTarget(filepath.Join(fullPath, childName), child) {
+					names = append(names, name+"/"+childName)
 				}
 			}
 			continue

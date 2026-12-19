@@ -119,6 +119,109 @@ func TestPNPMInstall_rollbackUnloadable(t *testing.T) {
 	}
 }
 
+func TestPNPMInstall_pnpmSymlinkSuccess(t *testing.T) {
+	profile := t.TempDir()
+	cfg := InstallConfig{
+		ProfileDir:  profile,
+		DshHome:     t.TempDir(),
+		HarnessRoot: fakeHarnessRoot(t),
+		NodeBin:     fakeNode(t),
+		Runner: func(context.Context, string, string, ...string) (int, string, error) {
+			plantPnpmVirtualStorePackage(t, profile, "widget", `{"name":"widget","version":"1.0.0","main":"index.js"}`, true)
+			return 0, "added ok\n", nil
+		},
+	}
+	result := PNPMInstall(cfg)("github:acme/widget", InstallOpts{})
+	if !result.OK || result.RolledBack || result.Error != "" {
+		t.Fatalf("result = %+v", result)
+	}
+	if _, err := os.Stat(filepath.Join(profile, "node_modules", "widget", "package.json")); err != nil {
+		t.Fatalf("installed symlinked package missing: %v", err)
+	}
+}
+
+func TestPNPMInstall_pnpmScopedSymlinkSuccess(t *testing.T) {
+	profile := t.TempDir()
+	cfg := InstallConfig{
+		ProfileDir:  profile,
+		DshHome:     t.TempDir(),
+		HarnessRoot: fakeHarnessRoot(t),
+		NodeBin:     fakeNode(t),
+		Runner: func(context.Context, string, string, ...string) (int, string, error) {
+			plantPnpmVirtualStorePackage(t, profile, "@acme/scoped-widget", `{"name":"@acme/scoped-widget","version":"1.0.0","main":"index.js"}`, true)
+			return 0, "added ok\n", nil
+		},
+	}
+	result := PNPMInstall(cfg)("github:acme/scoped-widget#main", InstallOpts{})
+	if !result.OK || result.RolledBack || result.Error != "" {
+		t.Fatalf("result = %+v", result)
+	}
+	if _, err := os.Stat(filepath.Join(profile, "node_modules", "@acme", "scoped-widget", "package.json")); err != nil {
+		t.Fatalf("installed scoped symlinked package missing: %v", err)
+	}
+}
+
+func TestPNPMInstall_pnpmSymlinkRollbackUnloadable(t *testing.T) {
+	profile := t.TempDir()
+	if err := os.WriteFile(filepath.Join(profile, "package.json"), []byte(`{"name":"web"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plantPnpmVirtualStorePackage(t, profile, "existing-pkg", `{"name":"existing-pkg","version":"1.0.0","main":"index.js"}`, true)
+
+	cfg := InstallConfig{
+		ProfileDir:  profile,
+		DshHome:     t.TempDir(),
+		HarnessRoot: fakeHarnessRoot(t),
+		NodeBin:     fakeNode(t),
+		Runner: func(context.Context, string, string, ...string) (int, string, error) {
+			// Unloadable: has name/version but no main/exports/dsh entry.
+			plantPnpmVirtualStorePackage(t, profile, "junk", `{"name":"junk","version":"1.0.0"}`, false)
+			return 0, "", nil
+		},
+	}
+	result := PNPMInstall(cfg)("github:acme/junk", InstallOpts{})
+	if result.OK || !result.RolledBack || result.RollbackError != "" {
+		t.Fatalf("result = %+v", result)
+	}
+	if !strings.Contains(result.Error, "不是可加载的 dsh 插件") {
+		t.Fatalf("unexpected error = %q", result.Error)
+	}
+	if _, err := os.Lstat(filepath.Join(profile, "node_modules", "junk")); !os.IsNotExist(err) {
+		t.Fatalf("junk link should be rolled back: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(profile, "node_modules", "existing-pkg", "package.json")); err != nil {
+		t.Fatalf("existing-pkg should be preserved after rollback: %v", err)
+	}
+}
+
+func TestPNPMInstall_pnpmSymlinkRollbackMissingIdentity(t *testing.T) {
+	profile := t.TempDir()
+	if err := os.WriteFile(filepath.Join(profile, "package.json"), []byte(`{"name":"web"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := InstallConfig{
+		ProfileDir:  profile,
+		DshHome:     t.TempDir(),
+		HarnessRoot: fakeHarnessRoot(t),
+		NodeBin:     fakeNode(t),
+		Runner: func(context.Context, string, string, ...string) (int, string, error) {
+			// Loadable main entry exists, but version is missing.
+			plantPnpmVirtualStorePackage(t, profile, "no-version", `{"name":"no-version","main":"index.js"}`, true)
+			return 0, "", nil
+		},
+	}
+	result := PNPMInstall(cfg)("github:acme/no-version", InstallOpts{})
+	if result.OK || !result.RolledBack || result.RollbackError != "" {
+		t.Fatalf("result = %+v", result)
+	}
+	if !strings.Contains(result.Error, "缺少 name 或 version 声明") {
+		t.Fatalf("unexpected error = %q", result.Error)
+	}
+	if _, err := os.Lstat(filepath.Join(profile, "node_modules", "no-version")); !os.IsNotExist(err) {
+		t.Fatalf("no-version link should be rolled back: %v", err)
+	}
+}
+
 func TestPNPMInstall_notReady(t *testing.T) {
 	result := PNPMInstall(InstallConfig{})("github:a/b", InstallOpts{})
 	if result.OK || result.Error == "" {
