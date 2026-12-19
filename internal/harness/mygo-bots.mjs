@@ -1124,10 +1124,14 @@ export function registerRoutineBridge(ctx, cache) {
   // Webhook: same anonymous prefix + header contract as the plugin
   // (control-plane.js:784-820). The token check itself is Go-side in
   // constant time; the bridge is a pure forwarder with the plugin's exact
-  // status mapping.
-  const webServer = ctx.webServer ?? ctx.get?.('webServer');
-  if (webServer?.register) {
-    const register = () => webServer.register({
+  // status mapping. Service resolution follows the plugin verbatim:
+  // `webServer` is never in this module's inject list and may start after
+  // the overlay, so cordis scopes the registration with `ctx.inject` —
+  // reading `ctx.webServer` directly would throw in a real Host context
+  // before the fallback could run.
+  ctx.inject?.(['webServer'], (host) => host.effect(() => {
+    if (typeof host.webServer?.register !== 'function') return undefined;
+    return host.webServer.register({
       kind: 'prefix',
       path: '/dshbot-hook',
       async handler(req, res) {
@@ -1149,8 +1153,7 @@ export function registerRoutineBridge(ctx, cache) {
         }
       },
     });
-    ctx.effect ? ctx.effect(() => register(), 'mygo.bots') : register();
-  }
+  }));
 }
 
 export function routineNotepadToolDefinition(ctx, cache) {
@@ -1846,8 +1849,6 @@ export function askParticipantToolDefinition(ctx, cache) {
 // overlay ships as mygo-bots/ask-participant (the exact stand-in for the
 // plugin's dshbot/ask-participant — both are 3-line restrict hooks).
 export function registerRoomPreset(ctx) {
-  const registry = ctx.agentPresets ?? ctx.get?.('agentPresets');
-  if (typeof registry?.register !== 'function') return;
   const definition = {
     id: 'dshbot-room',
     description: 'Internal dshbot-room composition. Create groups from the 机器人 tab, not this picker.',
@@ -1867,13 +1868,21 @@ export function registerRoomPreset(ctx) {
       },
     ],
   };
-  const registration = Promise.resolve()
-    .then(() => registry.register(definition))
-    .then((unregister) => {
-      if (ctx.effect) ctx.effect(() => unregister, 'mygo.bots-room-preset');
-    })
-    .catch(() => {});
-  void registration;
+  const registerWith = (registry, host) => {
+    if (typeof registry?.register !== 'function') return;
+    const registration = Promise.resolve()
+      .then(() => registry.register(definition))
+      .then((unregister) => {
+        if (host.effect) host.effect(() => unregister, 'mygo.bots-room-preset');
+      })
+      .catch(() => {});
+    void registration;
+  };
+  // agentPresets is optional and outside this module's inject list. Reading
+  // `ctx.agentPresets` would throw in a real Host context, so registration
+  // goes through `ctx.inject`, which fires as soon as the service is
+  // available — immediately when it already is.
+  ctx.inject?.(['agentPresets'], (host) => registerWith(host.get?.('agentPresets') ?? null, host));
 }
 
 export function registerRoomBridge(ctx, cache) {

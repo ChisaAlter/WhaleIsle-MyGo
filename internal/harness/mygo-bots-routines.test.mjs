@@ -71,10 +71,22 @@ function makeResponse() {
 function webhookHarness() {
   const registrations = [];
   const hooks = new Map();
+  const webServer = { register: (spec) => registrations.push(spec) };
+  // cordis shape: services outside the module's inject list resolve through
+  // `ctx.inject`, whose callback runs once they are available — immediately
+  // here because the harness webServer is always up.
   const ctx = {
     on: (event, listener) => hooks.set(event, listener),
-    get: (name) => (name === 'webServer' ? { register: (spec) => registrations.push(spec) } : undefined),
+    get: (name) => (name === 'webServer' ? webServer : undefined),
     effect: (fn) => fn(),
+    inject: (deps, cb) => {
+      const host = {
+        webServer,
+        get: (name) => (name === 'webServer' ? webServer : undefined),
+        effect: (fn) => fn(),
+      };
+      if (deps.every((dep) => dep === 'webServer')) cb(host);
+    },
   };
   return { ctx, hooks, registrations };
 }
