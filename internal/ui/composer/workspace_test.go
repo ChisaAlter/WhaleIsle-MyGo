@@ -27,6 +27,14 @@ func TestRequiresWorkspaceFollowsSelectedSessionOwnership(t *testing.T) {
 		// refresh lists its id; its resolved cwd still proves ownership.
 		{"roster lag", session.ViewState{SelectedID: "s", WorkspaceReady: true, SelectedCwd: `C:\AI\work`, Workspaces: []session.WorkspaceRow{{Path: "c:/ai/work/", SessionIDs: []string{"other"}}}}, true, false},
 		{"deleted cwd", session.ViewState{SelectedID: "s", WorkspaceReady: true, SelectedCwd: "C:/removed", Workspaces: []session.WorkspaceRow{{Path: "C:/work", SessionIDs: []string{"other"}}}}, true, true},
+		// Catalog-managed home sessions bind their cwd at creation time
+		// (workspace or scratch); they never pass through workspace
+		// admission, exactly like the whale assistant session.
+		{"bot scratch home", session.ViewState{SelectedID: "s", WorkspaceReady: true, SelectedCwd: "C:/bots-scratch", ScratchCwd: "C:/no-workspace", Items: []session.Item{{SessionID: "s", Presentation: &session.SessionPresentation{Owner: "dshbot:bot-1"}}}}, true, false},
+		{"room home", session.ViewState{SelectedID: "s", WorkspaceReady: true, SelectedCwd: "C:/room-scratch", Items: []session.Item{{SessionID: "s", Presentation: &session.SessionPresentation{Owner: "dshbot:room:r"}}}}, true, false},
+		{"group member home", session.ViewState{SelectedID: "s", WorkspaceReady: true, SelectedCwd: "C:/group-scratch", Items: []session.Item{{SessionID: "s", Presentation: &session.SessionPresentation{Owner: "dshbot-group:r:b"}}}}, true, false},
+		{"whale assistant", session.ViewState{SelectedID: "s", WorkspaceReady: true, Items: []session.Item{{SessionID: "s", Presentation: &session.SessionPresentation{Owner: "dsh-whale:assistant"}}}}, true, false},
+		{"unowned foreign cwd stays gated", session.ViewState{SelectedID: "s", WorkspaceReady: true, SelectedCwd: "C:/foreign", Items: []session.Item{{SessionID: "s", Presentation: &session.SessionPresentation{Owner: "other-plugin:x"}}}}, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := RequiresWorkspace(tc.snap, tc.hero); got != tc.want {
