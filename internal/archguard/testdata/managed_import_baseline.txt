@@ -1,0 +1,14 @@
+internal/accountlogin/client.go -> whaleisle/internal/ui/i18n
+internal/directorypicker/select.go -> whaleisle/internal/desktop/workspaceauth
+internal/errcopy/errcopy.go -> whaleisle/internal/desktop/pluginrpc
+internal/errcopy/errcopy.go -> whaleisle/internal/ui/i18n
+internal/hoststate/hoststate.go -> whaleisle/internal/harness
+internal/hoststate/hoststate.go -> whaleisle/internal/ui/i18n
+internal/installhealth/health_windows.go -> whaleisle/internal/desktop/terminalruntime
+internal/openui/card/card.go -> whaleisle/internal/desktop/media
+internal/openui/card/card.go -> whaleisle/internal/desktop/openui
+internal/openui/card/images.go -> whaleisle/internal/desktop/media
+internal/petdirect/chat.go -> whaleisle/internal/desktop/screenglance
+internal/projectflow/client.go -> whaleisle/internal/desktop/pluginrpc
+internal/projectflow/requests.go -> whaleisle/internal/desktop/pluginrpc
+internal/renderpolicy/wallpapers.go -> whaleisle/internal/store/storelocale

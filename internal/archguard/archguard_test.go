@@ -21,9 +21,11 @@ import (
 )
 
 var (
-	updateUIImports        = flag.Bool("update-ui-imports", false, "rewrite testdata/ui_import_baseline.txt with current file-level edges")
-	updateAppImports       = flag.Bool("update-app-imports", false, "rewrite testdata/app_import_baseline.txt with current file-level edges")
-	updateDesktopUIImports = flag.Bool("update-desktop-ui-imports", false, "rewrite testdata/desktop_ui_import_baseline.txt with current file-level edges")
+	updateUIImports          = flag.Bool("update-ui-imports", false, "rewrite testdata/ui_import_baseline.txt with current file-level edges")
+	updateAppImports         = flag.Bool("update-app-imports", false, "rewrite testdata/app_import_baseline.txt with current file-level edges")
+	updateDesktopUIImports   = flag.Bool("update-desktop-ui-imports", false, "rewrite testdata/desktop_ui_import_baseline.txt with current file-level edges")
+	updateCoreDesktopImports = flag.Bool("update-core-desktop-imports", false, "rewrite testdata/core_desktop_import_baseline.txt with current file-level edges")
+	updateManagedImports     = flag.Bool("update-managed-imports", false, "rewrite testdata/managed_import_baseline.txt with current file-level edges")
 )
 
 func repoRoot(t *testing.T) string {
@@ -49,13 +51,13 @@ func TestRetiredPackagesNeverReturn(t *testing.T) {
 }
 
 func TestLayerImportBoundaries(t *testing.T) {
-	hard, uiRatchet, appRatchet, desktopRatchet, err := CheckLayerImports(repoRoot(t))
+	rep, err := CheckLayerImportsReport(repoRoot(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(hard) > 0 {
-		lines := make([]string, len(hard))
-		for i, v := range hard {
+	if len(rep.Hard) > 0 {
+		lines := make([]string, len(rep.Hard))
+		for i, v := range rep.Hard {
 			lines[i] = v.String()
 		}
 		t.Fatalf("forbidden cross-layer imports:\n  %s", strings.Join(lines, "\n  "))
@@ -63,7 +65,7 @@ func TestLayerImportBoundaries(t *testing.T) {
 
 	checkImportBaseline(
 		t,
-		uiRatchet,
+		rep.UIRatchet,
 		filepath.Join("testdata", "ui_import_baseline.txt"),
 		*updateUIImports,
 		"-update-ui-imports",
@@ -72,7 +74,7 @@ func TestLayerImportBoundaries(t *testing.T) {
 	)
 	checkImportBaseline(
 		t,
-		appRatchet,
+		rep.AppRatchet,
 		filepath.Join("testdata", "app_import_baseline.txt"),
 		*updateAppImports,
 		"-update-app-imports",
@@ -81,12 +83,30 @@ func TestLayerImportBoundaries(t *testing.T) {
 	)
 	checkImportBaseline(
 		t,
-		desktopRatchet,
+		rep.DesktopRatchet,
 		filepath.Join("testdata", "desktop_ui_import_baseline.txt"),
 		*updateDesktopUIImports,
 		"-update-desktop-ui-imports",
 		"new desktop-to-UI reverse coupling added (keep views in internal/ui instead)",
 		"desktop-to-UI reverse coupling shrank",
+	)
+	checkImportBaseline(
+		t,
+		rep.CoreDesktopRatchet,
+		filepath.Join("testdata", "core_desktop_import_baseline.txt"),
+		*updateCoreDesktopImports,
+		"-update-core-desktop-imports",
+		"new store/state/harness-to-desktop coupling added (invert dependency via narrow interface instead)",
+		"store/state/harness-to-desktop coupling shrank",
+	)
+	checkImportBaseline(
+		t,
+		rep.ManagedRatchet,
+		filepath.Join("testdata", "managed_import_baseline.txt"),
+		*updateManagedImports,
+		"-update-managed-imports",
+		"new cross-layer coupling added in managed internal/* package",
+		"managed internal/* cross-layer coupling shrank",
 	)
 }
 
@@ -192,6 +212,101 @@ func TestFileLevelImportRatchetRejectsNewFileInExistingPackage(t *testing.T) {
 	want := "internal/ui/settings/new_leak.go -> whaleisle/internal/desktop/media"
 	if len(grew) != 1 || grew[0] != want {
 		t.Fatalf("got grew=%v, want [%q]", grew, want)
+	}
+}
+
+func TestLayerRegistryRejectsUnregisteredDirectory(t *testing.T) {
+	tmp := t.TempDir()
+	p := filepath.Join(tmp, "internal", "brandnewpkg", "pkg.go")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("package brandnewpkg\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := CheckLayerImportsReport(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Hard) != 1 {
+		t.Fatalf("got hard=%v, want 1 unregistered-directory violation", rep.Hard)
+	}
+	if rep.Hard[0].File != "internal/brandnewpkg" || rep.Hard[0].ToPkg != "<unregistered-layer>" {
+		t.Fatalf("unexpected violation: %+v", rep.Hard[0])
+	}
+}
+
+func TestLayerRegistryInterceptsCoreDesktopAndManagedCrossLayerImports(t *testing.T) {
+	tmp := t.TempDir()
+	mustWrite := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(tmp, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// store/state/harness -> internal/desktop must land in CoreDesktopRatchet.
+	mustWrite("internal/store/sample/new.go", "package sample\nimport _ \"whaleisle/internal/desktop/media\"\n")
+	mustWrite("internal/state/new.go", "package state\nimport _ \"whaleisle/internal/desktop/openui\"\n")
+	mustWrite("internal/harness/new.go", "package harness\nimport _ \"whaleisle/internal/desktop/update\"\n")
+
+	// infra packages (e.g. internal/config) importing ui or desktop must be hard violations.
+	mustWrite("internal/config/bad_ui.go", "package config\nimport _ \"whaleisle/internal/ui/theme\"\n")
+	mustWrite("internal/config/bad_desktop.go", "package config\nimport _ \"whaleisle/internal/desktop/wallpapers\"\n")
+
+	// newly-managed domain packages importing desktop/ui/i18n/store/harness must land in ManagedRatchet
+	// (including ui/i18n, which is NOT exempted for lower-layer packages).
+	mustWrite("internal/openui/card/new_leak.go", "package card\nimport _ \"whaleisle/internal/desktop/media\"\n")
+	mustWrite("internal/projectflow/new_i18n.go", "package projectflow\nimport _ \"whaleisle/internal/ui/i18n\"\n")
+	mustWrite("internal/renderpolicy/new_store.go", "package renderpolicy\nimport _ \"whaleisle/internal/store/settings\"\n")
+
+	rep, err := CheckLayerImportsReport(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	hardKeys := map[string]bool{}
+	for _, v := range rep.Hard {
+		hardKeys[v.Key()] = true
+	}
+	for _, want := range []string{
+		"internal/config/bad_ui.go -> whaleisle/internal/ui/theme",
+		"internal/config/bad_desktop.go -> whaleisle/internal/desktop/wallpapers",
+	} {
+		if !hardKeys[want] {
+			t.Fatalf("missing expected hard violation %q; got %v", want, rep.Hard)
+		}
+	}
+
+	grewCore, shrankCore := diffImportBaseline(rep.CoreDesktopRatchet, map[string]bool{})
+	if len(shrankCore) != 0 {
+		t.Fatalf("unexpected shrank core-desktop edges: %v", shrankCore)
+	}
+	wantCore := []string{
+		"internal/harness/new.go -> whaleisle/internal/desktop/update",
+		"internal/state/new.go -> whaleisle/internal/desktop/openui",
+		"internal/store/sample/new.go -> whaleisle/internal/desktop/media",
+	}
+	if strings.Join(grewCore, "\n") != strings.Join(wantCore, "\n") {
+		t.Fatalf("got core-desktop grew=%v, want %v", grewCore, wantCore)
+	}
+
+	grewManaged, shrankManaged := diffImportBaseline(rep.ManagedRatchet, map[string]bool{})
+	if len(shrankManaged) != 0 {
+		t.Fatalf("unexpected shrank managed edges: %v", shrankManaged)
+	}
+	wantManaged := []string{
+		"internal/openui/card/new_leak.go -> whaleisle/internal/desktop/media",
+		"internal/projectflow/new_i18n.go -> whaleisle/internal/ui/i18n",
+		"internal/renderpolicy/new_store.go -> whaleisle/internal/store/settings",
+	}
+	if strings.Join(grewManaged, "\n") != strings.Join(wantManaged, "\n") {
+		t.Fatalf("got managed grew=%v, want %v", grewManaged, wantManaged)
 	}
 }
 

@@ -52,39 +52,152 @@ func hasPrefixOrExact(imp, prefix string) bool {
 	return imp == prefix || strings.HasPrefix(imp, prefix+"/")
 }
 
-// CheckLayerImports inspects production Go files under
-// internal/{dsh,app,store,ui,desktop,state,harness} in repoRoot and returns
-// hard violations (forbidden unconditionally) plus ratcheted UI-to-platform
-// imports (tracked in testdata/ui_import_baseline.txt), ratcheted non-i18n
-// app-to-UI imports (tracked in testdata/app_import_baseline.txt), and
-// ratcheted desktop-to-UI imports (tracked in
-// testdata/desktop_ui_import_baseline.txt).
-func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []ImportViolation, appRatchet []ImportViolation, desktopRatchet []ImportViolation, err error) {
+// LayerImportReport categorizes cross-layer import findings across all
+// top-level internal/* directories.
+type LayerImportReport struct {
+	Hard               []ImportViolation
+	UIRatchet          []ImportViolation
+	AppRatchet         []ImportViolation
+	DesktopRatchet     []ImportViolation
+	CoreDesktopRatchet []ImportViolation
+	ManagedRatchet     []ImportViolation
+}
+
+type layerRole string
+
+const (
+	layerInfra   layerRole = "infra"
+	layerDomain  layerRole = "domain"
+	layerGuard   layerRole = "guard"
+	layerDSH     layerRole = "dsh"
+	layerState   layerRole = "state"
+	layerStore   layerRole = "store"
+	layerHarness layerRole = "harness"
+	layerDesktop layerRole = "desktop"
+	layerUI      layerRole = "ui"
+	layerApp     layerRole = "app"
+)
+
+// internalLayerRegistry explicitly classifies every top-level directory under
+// internal/. Any new internal/<dir> not registered here is rejected as a hard
+// violation by CheckLayerImportsReport so packages can never fall into a blind
+// spot.
+var internalLayerRegistry = map[string]layerRole{
+	// Infrastructure, config, and pure leaf domain helpers (0 upward edges).
+	"accountcontact": layerInfra,
+	"accountdetails": layerInfra,
+	"config":         layerInfra,
+	"hostprovenance": layerInfra,
+	"markdownsyntax": layerInfra,
+	"mathrender":     layerInfra,
+	"paths":          layerInfra,
+	"petcare":        layerInfra,
+	"petgrowth":      layerInfra,
+	"petlook":        layerInfra,
+	"petwatch":       layerInfra,
+	"processutil":    layerInfra,
+	"product":        layerInfra,
+	"recovery":       layerInfra,
+	"rootio":         layerInfra,
+	"shortcutprefs":  layerInfra,
+	"shortcuts":      layerInfra,
+	"startuprec":     layerInfra,
+	"startupsuggest": layerInfra,
+	"startuptrace":   layerInfra,
+	"syslocale":      layerInfra,
+	"workflowrun":    layerInfra,
+
+	// Domain / flow packages with shrink-only ratcheted legacy cross-layer edges.
+	"accountlogin":    layerDomain,
+	"accountlogout":   layerDomain,
+	"credentials":     layerDomain,
+	"directorypicker": layerDomain,
+	"errcopy":         layerDomain,
+	"hoststate":       layerDomain,
+	"installhealth":   layerDomain,
+	"jobflow":         layerDomain,
+	"openui":          layerDomain,
+	"petdirect":       layerDomain,
+	"pluginmanager":   layerDomain,
+	"projectflow":     layerDomain,
+	"renderpolicy":    layerDomain,
+
+	// Architectural guards and test helpers.
+	"archguard":  layerGuard,
+	"cicoverage": layerGuard,
+	"testwait":   layerGuard,
+	"uipurity":   layerGuard,
+
+	// Core architectural layers.
+	"dsh":     layerDSH,
+	"state":   layerState,
+	"store":   layerStore,
+	"harness": layerHarness,
+	"desktop": layerDesktop,
+	"ui":      layerUI,
+	"app":     layerApp,
+}
+
+type layerPolicy struct {
+	forbid  []string
+	ratchet []string
+}
+
+func layerPolicies() map[layerRole]layerPolicy {
 	const (
 		modPrefix = "whaleisle/"
 		mygoUIPkg = "github.com/egoist/mygo/ui"
 	)
-	type layerCheck struct {
-		dir     string
-		layer   string
-		forbid  []string
-		ratchet []string
-	}
-	checks := []layerCheck{
-		{
-			dir:   filepath.Join(repoRoot, "internal", "dsh"),
-			layer: "dsh",
+	return map[layerRole]layerPolicy{
+		layerInfra: {
+			forbid: []string{
+				modPrefix + "internal/ui",
+				modPrefix + "internal/desktop",
+				modPrefix + "internal/app",
+				modPrefix + "internal/store",
+				modPrefix + "internal/harness",
+				modPrefix + "internal/state",
+				modPrefix + "cmd",
+				mygoUIPkg,
+			},
+		},
+		layerDomain: {
+			forbid: []string{
+				modPrefix + "internal/app",
+				modPrefix + "cmd",
+				mygoUIPkg,
+			},
+			ratchet: []string{
+				modPrefix + "internal/ui",
+				modPrefix + "internal/desktop",
+				modPrefix + "internal/harness",
+				modPrefix + "internal/store",
+			},
+		},
+		layerGuard: {
+			forbid: []string{
+				modPrefix + "internal/ui",
+				modPrefix + "internal/desktop",
+				modPrefix + "internal/app",
+				modPrefix + "internal/store",
+				modPrefix + "internal/harness",
+				modPrefix + "internal/state",
+				modPrefix + "cmd",
+				mygoUIPkg,
+			},
+		},
+		layerDSH: {
 			forbid: []string{
 				modPrefix + "internal/ui",
 				modPrefix + "internal/store",
 				modPrefix + "internal/app",
 				modPrefix + "internal/harness",
+				modPrefix + "internal/desktop",
 				modPrefix + "cmd",
+				mygoUIPkg,
 			},
 		},
-		{
-			dir:   filepath.Join(repoRoot, "internal", "app"),
-			layer: "app",
+		layerApp: {
 			forbid: []string{
 				modPrefix + "cmd",
 			},
@@ -92,18 +205,17 @@ func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []Imp
 				modPrefix + "internal/ui",
 			},
 		},
-		{
-			dir:   filepath.Join(repoRoot, "internal", "store"),
-			layer: "store",
+		layerStore: {
 			forbid: []string{
 				modPrefix + "internal/app",
 				modPrefix + "cmd",
 				modPrefix + "internal/ui",
 			},
+			ratchet: []string{
+				modPrefix + "internal/desktop",
+			},
 		},
-		{
-			dir:   filepath.Join(repoRoot, "internal", "ui"),
-			layer: "ui",
+		layerUI: {
 			forbid: []string{
 				modPrefix + "internal/app",
 				modPrefix + "cmd",
@@ -115,9 +227,7 @@ func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []Imp
 				modPrefix + "internal/credentials",
 			},
 		},
-		{
-			dir:   filepath.Join(repoRoot, "internal", "desktop"),
-			layer: "desktop",
+		layerDesktop: {
 			forbid: []string{
 				modPrefix + "internal/app",
 				modPrefix + "cmd",
@@ -127,9 +237,7 @@ func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []Imp
 				mygoUIPkg,
 			},
 		},
-		{
-			dir:   filepath.Join(repoRoot, "internal", "state"),
-			layer: "state",
+		layerState: {
 			forbid: []string{
 				modPrefix + "internal/ui",
 				modPrefix + "internal/app",
@@ -138,10 +246,11 @@ func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []Imp
 				modPrefix + "cmd",
 				mygoUIPkg,
 			},
+			ratchet: []string{
+				modPrefix + "internal/desktop",
+			},
 		},
-		{
-			dir:   filepath.Join(repoRoot, "internal", "harness"),
-			layer: "harness",
+		layerHarness: {
 			forbid: []string{
 				modPrefix + "internal/ui",
 				modPrefix + "internal/app",
@@ -149,15 +258,76 @@ func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []Imp
 				modPrefix + "cmd",
 				mygoUIPkg,
 			},
+			ratchet: []string{
+				modPrefix + "internal/desktop",
+			},
 		},
 	}
+}
 
-	fset := token.NewFileSet()
-	for _, lc := range checks {
-		if _, statErr := os.Stat(lc.dir); os.IsNotExist(statErr) {
+// CheckLayerImports inspects production Go files under internal/* in repoRoot
+// and returns hard violations (forbidden unconditionally, including any
+// unregistered internal/* directory) plus the legacy UI, app, and desktop-UI
+// ratchet slices. Callers that also validate the store/state/harness -> desktop
+// and newly-managed package ratchets should use CheckLayerImportsReport.
+func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []ImportViolation, appRatchet []ImportViolation, desktopRatchet []ImportViolation, err error) {
+	rep, err := CheckLayerImportsReport(repoRoot)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	return rep.Hard, rep.UIRatchet, rep.AppRatchet, rep.DesktopRatchet, nil
+}
+
+// CheckLayerImportsReport inspects all top-level directories under internal/ in
+// repoRoot against internalLayerRegistry. Any unregistered internal/<dir> is
+// reported as a hard violation.
+func CheckLayerImportsReport(repoRoot string) (LayerImportReport, error) {
+	const modPrefix = "whaleisle/"
+	var rep LayerImportReport
+
+	internalRoot := filepath.Join(repoRoot, "internal")
+	entries, readErr := os.ReadDir(internalRoot)
+	if readErr != nil {
+		if os.IsNotExist(readErr) {
+			return rep, nil
+		}
+		return rep, readErr
+	}
+
+	var dirNames []string
+	for _, e := range entries {
+		if !e.IsDir() {
 			continue
 		}
-		walkErr := filepath.WalkDir(lc.dir, func(p string, d os.DirEntry, walkErr error) error {
+		name := e.Name()
+		if name == "testdata" || strings.HasPrefix(name, ".") {
+			continue
+		}
+		dirNames = append(dirNames, name)
+	}
+	sort.Strings(dirNames)
+
+	policies := layerPolicies()
+	fset := token.NewFileSet()
+
+	for _, dirName := range dirNames {
+		role, ok := internalLayerRegistry[dirName]
+		if !ok {
+			rep.Hard = append(rep.Hard, ImportViolation{
+				FromPkg: modPrefix + "internal/" + dirName,
+				File:    "internal/" + dirName,
+				ToPkg:   "<unregistered-layer>",
+				Reason:  fmt.Sprintf("internal/%s is not registered in internalLayerRegistry; classify it in internal/archguard/archguard.go", dirName),
+			})
+			continue
+		}
+		pol, ok := policies[role]
+		if !ok {
+			return rep, fmt.Errorf("missing layer policy for role %q (internal/%s)", role, dirName)
+		}
+
+		dirPath := filepath.Join(internalRoot, dirName)
+		walkErr := filepath.WalkDir(dirPath, func(p string, d os.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
@@ -189,52 +359,66 @@ func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []Imp
 					continue
 				}
 				forbidden := false
-				for _, forbid := range lc.forbid {
+				for _, forbid := range pol.forbid {
 					if !hasPrefixOrExact(imp, forbid) {
 						continue
 					}
-					if lc.layer == "store" && imp == modPrefix+"internal/ui/i18n" {
+					if role == layerStore && imp == modPrefix+"internal/ui/i18n" {
 						continue
 					}
 					forbidden = true
-					hard = append(hard, ImportViolation{
+					rep.Hard = append(rep.Hard, ImportViolation{
 						FromPkg: fromPkg,
 						File:    relFile,
 						ToPkg:   imp,
-						Reason:  fmt.Sprintf("layer %s must not import %s", lc.layer, forbid),
+						Reason:  fmt.Sprintf("layer %s must not import %s", role, forbid),
 					})
 				}
 				if forbidden {
 					continue
 				}
-				for _, rat := range lc.ratchet {
+				for _, rat := range pol.ratchet {
 					if !hasPrefixOrExact(imp, rat) {
 						continue
 					}
-					if (lc.layer == "app" || lc.layer == "desktop") && imp == modPrefix+"internal/ui/i18n" {
+					if (role == layerApp || role == layerDesktop) && imp == modPrefix+"internal/ui/i18n" {
 						continue
 					}
-					switch lc.layer {
-					case "app":
-						appRatchet = append(appRatchet, ImportViolation{
+					switch role {
+					case layerApp:
+						rep.AppRatchet = append(rep.AppRatchet, ImportViolation{
 							FromPkg: fromPkg,
 							File:    relFile,
 							ToPkg:   imp,
 							Reason:  "app layer must not grow non-i18n UI coupling; keep presentation types in internal/ui",
 						})
-					case "desktop":
-						desktopRatchet = append(desktopRatchet, ImportViolation{
+					case layerDesktop:
+						rep.DesktopRatchet = append(rep.DesktopRatchet, ImportViolation{
 							FromPkg: fromPkg,
 							File:    relFile,
 							ToPkg:   imp,
 							Reason:  "desktop layer must not grow UI or mygo/ui reverse coupling; keep views in internal/ui",
 						})
-					default:
-						uiRatchet = append(uiRatchet, ImportViolation{
+					case layerUI:
+						rep.UIRatchet = append(rep.UIRatchet, ImportViolation{
 							FromPkg: fromPkg,
 							File:    relFile,
 							ToPkg:   imp,
 							Reason:  "UI layer must not grow direct platform/harness coupling; move orchestration into internal/app",
+						})
+					case layerStore, layerState, layerHarness:
+						rep.CoreDesktopRatchet = append(rep.CoreDesktopRatchet, ImportViolation{
+							FromPkg: fromPkg,
+							File:    relFile,
+							ToPkg:   imp,
+							Reason:  fmt.Sprintf("%s layer must not grow direct internal/desktop coupling; invert dependency via narrow interface", role),
+						})
+					case layerDomain:
+						rep.ManagedRatchet = append(rep.ManagedRatchet, ImportViolation{
+							FromPkg: fromPkg,
+							File:    relFile,
+							ToPkg:   imp,
+							Reason:  fmt.Sprintf("domain package %s must not grow cross-layer coupling to %s", fromPkg, rat),
 						})
 					}
 				}
@@ -242,10 +426,10 @@ func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []Imp
 			return nil
 		})
 		if walkErr != nil {
-			return nil, nil, nil, nil, walkErr
+			return rep, walkErr
 		}
 	}
-	return hard, uiRatchet, appRatchet, desktopRatchet, nil
+	return rep, nil
 }
 
 // CheckRetiredImports scans production Go files under repoRoot for imports of

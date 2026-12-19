@@ -2,15 +2,15 @@ package config
 
 import (
 	"encoding/json"
-	"whaleisle/internal/ui/theme"
+	"whaleisle/internal/renderpolicy"
 )
 
 const appearanceKey = "goAppearance"
 
-func (s *Store) Appearance() (theme.Preferences, error) {
+func (s *Store) Appearance() (renderpolicy.ThemePreferences, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p := theme.Defaults()
+	p := renderpolicy.DefaultThemePreferences()
 	if raw := s.raw[appearanceKey]; len(raw) > 0 {
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return p, err
@@ -20,16 +20,16 @@ func (s *Store) Appearance() (theme.Preferences, error) {
 }
 
 var (
-	appearancePrefsFields = structJSONFields[theme.Preferences]()
-	fontPrefFields        = structJSONFields[theme.FontPreference]()
-	themeFamilyFields     = structJSONFields[theme.Family]()
-	themeSeedFields       = structJSONFields[theme.Seed]()
+	appearancePrefsFields = structJSONFields[renderpolicy.ThemePreferences]()
+	fontPrefFields        = structJSONFields[renderpolicy.ThemeFontPreference]()
+	themeFamilyFields     = structJSONFields[renderpolicy.ThemeFamily]()
+	themeSeedFields       = structJSONFields[renderpolicy.ThemeSeed]()
 	appearanceFontKeys    = [5]string{"interface", "chat", "code", "composer", "terminal"}
 )
 
 // SaveAppearance commits native appearance preferences without changing unrelated config
 // and preserves unknown fields inside goAppearance, its fonts, and matched custom themes.
-func (s *Store) SaveAppearance(p theme.Preferences) error {
+func (s *Store) SaveAppearance(p renderpolicy.ThemePreferences) error {
 	unlock, err := s.beginSyncWrite()
 	if err != nil {
 		return err
