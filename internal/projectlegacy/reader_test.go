@@ -1,11 +1,14 @@
 package projectlegacy
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -199,10 +202,154 @@ func TestReaderNeverMutates(t *testing.T) {
 
 func TestReadMaterialRejectsEscape(t *testing.T) {
 	root := t.TempDir()
-	if _, err := ReadMaterial(root, "../outside"); err == nil {
-		t.Fatal("path escape must fail")
+	for _, bad := range []string{
+		"",
+		"../outside",
+		"/absolute",
+		`\absolute`,
+		"docs/../notes.md",
+		"docs//report.md",
+		"docs/",
+		".",
+	} {
+		if _, err := ReadMaterial(root, bad); err == nil {
+			t.Fatalf("ReadMaterial(%q) must fail", bad)
+		}
 	}
-	if _, err := ReadMaterial(root, "/absolute"); err == nil {
-		t.Fatal("absolute path must fail")
+	if _, err := ReadMaterial("", "notes.md"); err == nil {
+		t.Fatal("empty storageRoot must fail")
+	}
+}
+
+func TestMaterialsRejectSymlinkEscape(t *testing.T) {
+	outsideDir := t.TempDir()
+	canaryPath := filepath.Join(outsideDir, "canary.txt")
+	const canaryBody = "outside-canary-projectlegacy-symlink-test\n"
+	if err := os.WriteFile(canaryPath, []byte(canaryBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	storageRoot := t.TempDir()
+	if err := os.WriteFile(filepath.Join(storageRoot, "decisions.md"), []byte("keep-me\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(canaryPath, filepath.Join(storageRoot, "notes.md")); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(storageRoot, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(storageRoot, "docs", "legit.md"), []byte("legit-doc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(canaryPath, filepath.Join(storageRoot, "docs", "escape.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(storageRoot, "docs", "escape-dir")); err != nil {
+		t.Fatal(err)
+	}
+
+	// MemoryMaterials must skip symlinked notes.md and never leak outside canary.
+	mem := MemoryMaterials(storageRoot)
+	if _, ok := mem["notes.md"]; ok {
+		t.Fatalf("MemoryMaterials must reject symlinked notes.md, got %q", mem["notes.md"])
+	}
+	for k, v := range mem {
+		if strings.Contains(v, "outside-canary") {
+			t.Fatalf("MemoryMaterials leaked outside canary under %q", k)
+		}
+	}
+	if mem["decisions.md"] != "keep-me" {
+		t.Fatalf("MemoryMaterials decisions.md = %q, want %q", mem["decisions.md"], "keep-me")
+	}
+
+	// ReadMaterial must reject symlinked root file, symlinked docs file, and symlinked subdir.
+	for _, rel := range []string{"notes.md", "docs/escape.md", "docs/escape-dir/canary.txt"} {
+		if body, err := ReadMaterial(storageRoot, rel); err == nil {
+			t.Fatalf("ReadMaterial(%q) succeeded with %q, want error", rel, body)
+		}
+	}
+	if body, err := ReadMaterial(storageRoot, "docs/legit.md"); err != nil || body != "legit-doc\n" {
+		t.Fatalf("ReadMaterial(docs/legit.md) = %q, %v", body, err)
+	}
+
+	// ListMaterials must omit symlinked files and symlinked subdirs.
+	listed := ListMaterials(storageRoot)
+	names := map[string]bool{}
+	for _, item := range listed {
+		names[item.Name] = true
+	}
+	if names["notes.md"] || names["docs/escape.md"] || names["docs/escape-dir/canary.txt"] {
+		t.Fatalf("ListMaterials included symlinked entries: %+v", listed)
+	}
+	if !names["decisions.md"] || !names["docs/legit.md"] {
+		t.Fatalf("ListMaterials missing regular entries: %+v", listed)
+	}
+}
+
+func TestMaterialsRejectSymlinkedDocsDir(t *testing.T) {
+	outsideDocs := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outsideDocs, "secret.md"), []byte("secret-doc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	storageRoot := t.TempDir()
+	if err := os.Symlink(outsideDocs, filepath.Join(storageRoot, "docs")); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+
+	if listed := ListMaterials(storageRoot); len(listed) != 0 {
+		t.Fatalf("ListMaterials must ignore symlinked docs dir, got %+v", listed)
+	}
+	if body, err := ReadMaterial(storageRoot, "docs/secret.md"); err == nil {
+		t.Fatalf("ReadMaterial must reject symlinked docs dir, got %q", body)
+	}
+}
+
+func TestMaterialsRejectOversizedFiles(t *testing.T) {
+	storageRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(storageRoot, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	oversized := bytes.Repeat([]byte("a"), 4<<20) // 4 MiB
+	if err := os.WriteFile(filepath.Join(storageRoot, "notes.md"), oversized, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(storageRoot, "decisions.md"), []byte("small-ok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(storageRoot, "docs", "oversized.txt"), oversized, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exactLimit := bytes.Repeat([]byte("b"), int(maxMaterialBytes))
+	if err := os.WriteFile(filepath.Join(storageRoot, "docs", "exact.txt"), exactLimit, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	mem := MemoryMaterials(storageRoot)
+	if _, ok := mem["notes.md"]; ok {
+		t.Fatal("MemoryMaterials must skip oversized notes.md")
+	}
+	if mem["decisions.md"] != "small-ok" {
+		t.Fatalf("MemoryMaterials decisions.md = %q, want %q", mem["decisions.md"], "small-ok")
+	}
+
+	if _, err := ReadMaterial(storageRoot, "docs/oversized.txt"); !errors.Is(err, errMaterialTooLarge) {
+		t.Fatalf("ReadMaterial(docs/oversized.txt) err = %v, want %v", err, errMaterialTooLarge)
+	}
+	if body, err := ReadMaterial(storageRoot, "docs/exact.txt"); err != nil || int64(len(body)) != maxMaterialBytes {
+		t.Fatalf("ReadMaterial(docs/exact.txt) len=%d err=%v, want len=%d nil", len(body), err, maxMaterialBytes)
+	}
+}
+
+func TestMaterialsMissingOrEmptyStorageRoot(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "does-not-exist")
+	for _, root := range []string{"", missing} {
+		if mats := ListMaterials(root); len(mats) != 0 {
+			t.Fatalf("ListMaterials(%q) = %+v, want empty", root, mats)
+		}
+		if mem := MemoryMaterials(root); len(mem) != 0 {
+			t.Fatalf("MemoryMaterials(%q) = %+v, want empty", root, mem)
+		}
 	}
 }
