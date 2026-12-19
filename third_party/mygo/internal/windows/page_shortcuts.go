@@ -47,4 +47,3 @@ func (w *window) reportWebApplicationKey(args uintptr, vk uint32, down bool) boo
 	receiver.WebApplicationKey(vk, mods&accelerator.Ctrl != 0, mods&accelerator.Alt != 0, mods&accelerator.Shift != 0, mods&accelerator.Super != 0, uint32(lparam)&(1<<30) != 0)
 	return false
 }
-

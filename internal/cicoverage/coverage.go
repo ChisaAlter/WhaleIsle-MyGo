@@ -49,7 +49,6 @@ var scanExcludedDirs = map[string]bool{
 // whose directory stops containing test files, is stale: the guard fails so
 // the table stays honest instead of quietly hiding coverage regressions.
 var UncoveredExemptions = map[string]string{
-	"./third_party/mygo/internal/gpu/metal":   "build tag darwin only; third_party/mygo Metal GPU tests are not wired into macos-native-packages",
 	"./tools/functional-local-settings-check": "build tag functionalacceptance only; the tests require a staged desktop runtime (WHALEISLE_FUNCTIONAL_RUNTIME with bundled node and vendor/deepseek-harness) plus explicit owned roots, so they run in the manual functional-acceptance harness rather than on a hosted runner",
 }
 
@@ -60,48 +59,13 @@ var UncoveredExemptions = map[string]string{
 // packages not yet wired into -race). Stale entries whose package gains full
 // -race coverage or loses its tests fail TestAllTestedPackagesRaceCoveredByCI.
 var RaceUncoveredExemptions = map[string]string{
-	"./internal/installhealth":                             "all source and test files are //go:build windows (Win32 JobObject, Restart Manager rstrtmgr.dll, CreateToolhelp32Snapshot for NSIS installer); runs on windows-latest without -race",
-	"./third_party/mygo":                                   "vendored third_party/mygo root package runs without -race in go-quality",
-	"./third_party/mygo/cmd/mygo":                          "vendored third_party/mygo CLI package runs without -race in go-quality",
-	"./third_party/mygo/examples/counter-native":           "vendored third_party/mygo example package runs without -race in go-quality",
-	"./third_party/mygo/examples/effort-slider":            "vendored third_party/mygo example package runs without -race in go-quality",
-	"./third_party/mygo/examples/gallery":                  "vendored third_party/mygo example package runs without -race in go-quality",
-	"./third_party/mygo/examples/vibrancy":                 "vendored third_party/mygo example package runs without -race in go-quality",
-	"./third_party/mygo/internal/accelerator":              "vendored third_party/mygo package runs without -race in go-quality",
-	"./third_party/mygo/internal/darwin":                   "vendored third_party/mygo package runs without -race in go-quality",
-	"./third_party/mygo/internal/e2e":                      "vendored third_party/mygo package runs without -race in go-quality",
-	"./third_party/mygo/internal/fake":                     "vendored third_party/mygo package runs without -race in go-quality",
-	"./third_party/mygo/internal/gamut":                    "vendored third_party/mygo package runs without -race in go-quality",
-	"./third_party/mygo/internal/gpu":                      "vendored third_party/mygo package runs without -race in go-quality",
-	"./third_party/mygo/internal/gpu/d3d11":                "Windows Direct3D 11 GPU tests run only on windows-latest without -race",
-	"./third_party/mygo/internal/gpu/d3d11/device":         "Windows Direct3D 11 device tests run only on windows-latest without -race",
-	"./third_party/mygo/internal/gpu/d3d11/roundclip":      "Windows Direct3D 11 roundclip tests run only on windows-latest without -race",
-	"./third_party/mygo/internal/gpu/gl":                   "vendored third_party/mygo package runs without -race in go-quality",
-	"./third_party/mygo/internal/gpu/metal":                "build tag darwin only; third_party/mygo Metal GPU tests are not wired into macos-native-packages",
-	"./third_party/mygo/internal/linux":                    "vendored third_party/mygo package runs without -race in go-quality",
-	"./third_party/mygo/internal/platform":                 "vendored third_party/mygo package runs without -race in go-quality",
-	"./third_party/mygo/internal/raster":                   "vendored third_party/mygo package runs without -race in go-quality",
-	"./third_party/mygo/internal/scene":                    "vendored third_party/mygo package runs without -race in go-quality",
-	"./third_party/mygo/internal/svg":                      "vendored third_party/mygo package runs without -race in go-quality",
-	"./third_party/mygo/internal/text":                     "Windows DirectWrite text invariants run on windows-latest without -race",
-	"./third_party/mygo/internal/tsgen":                    "vendored third_party/mygo package runs without -race in go-quality",
-	"./third_party/mygo/internal/uimigrate":                "vendored third_party/mygo package runs without -race in go-quality",
-	"./third_party/mygo/internal/uivet":                    "vendored third_party/mygo package runs without -race in go-quality",
-	"./third_party/mygo/internal/update":                   "vendored third_party/mygo package runs without -race in go-quality",
-	"./third_party/mygo/internal/windows":                  "vendored third_party/mygo package runs without -race in go-quality",
-	"./third_party/mygo/plugins/fetch":                     "vendored third_party/mygo plugin package runs without -race in go-quality",
-	"./third_party/mygo/plugins/glass":                     "vendored third_party/mygo plugin package runs without -race in go-quality",
-	"./third_party/mygo/plugins/sqlite":                    "vendored third_party/mygo plugin package runs without -race in go-quality",
-	"./third_party/mygo/plugins/terminal":                  "vendored third_party/mygo plugin package runs without -race in go-quality",
-	"./third_party/mygo/plugins/terminal/internal/pty":     "vendored third_party/mygo plugin package runs without -race in go-quality",
-	"./third_party/mygo/plugins/terminal/internal/vt":      "vendored third_party/mygo plugin package runs without -race in go-quality",
-	"./third_party/mygo/plugins/updater":                   "vendored third_party/mygo plugin package runs without -race in go-quality",
-	"./third_party/mygo/plugins/updater/internal/markdown": "vendored third_party/mygo plugin package runs without -race in go-quality",
-	"./third_party/mygo/plugins/updater/native":            "vendored third_party/mygo plugin package runs without -race in go-quality",
-	"./third_party/mygo/plugins/websocket":                 "vendored third_party/mygo plugin package runs without -race in go-quality",
-	"./third_party/mygo/singleinstance":                    "vendored third_party/mygo package runs without -race in go-quality",
-	"./third_party/mygo/transfer":                          "vendored third_party/mygo package runs without -race in go-quality",
-	"./tools/functional-local-settings-check":              "build tag functionalacceptance only; requires staged desktop runtime outside hosted CI runners",
+	"./internal/installhealth":                        "all source and test files are //go:build windows (Win32 JobObject, Restart Manager rstrtmgr.dll, CreateToolhelp32Snapshot for NSIS installer); runs on windows-latest without -race",
+	"./third_party/mygo/cmd/mygo":                     "cross-compilation tests fail when CGO_ENABLED=1 is inherited from the race test environment; runs on ubuntu-latest without -race in go-quality",
+	"./third_party/mygo/internal/gpu/d3d11":           "Windows Direct3D 11 GPU tests run only on windows-latest without -race",
+	"./third_party/mygo/internal/gpu/d3d11/device":    "Windows Direct3D 11 device tests run only on windows-latest without -race",
+	"./third_party/mygo/internal/gpu/d3d11/roundclip": "Windows Direct3D 11 roundclip tests run only on windows-latest without -race",
+	"./third_party/mygo/internal/text":                "TestSpanPadXWraps fails under Linux Pango metrics; Windows DirectWrite and macOS CoreText invariants run on windows-latest and macos-latest without -race",
+	"./tools/functional-local-settings-check":         "build tag functionalacceptance only; requires staged desktop runtime outside hosted CI runners",
 }
 
 // UntestedInternalExemptions lists packages under internal/ that deliberately
