@@ -270,8 +270,9 @@ func formPaneMemoKey(c *ui.Context, m Model, snap settings.ViewState, active Sec
 		boolPtrMemo(k, a.ShowArchivedList)
 		boolPtrMemo(k, a.ShowViewTabs)
 		boolPtrMemo(k, a.AutoAllowTools)
+		boolPtrMemo(k, a.ShellIntegration)
 		projectPreferenceMemo(k, a.Project)
-		k.b(a.OnSetShowArchivedList != nil, a.OnSetViewTabs != nil, a.OnSetAutoAllowTools != nil, failure.failed()).
+		k.b(a.OnSetShowArchivedList != nil, a.OnSetViewTabs != nil, a.OnSetAutoAllowTools != nil, a.OnSetShellIntegration != nil, failure.failed()).
 			s(failure.sentence, failure.detail)
 		return k.sum(), true
 
