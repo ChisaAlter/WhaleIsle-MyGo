@@ -112,14 +112,6 @@ func conversationHeaderTitleRow(c *ui.Context, m Model, snap session.ViewState, 
 			}
 		})
 		ui.Row(c).Key("conversation-header-corner").Shrink(0).AlignItems(ui.Center).Children(func() {
-			if false && m.OnOpenWhaleSettings != nil {
-				for _, item := range snap.Items {
-					if item.SessionID == snap.SelectedID && item.Presentation != nil && item.Presentation.Owner == "dsh-whale:assistant" {
-						conversationHeaderButton(c, "conversation-whale-settings", archiveText("助理设置", "Assistant settings"), "SettingsOutline", true, muted, m.OnOpenWhaleSettings, 0)
-						break
-					}
-				}
-			}
 			if m.ConversationContributions != nil {
 				m.ConversationContributions(c, snap, "conversation.session.header.corner")
 			}

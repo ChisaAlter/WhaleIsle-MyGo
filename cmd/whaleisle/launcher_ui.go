@@ -42,9 +42,6 @@ func desktopSystemIntegration(apply func() error) error {
 	return launcherctl.DesktopSystemIntegration(apply)
 }
 func desktopComponentRoots() []string { return launcherctl.DesktopComponentRoots() }
-func (s *mainState) openStartupRecovery(dir string, cfg *config.Store) {
-	s.launcherController().OpenStartupRecovery(dir, cfg, buildVersion)
-}
 func (s *mainState) coldStartupAllowed(cfg config.Config, importReady bool) bool {
 	return s.launcherController().ColdStartupAllowed(cfg, importReady)
 }
