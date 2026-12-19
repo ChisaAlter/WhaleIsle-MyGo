@@ -76,21 +76,23 @@ func pluginPackages(c *ui.Context, a *PluginsAccess, fg, muted ui.Color) {
 	opFailed := a.OperationMessage != "" && isPluginOperationFailure(a.OperationMessage)
 	settingsAlert(c, "plugins:79-error", opFailed, errcopy.SentenceText(a.OperationMessage), a.OperationMessage)
 	settingsNotice(c, "plugins:79", a.OperationMessage != "" && !opFailed, func() string { return a.OperationMessage })
-	if a.Activation.Pending {
-		message := pluginsText("插件变更已保存，等待重启生效。", "Plugin changes are saved and await a runtime restart.")
-		if a.Activation.Failed {
-			message = pluginsText("重启失败，已保存的变更仍待生效。", "Restart failed. Saved changes still await activation.")
-		}
-		if a.Activation.Restarting {
-			message = pluginsText("正在重启运行时…", "Restarting the runtime…")
-		}
-		ui.Text(c, message).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
-		if a.CanRestart && !a.Busy && !a.Activation.Restarting && a.OnRestart != nil {
-			if kPrimary(c, pluginsText("重启运行时并应用", "Restart runtime and apply"), false).AlignSelf(ui.Start).Clicked() {
-				a.OnRestart()
+	ui.Row(c).FillWidth().Height(design.Sp(8)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
+		if a.Activation.Pending {
+			message := pluginsText("插件变更已保存，等待重启生效。", "Plugin changes are saved and await a runtime restart.")
+			if a.Activation.Failed {
+				message = pluginsText("重启失败，已保存的变更仍待生效。", "Restart failed. Saved changes still await activation.")
+			}
+			if a.Activation.Restarting {
+				message = pluginsText("正在重启运行时…", "Restarting the runtime…")
+			}
+			ui.Text(c, message).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted).Grow(1).MinWidth(0)
+			if a.CanRestart && !a.Busy && !a.Activation.Restarting && a.OnRestart != nil {
+				if kPrimary(c, pluginsText("重启运行时并应用", "Restart runtime and apply"), false).Shrink(0).Clicked() {
+					a.OnRestart()
+				}
 			}
 		}
-	}
+	})
 	if !a.HasListRPC {
 		ui.Text(c, i18n.T(i18n.KeySettingsPluginsNoRPC)).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 	}

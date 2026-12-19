@@ -84,6 +84,8 @@ func workbenchDocumentsSection(c *ui.Context, m Model, o *ObserverState, p proje
 			ui.Text(c, d.Text).FillWidth().MinWidth(0).FontSize(fonttheme.InterfaceSize(12)).Selectable()
 		case d.Error == "":
 			ui.Text(c, tr("正在读取预览…", "Loading preview…")).FontSize(fonttheme.InterfaceSize(12))
+		default:
+			ui.Text(c, tr("文档预览暂不可用。", "Document preview is unavailable.")).FontSize(fonttheme.InterfaceSize(12))
 		}
 	}
 }
