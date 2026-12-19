@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -602,5 +603,78 @@ func TestTerminalShutdownHooksRunDirectlyWithoutRunOnMain(t *testing.T) {
 	}
 	if closeCalls.Load() != 1 {
 		t.Fatalf("closeTerminalSessionsWait calls = %d, want 1", closeCalls.Load())
+	}
+}
+
+func TestLocalTaskRunningCountConcurrentWithUIPanelMutationsRaceFree(t *testing.T) {
+	root := t.TempDir()
+	s := &mainState{}
+	seedActiveTerminalSession(s, root)
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					_ = s.localTaskRunningCount()
+				}
+			}
+		}()
+	}
+
+	// Simulate UI-thread frame loop: read terminalPanel under s.mu, release s.mu,
+	// then mutate the panel lock-free while background goroutines call localTaskRunningCount.
+	for i := range 100 {
+		s.mu.Lock()
+		p := s.terminalPanel
+		s.mu.Unlock()
+		if p != nil {
+			p.Restart(false)
+			if i%10 == 0 {
+				p.Close()
+				seedActiveTerminalSession(s, root)
+			}
+		}
+	}
+
+	close(stop)
+	wg.Wait()
+}
+
+func TestLocalTaskRunningCountDoesNotBlockWhenUIThreadIsStalled(t *testing.T) {
+	origRunOnMain := runOnMain
+	t.Cleanup(func() { runOnMain = origRunOnMain })
+
+	unblockMain := make(chan struct{})
+	t.Cleanup(func() { close(unblockMain) })
+
+	var mainCalls atomic.Int32
+	runOnMain = func(fn func()) {
+		mainCalls.Add(1)
+		<-unblockMain
+		fn()
+	}
+
+	s := &mainState{}
+	seedActiveTerminalSession(s, t.TempDir())
+
+	done := make(chan int, 1)
+	go func() {
+		done <- s.localTaskRunningCount()
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("localTaskRunningCount blocked while UI thread was stalled")
+	}
+	if mainCalls.Load() != 0 {
+		t.Fatalf("localTaskRunningCount invoked runOnMain %d times, want 0", mainCalls.Load())
 	}
 }

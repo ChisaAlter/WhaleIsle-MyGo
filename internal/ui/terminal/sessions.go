@@ -198,7 +198,9 @@ func (s *Sessions) CloseWorkspace(root string) {
 }
 
 // RunningCount includes live PTYs in every workspace, including hidden tabs.
-// Access is serialized by the main state's lock, like the other session methods.
+// Access to Sessions.panels is serialized by the main state's lock, while each
+// Panel.RunningCount reads an immutable atomic terminal-handle snapshot so it
+// is safe to call concurrently with UI-thread panel mutations.
 func (s *Sessions) RunningCount() int {
 	count := 0
 	for _, panel := range s.panels {

@@ -51,6 +51,9 @@ type Panel struct {
 	renamingID           uint64
 	renameDraft          string
 	renameSeed           string
+	// liveTerms holds an immutable snapshot of live terminal handles for
+	// lock-free concurrent reads by RunningCount.
+	liveTerms atomic.Pointer[[]*myterm.Terminal]
 }
 
 var newNativeTerminal = myterm.New
@@ -70,6 +73,7 @@ func openPanel(workspaceRoot string, dark bool, shell terminalruntime.ShellOptio
 	p.SetDefaultShell(shell)
 	p.SetShellIntegration(shellIntegration, shellIntegrationRoot)
 	_ = p.createPane(dark, false, false)
+	p.syncLiveTerms()
 	return p
 }
 
@@ -108,8 +112,30 @@ func (p *Panel) Workspace() string {
 	return p.cwd
 }
 
+func (p *Panel) syncLiveTerms() {
+	if p == nil {
+		return
+	}
+	var snapshot []*myterm.Terminal
+	if len(p.panes) == 0 {
+		if p.Term != nil {
+			snapshot = []*myterm.Terminal{p.Term}
+		}
+	} else {
+		snapshot = make([]*myterm.Terminal, 0, len(p.panes))
+		for _, pane := range p.panes {
+			if pane != nil && pane.term != nil {
+				snapshot = append(snapshot, pane.term)
+			}
+		}
+	}
+	p.liveTerms.Store(&snapshot)
+}
+
 // RunningCount counts live PTYs, including hidden panes, without counting
-// retained output from an exited process. The caller serializes panel access.
+// retained output from an exited process. It reads an immutable atomic snapshot
+// of terminal handles, so background goroutines may call it concurrently with
+// UI-thread panel mutations.
 func (p *Panel) RunningCount() int {
 	if p == nil {
 		return 0
@@ -125,6 +151,15 @@ func (p *Panel) RunningCount() int {
 			return true
 		}
 	}
+	if snapshot := p.liveTerms.Load(); snapshot != nil {
+		count := 0
+		for _, term := range *snapshot {
+			if running(term) {
+				count++
+			}
+		}
+		return count
+	}
 	if len(p.panes) == 0 {
 		if running(p.Term) {
 			return 1
@@ -133,7 +168,7 @@ func (p *Panel) RunningCount() int {
 	}
 	count := 0
 	for _, pane := range p.panes {
-		if running(pane.term) {
+		if pane != nil && running(pane.term) {
 			count++
 		}
 	}
@@ -185,6 +220,7 @@ func (p *Panel) detachTerminals() []*myterm.Terminal {
 	p.renamingID, p.renameDraft, p.renameSeed = 0, "", ""
 	p.Term, p.Err = nil, nil
 	p.notice = ""
+	p.syncLiveTerms()
 	return terms
 }
 
