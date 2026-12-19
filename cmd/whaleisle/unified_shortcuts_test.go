@@ -2,10 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"whaleisle/internal/config"
 	"whaleisle/internal/shortcutprefs"
 	"whaleisle/internal/shortcuts"
+	"whaleisle/internal/ui/i18n"
 )
 
 func TestUnifiedShortcutNativeProductPersistence(t *testing.T) {
@@ -163,5 +166,136 @@ func TestMacOSTerminalFindBindingNotClearedAndBatchResetSaves(t *testing.T) {
 	resetRes := prefs.Apply("native", setRes.Snapshot.Revision, edits)
 	if resetRes.Status != "saved" {
 		t.Fatalf("batch reset on desktop:macos failed: %+v", resetRes)
+	}
+}
+
+func TestRestoreDefaultConflictFormatsLocalizedErrorAndRollsBackWithRealStore(t *testing.T) {
+	for _, tc := range []struct {
+		locale   string
+		wantName string
+	}{
+		{locale: i18n.LocaleZH, wantName: "新建对话"},
+		{locale: i18n.LocaleEN, wantName: "New conversation"},
+	} {
+		t.Run(tc.locale, func(t *testing.T) {
+			prev := i18n.Locale()
+			i18n.SetLocale(tc.locale)
+			t.Cleanup(func() { i18n.SetLocale(prev) })
+
+			cfg, err := config.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := &mainState{cfgStore: cfg}
+			e := s.pageShortcutEditor()
+
+			defaultSettings := e.Default("settings.open")
+			*e.Draft("settings.open") = "Mod+Alt+F12"
+			if !e.SaveRow("settings.open", false) {
+				t.Fatalf("customize settings.open failed: %s", e.Err)
+			}
+			*e.Draft("session.new") = defaultSettings
+			if !e.SaveRow("session.new", false) {
+				t.Fatalf("bind session.new to settings.open default failed: %s", e.Err)
+			}
+
+			e.ResetDraft("settings.open")
+			if e.SaveRow("settings.open", true) {
+				t.Fatal("conflicting restore-default unexpectedly succeeded")
+			}
+			if !e.IsConflictError() || e.IsPersistenceError() {
+				t.Fatalf("wrong error classification: kind=%v err=%q", e.ErrorKind(), e.Err)
+			}
+			if !strings.Contains(e.Err, tc.wantName) {
+				t.Fatalf("conflict error missing localized command name %q: %q", tc.wantName, e.Err)
+			}
+			if strings.Contains(strings.ToLower(e.Err), "save failed; draft retained") || strings.Contains(e.Err, "conflict;") {
+				t.Fatalf("conflict error leaked persistence wrapper or raw status: %q", e.Err)
+			}
+			if *e.Draft("settings.open") != "Mod+Alt+F12" {
+				t.Fatalf("draft not rolled back: got %q, want Mod+Alt+F12", *e.Draft("settings.open"))
+			}
+			if e.Dirty() {
+				t.Fatal("editor remained dirty after restore-default conflict")
+			}
+		})
+	}
+}
+
+func TestRestoreAllDefaultsConflictReturnsTypedConflictAndPreservesSnapshot(t *testing.T) {
+	prev := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleZH)
+	t.Cleanup(func() { i18n.SetLocale(prev) })
+
+	cfg, err := config.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &mainState{cfgStore: cfg}
+	e := s.pageShortcutEditor()
+
+	// Move settings.open away from its default so we can install a cross-owner fixed reservation on Mod+,.
+	*e.Draft("settings.open") = "Mod+Alt+F12"
+	if !e.SaveRow("settings.open", false) {
+		t.Fatalf("customize settings.open failed: %s", e.Err)
+	}
+
+	prefs := s.pageShortcutPreferences()
+	snap := prefs.SetDefinitions("product", []shortcutprefs.Definition{
+		{
+			ID:       "product.fixed.comma",
+			Defaults: map[string]shortcutprefs.Binding{},
+			Fixed:    []shortcutprefs.Binding{{Code: "Comma", Modifiers: []string{"primary"}}},
+		},
+	})
+	if snap.Status != "ready" {
+		t.Fatalf("register product fixed reservation failed: %+v", snap)
+	}
+	// Reconcile editor revision so ConfirmReset hits conflict rather than stale.
+	e = s.pageShortcutEditor()
+
+	e.RequestReset()
+	if e.ConfirmReset() {
+		t.Fatal("ConfirmReset unexpectedly succeeded despite cross-owner fixed conflict")
+	}
+	if !e.IsConflictError() || e.IsPersistenceError() {
+		t.Fatalf("ConfirmReset misclassified conflict: kind=%v err=%q", e.ErrorKind(), e.Err)
+	}
+	var ce *shortcuts.ConflictError
+	if !errors.As(e.LastError(), &ce) || len(ce.Conflicts) == 0 {
+		t.Fatalf("ConfirmReset lost typed ConflictError: %v", e.LastError())
+	}
+	if strings.Contains(e.Err, "conflict") {
+		t.Fatalf("ConfirmReset leaked raw status string: %q", e.Err)
+	}
+	if got := s.pageShortcutBindings()["settings.open"]; got != "Mod+Alt+F12" {
+		t.Fatalf("accepted snapshot mutated after failed reset-all: got %q, want Mod+Alt+F12", got)
+	}
+}
+
+func TestShortcutApplyErrorClassifiesConflictVsPersistence(t *testing.T) {
+	conflictErr := shortcutApplyError(shortcutprefs.Result{
+		Status:    "conflict",
+		Conflicts: []string{"session.new"},
+	})
+	var ce *shortcuts.ConflictError
+	if !errors.As(conflictErr, &ce) {
+		t.Fatalf("expected typed ConflictError, got %T (%v)", conflictErr, conflictErr)
+	}
+	if len(ce.Conflicts) != 1 || ce.Conflicts[0] != "session.new" {
+		t.Fatalf("Conflicts not preserved: %+v", ce)
+	}
+
+	for _, status := range []string{"stale", "write-failed", "unreadable", "not-ready"} {
+		err := shortcutApplyError(shortcutprefs.Result{Status: status})
+		if err == nil {
+			t.Fatalf("status %q returned nil error", status)
+		}
+		if shortcuts.IsConflictError(err) {
+			t.Fatalf("persistence status %q misclassified as ConflictError", status)
+		}
+		if strings.Contains(err.Error(), status) {
+			t.Fatalf("persistence status %q leaked raw status code in %q", status, err.Error())
+		}
 	}
 }

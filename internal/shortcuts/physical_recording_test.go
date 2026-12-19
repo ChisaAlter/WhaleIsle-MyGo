@@ -2,9 +2,13 @@ package shortcuts
 
 import (
 	"errors"
+	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
+
+	"whaleisle/internal/shortcutprefs"
 )
 
 func TestDesktopPhysicalGrammarPreservesExactModifiersAndPairs(t *testing.T) {
@@ -218,6 +222,158 @@ func TestSaveRowRetryRetainsResetSentinelAndRecordAndSaveClearsResetDraft(t *tes
 	if last["settings.open"] != "Mod+Shift+F9" {
 		t.Fatalf("new recording after failed reset sent %q instead of Mod+Shift+F9", last["settings.open"])
 	}
+}
+
+func TestRestoreDefaultConflictWithRealStoreRollsBackAndClassifiesError(t *testing.T) {
+	platform := runtime.GOOS
+	if platform == "darwin" {
+		platform = "macos"
+	}
+	profile := "desktop:" + platform
+
+	setup := func(t *testing.T) (*shortcutprefs.Store, *Editor, *int) {
+		t.Helper()
+		var data []byte
+		prefs := shortcutprefs.New(
+			profile,
+			func() ([]byte, error) {
+				if data == nil {
+					return nil, nil
+				}
+				return append([]byte(nil), data...), nil
+			},
+			func(v []byte) error {
+				data = append([]byte(nil), v...)
+				return nil
+			},
+		)
+		snap := prefs.SetDefinitions("native", SharedDefinitions(profile))
+		if snap.Status != "ready" {
+			t.Fatalf("store not ready: %+v", snap)
+		}
+		customA, err := SharedBinding("Mod+Alt+F12")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defaultA, err := SharedBinding(SharedDefaults()["settings.open"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := prefs.Apply("native", snap.Revision, []shortcutprefs.Edit{
+			{Type: "set", ID: CanonicalID("settings.open"), Binding: customA},
+			{Type: "set", ID: CanonicalID("session.new"), Binding: defaultA},
+		})
+		if res.Status != "saved" {
+			t.Fatalf("setup apply failed: %+v", res)
+		}
+		rev := res.Snapshot.Revision
+		persistCalls := 0
+		values := SharedDefaults()
+		values["settings.open"] = "Mod+Alt+F12"
+		values["session.new"] = values["settings.open"]
+		values["session.new"] = SharedDefaults()["settings.open"]
+		e := NewEditor(values, nil, func(patch map[string]string) error {
+			persistCalls++
+			var edits []shortcutprefs.Edit
+			for id, raw := range patch {
+				if raw == "\x00reset" {
+					edits = append(edits, shortcutprefs.Edit{Type: "reset", ID: CanonicalID(id)})
+					continue
+				}
+				b, err := SharedBinding(raw)
+				if err != nil {
+					return err
+				}
+				edits = append(edits, shortcutprefs.Edit{Type: "set", ID: CanonicalID(id), Binding: b})
+			}
+			applyRes := prefs.Apply("native", rev, edits)
+			if applyRes.Status == "conflict" {
+				return &ConflictError{
+					Issue:     applyRes.Issue,
+					Conflicts: append([]string(nil), applyRes.Conflicts...),
+					Message:   "conflict:" + strings.Join(applyRes.Conflicts, ","),
+				}
+			}
+			if applyRes.Status != "saved" {
+				return errors.New(applyRes.Status)
+			}
+			rev = applyRes.Snapshot.Revision
+			return nil
+		})
+		e.UseShared(nil)
+		return prefs, e, &persistCalls
+	}
+
+	t.Run("precheck-via-describe-reset", func(t *testing.T) {
+		prefs, e, persistCalls := setup(t)
+		e.SetDescribeReset(func(id string) string {
+			issue, conflicts := prefs.DescribeReset("native", CanonicalID(id))
+			if issue != "" {
+				return issue
+			}
+			if len(conflicts) > 0 {
+				return "conflict:" + strings.Join(conflicts, ",")
+			}
+			return ""
+		})
+
+		e.ResetDraft("settings.open")
+		if e.SaveRow("settings.open", true) {
+			t.Fatal("conflicting reset unexpectedly saved")
+		}
+		if *persistCalls != 0 {
+			t.Fatalf("pre-check should prevent persist call, got %d", *persistCalls)
+		}
+		if !e.IsConflictError() || e.IsPersistenceError() {
+			t.Fatalf("wrong error classification: kind=%v err=%q", e.ErrorKind(), e.Err)
+		}
+		if strings.HasPrefix(e.Err, "Save failed; draft retained:") {
+			t.Fatalf("conflict error wrapped with persistence prefix: %q", e.Err)
+		}
+		if *e.Draft("settings.open") != "Mod+Alt+F12" {
+			t.Fatalf("draft not rolled back: got %q, want Mod+Alt+F12", *e.Draft("settings.open"))
+		}
+		if e.resetDrafts["settings.open"] {
+			t.Fatal("resetDrafts entry not cleared after conflict")
+		}
+		if e.Dirty() {
+			t.Fatal("editor remained dirty after reset conflict rollback")
+		}
+		if issues := e.Issues(); len(issues) != 0 {
+			t.Fatalf("stale issues remained after rollback: %v", issues)
+		}
+	})
+
+	t.Run("concurrent-conflict-returned-by-persist", func(t *testing.T) {
+		_, e, persistCalls := setup(t)
+		// Deliberately do not set describeReset to simulate a concurrent conflict at Apply time.
+		e.ResetDraft("settings.open")
+		if e.SaveRow("settings.open", true) {
+			t.Fatal("conflicting reset unexpectedly saved")
+		}
+		if *persistCalls != 1 {
+			t.Fatalf("expected 1 persist call, got %d", *persistCalls)
+		}
+		if !e.IsConflictError() || e.IsPersistenceError() {
+			t.Fatalf("wrong error classification: kind=%v err=%q", e.ErrorKind(), e.Err)
+		}
+		var ce *ConflictError
+		if !errors.As(e.LastError(), &ce) || !reflect.DeepEqual(ce.Conflicts, []string{CanonicalID("session.new")}) {
+			t.Fatalf("typed ConflictError not preserved: err=%v", e.LastError())
+		}
+		if strings.HasPrefix(e.Err, "Save failed; draft retained:") {
+			t.Fatalf("conflict error wrapped with persistence prefix: %q", e.Err)
+		}
+		if *e.Draft("settings.open") != "Mod+Alt+F12" {
+			t.Fatalf("draft not rolled back: got %q, want Mod+Alt+F12", *e.Draft("settings.open"))
+		}
+		if e.resetDrafts["settings.open"] {
+			t.Fatal("resetDrafts entry not cleared after persist conflict")
+		}
+		if e.Dirty() {
+			t.Fatal("editor remained dirty after persist conflict rollback")
+		}
+	})
 }
 
 // Primary is a platform alias; all other explicit modifiers retain their owner.
