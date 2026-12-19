@@ -88,11 +88,20 @@ var (
 	)
 	dotnetForbidden = set("-p", "--property", "-o", "--output", "--artifacts-path", "-t", "--target")
 
-	nonPathValueFlags = set(
-		"-t", "--test-name-pattern", "-g", "--grep", "-k", "-run", "--run", "--filter",
+	pkgMgrValueFlags = set(
+		"-t", "--test-name-pattern", "-g", "--grep", "--filter",
 		"--test-concurrency", "--test-shard", "--timeout", "--maxworkers", "--max-workers",
-		"-j", "--jobs", "--package", "--features", "--test", "--bin", "--count", "--race",
 	)
+	nodeValueFlags = set(
+		"--test-name-pattern", "--test-concurrency", "--test-shard", "--test-timeout",
+	)
+	jsRunnerValueFlags = set(
+		"-t", "--test-name-pattern", "-g", "--grep", "--timeout", "--maxworkers", "--max-workers",
+	)
+	pyTestValueFlags  = set("-k", "--timeout")
+	cargoValueFlags   = set("-j", "--jobs", "--package", "--features", "--test", "--bin")
+	goValueFlags      = set("-run", "--run", "-timeout", "--timeout", "-count", "--count")
+	dotnetValueFlags  = set("--filter")
 	nodeTestReporters = set("spec", "tap", "dot", "junit", "lcov")
 	jsRunnerReporters = set(
 		"default", "verbose", "dot", "tap", "spec", "json", "junit",
@@ -176,15 +185,22 @@ func splitFlag(token string) (name, value string, hasValue bool) {
 
 type flagCheck func(name, lower, value string, hasValue bool, args []string, i int) (errMsg string, consumeNext bool)
 
-func validateArgsLoop(bare string, args []string, startIdx int, forbidden map[string]bool, allowDoubleDash bool, check flagCheck) error {
-	skipNextPath := false
+func hasPathOrSchemeChars(value string) bool {
+	return strings.ContainsAny(value, `/\:`) || strings.Contains(value, "..")
+}
+
+func validateArgsLoop(bare string, args []string, startIdx int, forbidden map[string]bool, valueFlags map[string]bool, allowDoubleDash bool, check flagCheck) error {
+	pendingValueFlag := ""
 	for i := startIdx; i < len(args); i++ {
 		token := args[i]
-		if allowDoubleDash && token == "--" {
+		if pendingValueFlag != "" {
+			if token == "" || strings.HasPrefix(token, "-") {
+				return fail(ErrCodeInvalidArgument, fmt.Sprintf("flag %q requires a non-flag value for %q verification commands", pendingValueFlag, bare))
+			}
+			pendingValueFlag = ""
 			continue
 		}
-		if skipNextPath {
-			skipNextPath = false
+		if allowDoubleDash && token == "--" {
 			continue
 		}
 		if strings.HasPrefix(token, "-") {
@@ -203,14 +219,23 @@ func validateArgsLoop(bare string, args []string, startIdx int, forbidden map[st
 					continue
 				}
 			}
-			if !hasValue && nonPathValueFlags[lower] {
-				skipNextPath = true
+			if hasValue {
+				if !valueFlags[lower] && hasPathOrSchemeChars(value) {
+					if err := validateSafeRelativePathArg(value); err != nil {
+						return err
+					}
+				}
+			} else if valueFlags[lower] {
+				pendingValueFlag = name
 			}
 			continue
 		}
 		if err := validateSafeRelativePathArg(token); err != nil {
 			return err
 		}
+	}
+	if pendingValueFlag != "" {
+		return fail(ErrCodeInvalidArgument, fmt.Sprintf("flag %q is missing a required value for %q verification commands", pendingValueFlag, bare))
 	}
 	return nil
 }
@@ -246,7 +271,7 @@ func validateCommandSpec(bare string, args []string) error {
 			startIdx = 2
 		}
 		// Mirrors /^-[cerp]/i in the package-manager profile.
-		return validateArgsLoop(bare, args, startIdx, pkgMgrForbidden, true,
+		return validateArgsLoop(bare, args, startIdx, pkgMgrForbidden, pkgMgrValueFlags, true,
 			func(name, lower, value string, hasValue bool, args []string, i int) (string, bool) {
 				if shortFlagRe.MatchString(name) && len(name) >= 2 && strings.ContainsRune("cerp", rune(strings.ToLower(name)[1])) {
 					return fmt.Sprintf("flag %q is not allowed for %q", name, bare), false
@@ -261,13 +286,17 @@ func validateCommandSpec(bare string, args []string) error {
 		if !set("--test", "--check", "-v", "--version")[first] {
 			return fail(ErrCodeInvalidArgument, "node verifyArgv only allows --test, --check, -v, or --version as the first argument")
 		}
-		return validateArgsLoop("node", args, 1, nodeForbidden, false, checkNodeFlag)
+		return validateArgsLoop("node", args, 1, nodeForbidden, nodeValueFlags, false, checkNodeFlag)
 	case "vitest", "jest", "mocha", "tsc", "eslint", "biome":
 		if bare == "biome" && len(args) > 0 && args[0] != "" && !set("check", "lint", "ci")[args[0]] {
 			return fail(ErrCodeInvalidArgument, "biome verifyArgv only allows check, lint, or ci")
 		}
 		isLinter := bare == "eslint" || bare == "biome"
-		return validateArgsLoop(bare, args, 0, jsToolForbidden, false,
+		var valueFlags map[string]bool
+		if bare == "vitest" || bare == "jest" || bare == "mocha" {
+			valueFlags = jsRunnerValueFlags
+		}
+		return validateArgsLoop(bare, args, 0, jsToolForbidden, valueFlags, false,
 			func(name, lower, value string, hasValue bool, args []string, i int) (string, bool) {
 				if isLinter && lintWriteForbidden[lower] {
 					return fmt.Sprintf("flag %q is not allowed for %q verification commands", name, bare), false
@@ -294,8 +323,12 @@ func validateCommandSpec(bare string, args []string) error {
 		} else if bare == "ruff" && len(args) > 0 && args[0] != "check" && !strings.HasPrefix(args[0], "-") {
 			return fail(ErrCodeInvalidArgument, `ruff verifyArgv only allows "check"`)
 		}
+		var valueFlags map[string]bool
+		if bare == "pytest" || bare == "python" || bare == "python3" {
+			valueFlags = pyTestValueFlags
+		}
 		// Mirrors /^-[cop]/ in the python profile.
-		return validateArgsLoop(bare, args, startIdx, pyForbidden, false,
+		return validateArgsLoop(bare, args, startIdx, pyForbidden, valueFlags, false,
 			func(name, lower, value string, hasValue bool, args []string, i int) (string, bool) {
 				if shortFlagRe.MatchString(name) && len(name) >= 2 && strings.ContainsRune("cop", rune(name[1])) {
 					return fmt.Sprintf("flag %q is not allowed for %q", name, bare), false
@@ -316,7 +349,7 @@ func validateCommandSpec(bare string, args []string) error {
 		if sub == "bench" && !contains(args[1:], "--no-run") {
 			return fail(ErrCodeInvalidArgument, "cargo bench verifyArgv requires --no-run")
 		}
-		return validateArgsLoop("cargo", args, 1, cargoForbidden, true,
+		return validateArgsLoop("cargo", args, 1, cargoForbidden, cargoValueFlags, true,
 			func(name, lower, value string, hasValue bool, args []string, i int) (string, bool) {
 				if strings.HasPrefix(name, "-Z") {
 					return fmt.Sprintf("flag %q is not allowed for cargo", name), false
@@ -331,7 +364,7 @@ func validateCommandSpec(bare string, args []string) error {
 		if !set("test", "vet", "build")[sub] {
 			return fail(ErrCodeInvalidArgument, "go verifyArgv only allows test, vet, or build")
 		}
-		return validateArgsLoop("go", args, 1, goForbidden, false, nil)
+		return validateArgsLoop("go", args, 1, goForbidden, goValueFlags, false, nil)
 	case "dotnet":
 		sub := ""
 		if len(args) > 0 {
@@ -346,7 +379,7 @@ func validateCommandSpec(bare string, args []string) error {
 				return fail(ErrCodeInvalidArgument, fmt.Sprintf("MSBuild property/target flag %q is not allowed for dotnet verification commands", token))
 			}
 		}
-		return validateArgsLoop("dotnet", args, 1, dotnetForbidden, false, nil)
+		return validateArgsLoop("dotnet", args, 1, dotnetForbidden, dotnetValueFlags, false, nil)
 	}
 	return fail(ErrCodeInvalidArgument, fmt.Sprintf("verification executable %q is not in the strict allowlist", bare))
 }
