@@ -328,16 +328,21 @@ func (s *Service) verifyDiskLocked() error {
 }
 
 func (s *Service) rollbackAppendLocked(f *os.File) {
+	_ = f.Close()
 	if !s.diskExists {
-		_ = f.Truncate(0)
-		_ = f.Sync()
-		_ = f.Close()
 		_ = os.Remove(s.path)
 		return
 	}
-	truncErr := f.Truncate(s.diskSize)
-	syncErr := f.Sync()
-	closeErr := f.Close()
+	// Reopen without os.O_APPEND: on Windows, O_APPEND opens with
+	// FILE_APPEND_DATA only (no FILE_WRITE_DATA), so SetEndOfFile/Truncate
+	// fails with Access is denied on the append handle.
+	wf, err := os.OpenFile(s.path, os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	truncErr := wf.Truncate(s.diskSize)
+	syncErr := wf.Sync()
+	closeErr := wf.Close()
 	if truncErr == nil && syncErr == nil && closeErr == nil {
 		if info, statErr := os.Stat(s.path); statErr == nil && info.Size() == s.diskSize {
 			s.diskInfo = info
