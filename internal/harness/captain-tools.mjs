@@ -25,13 +25,18 @@ export async function desktopCaptain(action, sessionId, payload, signal) {
   return result;
 }
 
+// The Host validates output schemas against its strict JSON Schema subset at
+// tools.register time — object-level required arrays only, never the
+// per-property keyword the parameter property-maps allow — so this shared
+// schema is authored in the strict form directly.
 const output = {
   schema: {
     type: 'object',
     additionalProperties: false,
+    required: ['ok', 'detail'],
     properties: {
-      ok: { type: 'boolean', required: true },
-      detail: { type: 'string', required: true },
+      ok: { type: 'boolean' },
+      detail: { type: 'string' },
     },
   },
   render: (_args, value) => [{ type: 'text', text: value.detail }],
@@ -40,12 +45,53 @@ const output = {
 const okOut = detail => ({ ok: true, detail });
 const errOut = detail => ({ ok: false, detail });
 
+// The Host compiles parameters from a bare property-map DSL — no object
+// wrapper, and no scalar constraint keywords (maxLength/minimum/maxItems/
+// pattern...), which only description text may carry; every constraint is
+// enforced again Go-side. The definitions below keep the documented object
+// shape for readability and are normalized here once, at the single makeTool
+// chokepoint. Verified against the rc5 runtime compiler
+// (parameterSchemaSpecToJsonSchema rejects both forms otherwise).
+const UNSUPPORTED_PARAM_KEYS = new Set([
+  'maxLength', 'minLength', 'maxItems', 'minItems', 'minimum', 'maximum', 'pattern', 'format',
+]);
+
+function cleanParamNode(node) {
+  if (!node || typeof node !== 'object' || Array.isArray(node)) return node;
+  const out = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (UNSUPPORTED_PARAM_KEYS.has(key)) continue;
+    if (key === 'properties' && value && typeof value === 'object') {
+      const props = {};
+      for (const [pname, pschema] of Object.entries(value)) props[pname] = cleanParamNode(pschema);
+      out.properties = props;
+      continue;
+    }
+    if (key === 'items' && value && typeof value === 'object') {
+      out.items = cleanParamNode(value);
+      continue;
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
+function paramSpec(spec) {
+  const map = spec && typeof spec === 'object' && spec.properties && typeof spec.properties === 'object'
+    ? spec.properties
+    : spec;
+  if (!map || typeof map !== 'object') return map;
+  const out = {};
+  for (const [name, node] of Object.entries(map)) out[name] = cleanParamNode(node);
+  return out;
+}
+
 function makeTool(toolName, description, parameters, action, shape) {
   return {
     name: toolName,
     description,
     timeoutMs: 20000,
-    parameters,
+    parameters: paramSpec(parameters),
     output,
     presentCall: () => ({ card: 'generic', title: toolName, kind: 'other', content: [] }),
     async execute(args, exec) {

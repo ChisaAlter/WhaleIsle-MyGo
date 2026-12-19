@@ -120,6 +120,11 @@ func EnsureProfileSession(ctx context.Context, client *dsh.Client, item *Item, s
 			SessionId:    &sessionID,
 			Presentation: &api.SessionCreateRequestPresentation{Owner: presentation.Owner, Title: presentation.Title, Composer: presentation.Composer},
 		}
+		// Rooms run the orchestrator preset (profile-ops.js:292 createRequest).
+		if item.Kind == "room" {
+			preset := "dshbot-room"
+			request.AgentPreset = &preset
+		}
 		if workspaceID != "" {
 			request.WorkspaceId = &workspaceID
 		} else {
@@ -139,6 +144,14 @@ func EnsureProfileSession(ctx context.Context, client *dsh.Client, item *Item, s
 	// sit in the same working directory the profile resolves to.
 	if existing.Cwd != nil && strings.TrimSpace(*existing.Cwd) != "" && strings.TrimSpace(*existing.Cwd) != cwd {
 		return false, fmt.Errorf("Session %q belongs to %q, not %q", sessionID, strings.TrimSpace(*existing.Cwd), cwd)
+	}
+	// Preset rebind validation (profile-ops.js:438-442): a room session must
+	// run the orchestrator preset; the projection is authoritative when the
+	// Host reports it.
+	if item.Kind == "room" && existing.Projections != nil && existing.Projections.Values.AgentPreset != nil {
+		if *existing.Projections.Values.AgentPreset != "dshbot-room" {
+			return false, fmt.Errorf("Session %q does not run agent preset %q", sessionID, "dshbot-room")
+		}
 	}
 	var out api.SessionPresentationValue
 	req := api.SessionPresentationRequest{SessionId: sessionID, Presentation: presentation}
@@ -295,4 +308,31 @@ func sessionHasUserMessages(ctx context.Context, client *dsh.Client, sessionID s
 		}
 	}
 	return false, nil
+}
+
+// memberCwd resolves a member bot's canonical home-session cwd through the
+// Host wire (group-member-runtime.js resolveGroupMemberCwd). Empty means
+// unavailable — the caller reports the plugin's error text.
+func (b *Backend) memberCwd(ctx context.Context, botID string) string {
+	client, err := b.hostClient()
+	if err != nil {
+		return ""
+	}
+	item, ok := b.svc.Item(botID)
+	if !ok || item.SessionID == "" {
+		return ""
+	}
+	var list api.SessionListValue
+	if err := client.Call(ctx, "session/list", map[string]any{"request": map[string]any{}}, &list); err != nil {
+		return ""
+	}
+	for i := range list.Items {
+		if list.Items[i].SessionId == item.SessionID {
+			if list.Items[i].Cwd != nil {
+				return strings.TrimSpace(*list.Items[i].Cwd)
+			}
+			return ""
+		}
+	}
+	return ""
 }

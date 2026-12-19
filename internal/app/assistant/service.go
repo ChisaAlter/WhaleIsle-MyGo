@@ -87,19 +87,21 @@ type Service struct {
 
 	proactivePanel proactivePanelState
 
-	captain              *captain.Service
-	captainLoadError     string
-	captainWriteBusy     bool
-	captainWorkResult    CaptainWorkActionResult
-	captainInspect       map[string]captainInspectEntry
-	captainWriteError    string
-	captainWriteConflict bool
-	captainUserData      string
-	nativeBots           *bots.Backend
-	nativeBotsError      string
-	captainWorkRunner    *captain.WorkRunner
-	captainWorkClient    *dsh.Client
-	captainWorkError     string
+	captain                 *captain.Service
+	captainLoadError        string
+	captainWriteBusy        bool
+	captainWorkResult       CaptainWorkActionResult
+	captainInspect          map[string]captainInspectEntry
+	captainWriteError       string
+	captainWriteConflict    bool
+	captainUserData         string
+	nativeBots              *bots.Backend
+	nativeBotsError         string
+	routineScheduler        *routineScheduler
+	routineSchedulerRunning bool
+	captainWorkRunner       *captain.WorkRunner
+	captainWorkClient       *dsh.Client
+	captainWorkError        string
 
 	assistantTasks         dshbotstore.TaskControls
 	assistantRoutines      dshbotstore.RoutineControls
@@ -357,6 +359,7 @@ func (s *Service) SuspendAll() {
 	s.StopCaptainWorkRunner()
 	s.StopBotNotifications()
 	s.StopGroupRuntime()
+	s.StopRoutineScheduler()
 	s.whaleSettings.Suspend()
 	s.whaleTasks.Suspend()
 	s.SuspendViews()
