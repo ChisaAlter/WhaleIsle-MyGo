@@ -33,21 +33,110 @@ type FindMatch struct {
 	ThinkingMsgID    string
 }
 
+type findRowMapKey struct {
+	projKey      session.ProjectionKey
+	messages     int
+	firstID      string
+	lastID       string
+	binding      string
+	selectedID   string
+	mode         string
+	visibleCount int
+	projectedLen int
+	expandedLen  int
+	expandedXOR  uint64
+	expandedSum  uint64
+}
+
 type findMemoKey struct {
-	projKey       session.ProjectionKey
-	messages      int
-	firstID       string
-	lastID        string
-	binding       string
-	selectedID    string
-	mode          string
+	rowKey        findRowMapKey
 	query         string
 	caseSensitive bool
-	visibleCount  int
-	projectedLen  int
-	expandedLen   int
-	expandedXOR   uint64
-	expandedSum   uint64
+}
+
+type findTextEntry struct {
+	raw        string
+	lower      string
+	lowerReady bool
+}
+
+func (e *findTextEntry) matches(query, lowerQuery string, caseSensitive bool) bool {
+	if query == "" || e.raw == "" {
+		return false
+	}
+	if caseSensitive {
+		return strings.Contains(e.raw, query)
+	}
+	if !e.lowerReady {
+		e.lower = strings.ToLower(e.raw)
+		e.lowerReady = true
+	}
+	return strings.Contains(e.lower, lowerQuery)
+}
+
+type findTextIndexKey struct {
+	key              session.ProjectionKey
+	isDurable        bool
+	binding          string
+	selectedID       string
+	durablePrefixLen int
+	durableFirstID   string
+	durableLastID    string
+}
+
+type findTextIndexCache struct {
+	ready   bool
+	key     findTextIndexKey
+	entries []findTextEntry
+}
+
+type findFoldedOwner struct {
+	rowIndex   int
+	visibleID  string
+	controlKey string
+}
+
+type foldedDedupeKey struct {
+	visibleID string
+	sourceID  string
+}
+
+type findDurableRowMapKey struct {
+	durableKey     session.ProjectionKey
+	binding        string
+	selectedID     string
+	mode           string
+	expandedLen    int
+	expandedXOR    uint64
+	expandedSum    uint64
+	durableMsgsLen int
+	durableFirstID string
+	durableLastID  string
+	controlsLen    int
+}
+
+type findRowMapCache struct {
+	ready            bool
+	key              findRowMapKey
+	durableReady     bool
+	durableKey       findDurableRowMapKey
+	visibleIndexByID map[string]int
+	foldedByMember   map[string]findFoldedOwner
+}
+
+type findDurableMatchKey struct {
+	rowKey           findDurableRowMapKey
+	durablePrefixLen int
+	durableFirstID   string
+	durableLastID    string
+	query            string
+	caseSensitive    bool
+}
+
+type findDurableMatchCache struct {
+	ready   bool
+	key     findDurableMatchKey
+	matches []FindMatch
 }
 
 // FindState owns the native inline find bar state, memoized match results, and
@@ -71,6 +160,9 @@ type FindState struct {
 	sessionID          string
 	memoReady          bool
 	memoKey            findMemoKey
+	textIndex          findTextIndexCache
+	rowMap             findRowMapCache
+	durableMatches     findDurableMatchCache
 	matches            []FindMatch
 	activeVisibleMsgID string
 	flashMsgID         string
@@ -78,6 +170,14 @@ type FindState struct {
 	rowRects           map[string]ui.Rect
 	viewport           ui.Rect
 	lastMessageCount   int
+}
+
+func (f *FindState) clearSearchCaches() {
+	f.memoReady = false
+	f.memoKey = findMemoKey{}
+	f.textIndex = findTextIndexCache{}
+	f.rowMap = findRowMapCache{}
+	f.durableMatches = findDurableMatchCache{}
 }
 
 // TriggerOpen opens the inline find bar and focuses its search input.
@@ -110,6 +210,8 @@ func (f *FindState) Close() {
 	f.activeVisibleMsgID = ""
 	f.flashMsgID = ""
 	f.flashStarted = time.Time{}
+	f.matches = nil
+	f.clearSearchCaches()
 }
 
 // ResetForSession clears transient find state when switching to a different session.
@@ -132,8 +234,8 @@ func (f *FindState) ResetForSession(binding, sessionID string) {
 	f.pendingRevealSeq = 0
 	f.continueAfterLoad = false
 	f.loadBaselineCount = 0
-	f.memoReady = false
 	f.matches = nil
+	f.clearSearchCaches()
 	f.activeVisibleMsgID = ""
 	f.flashMsgID = ""
 	f.flashStarted = time.Time{}
@@ -266,21 +368,20 @@ func textMatchesQuery(text, query string, caseSensitive bool) bool {
 	return strings.Contains(strings.ToLower(text), strings.ToLower(query))
 }
 
-func buildFindMemoKey(m Model, visible, msgs []session.Message, query string, caseSensitive bool) findMemoKey {
-	k := findMemoKey{
-		projKey:       m.Snapshot.ProjectionKey(),
-		messages:      len(m.Snapshot.Messages),
-		binding:       m.Snapshot.PlanHistoryBinding,
-		selectedID:    m.Snapshot.SelectedID,
-		mode:          m.Preferences.TranscriptView,
-		query:         query,
-		caseSensitive: caseSensitive,
-		visibleCount:  len(visible),
-		projectedLen:  len(msgs),
+func buildFindRowMapKey(m Model, visible, msgs []session.Message) findRowMapKey {
+	n := m.Snapshot.MessageCount()
+	k := findRowMapKey{
+		projKey:      m.Snapshot.HistoryProjectionKey(),
+		messages:     n,
+		binding:      m.Snapshot.PlanHistoryBinding,
+		selectedID:   m.Snapshot.SelectedID,
+		mode:         m.Preferences.TranscriptView,
+		visibleCount: len(visible),
+		projectedLen: len(msgs),
 	}
-	if len(m.Snapshot.Messages) > 0 {
-		k.firstID = m.Snapshot.Messages[0].ID
-		k.lastID = m.Snapshot.Messages[len(m.Snapshot.Messages)-1].ID
+	if n > 0 {
+		k.firstID = m.Snapshot.MessageAt(0).ID
+		k.lastID = m.Snapshot.MessageAt(n - 1).ID
 	}
 	if m.ThinkingExpanded != nil && len(*m.ThinkingExpanded) > 0 {
 		k.expandedLen = len(*m.ThinkingExpanded)
@@ -296,6 +397,14 @@ func buildFindMemoKey(m Model, visible, msgs []session.Message, query string, ca
 	return k
 }
 
+func buildFindMemoKey(m Model, visible, msgs []session.Message, query string, caseSensitive bool) findMemoKey {
+	return findMemoKey{
+		rowKey:        buildFindRowMapKey(m, visible, msgs),
+		query:         query,
+		caseSensitive: caseSensitive,
+	}
+}
+
 func hashFindString(s string) uint64 {
 	var h uint64 = 14695981039346656037
 	for i := 0; i < len(s); i++ {
@@ -303,6 +412,133 @@ func hashFindString(s string) uint64 {
 		h *= 1099511628211
 	}
 	return h
+}
+
+func matchesStreamingTailMessage(msg session.Message, tail []session.Message) bool {
+	for i := range tail {
+		if msg.ID != "" && tail[i].ID == msg.ID {
+			return true
+		}
+		if msg.ID == "" && tail[i].ID == "" && msg.Seq == tail[i].Seq && msg.Kind == tail[i].Kind {
+			return true
+		}
+	}
+	return false
+}
+
+func durableVisiblePrefixLen(snap session.ViewState, rows []session.Message) int {
+	limit := len(rows)
+	if limit == 0 {
+		return 0
+	}
+	tail := snap.StreamingTail
+	if len(tail) > 0 {
+		for limit > 0 {
+			msg := rows[limit-1]
+			if msg.Streaming || matchesStreamingTailMessage(msg, tail) {
+				limit--
+				continue
+			}
+			break
+		}
+		return limit
+	}
+	for limit > 0 && rows[limit-1].Streaming {
+		limit--
+	}
+	return limit
+}
+
+func buildRowMaps(
+	msgs []session.Message,
+	controls map[string]transcriptControl,
+	visibleIndexByID map[string]int,
+	foldedByMember map[string]findFoldedOwner,
+) (map[string]int, map[string]findFoldedOwner) {
+	if visibleIndexByID == nil {
+		visibleIndexByID = make(map[string]int, len(msgs))
+	} else {
+		clear(visibleIndexByID)
+	}
+	if foldedByMember == nil {
+		foldedByMember = make(map[string]findFoldedOwner)
+	} else {
+		clear(foldedByMember)
+	}
+	for i, msg := range msgs {
+		if msg.ID != "" {
+			if _, exists := visibleIndexByID[msg.ID]; !exists {
+				visibleIndexByID[msg.ID] = i
+			}
+		}
+		ctrl, ok := controls[msg.ID]
+		if !ok || ctrl.open {
+			continue
+		}
+		for _, memberID := range ctrl.members {
+			if memberID != "" {
+				if _, exists := foldedByMember[memberID]; !exists {
+					foldedByMember[memberID] = findFoldedOwner{
+						rowIndex:   i,
+						visibleID:  msg.ID,
+						controlKey: ctrl.key,
+					}
+				}
+			}
+		}
+	}
+	return visibleIndexByID, foldedByMember
+}
+
+func resolveFindMatch(
+	src session.Message,
+	visibleIndexByID map[string]int,
+	foldedByMember map[string]findFoldedOwner,
+	tailMsgs []session.Message,
+	tailOffset int,
+) (match FindMatch, isFolded bool, ok bool) {
+	if idx, found := visibleIndexByID[src.ID]; found {
+		match = FindMatch{
+			SourceMsgID:     src.ID,
+			SourceSeq:       src.Seq,
+			VisibleMsgID:    src.ID,
+			VisibleRowIndex: idx,
+		}
+		if src.Kind == session.MessageKindThinking {
+			match.ThinkingMsgID = src.ID
+		}
+		return match, false, true
+	}
+	if src.ID != "" && len(tailMsgs) > 0 {
+		for j := range tailMsgs {
+			if tailMsgs[j].ID == src.ID {
+				match = FindMatch{
+					SourceMsgID:     src.ID,
+					SourceSeq:       src.Seq,
+					VisibleMsgID:    src.ID,
+					VisibleRowIndex: tailOffset + j,
+				}
+				if src.Kind == session.MessageKindThinking {
+					match.ThinkingMsgID = src.ID
+				}
+				return match, false, true
+			}
+		}
+	}
+	if owner, found := foldedByMember[src.ID]; found {
+		match = FindMatch{
+			SourceMsgID:      src.ID,
+			SourceSeq:        src.Seq,
+			VisibleMsgID:     owner.visibleID,
+			VisibleRowIndex:  owner.rowIndex,
+			FoldedControlKey: owner.controlKey,
+		}
+		if src.Kind == session.MessageKindThinking {
+			match.ThinkingMsgID = src.ID
+		}
+		return match, true, true
+	}
+	return FindMatch{}, false, false
 }
 
 // findTranscriptMatches matches query against all loaded visible messages and
@@ -318,76 +554,312 @@ func findTranscriptMatches(
 	if q == "" || len(visible) == 0 {
 		return nil
 	}
-	visibleIndexByID := make(map[string]int, len(msgs))
-	for i, msg := range msgs {
-		if msg.ID != "" {
-			if _, exists := visibleIndexByID[msg.ID]; !exists {
-				visibleIndexByID[msg.ID] = i
-			}
-		}
+	var lowerQ string
+	if !caseSensitive {
+		lowerQ = strings.ToLower(q)
 	}
-	type foldedOwner struct {
-		rowIndex   int
-		visibleID  string
-		controlKey string
-	}
-	foldedByMember := make(map[string]foldedOwner)
-	for i, msg := range msgs {
-		ctrl, ok := controls[msg.ID]
-		if !ok || ctrl.open {
-			continue
-		}
-		for _, memberID := range ctrl.members {
-			if memberID != "" {
-				if _, exists := foldedByMember[memberID]; !exists {
-					foldedByMember[memberID] = foldedOwner{
-						rowIndex:   i,
-						visibleID:  msg.ID,
-						controlKey: ctrl.key,
-					}
-				}
-			}
-		}
-	}
+	visibleIndexByID, foldedByMember := buildRowMaps(msgs, controls, nil, nil)
 	var out []FindMatch
-	seenFoldedGroup := make(map[string]bool)
+	var seenFoldedGroup map[foldedDedupeKey]bool
 	for _, src := range visible {
-		if !textMatchesQuery(messageSearchableText(src), q, caseSensitive) {
+		entry := findTextEntry{raw: messageSearchableText(src)}
+		if !entry.matches(q, lowerQ, caseSensitive) {
 			continue
 		}
-		if idx, ok := visibleIndexByID[src.ID]; ok {
-			match := FindMatch{
-				SourceMsgID:     src.ID,
-				SourceSeq:       src.Seq,
-				VisibleMsgID:    src.ID,
-				VisibleRowIndex: idx,
-			}
-			if src.Kind == session.MessageKindThinking {
-				match.ThinkingMsgID = src.ID
-			}
-			out = append(out, match)
+		match, isFolded, ok := resolveFindMatch(src, visibleIndexByID, foldedByMember, nil, 0)
+		if !ok {
 			continue
 		}
-		if owner, ok := foldedByMember[src.ID]; ok {
+		if isFolded {
 			// Avoid duplicating the exact same source message; multiple folded
 			// members in one group still allow expanding the group on first hit.
-			dedupeKey := owner.visibleID + ":" + src.ID
-			if seenFoldedGroup[dedupeKey] {
+			dedupeKey := foldedDedupeKey{visibleID: match.VisibleMsgID, sourceID: src.ID}
+			if seenFoldedGroup == nil {
+				seenFoldedGroup = make(map[foldedDedupeKey]bool)
+			} else if seenFoldedGroup[dedupeKey] {
 				continue
 			}
 			seenFoldedGroup[dedupeKey] = true
-			match := FindMatch{
-				SourceMsgID:      src.ID,
-				SourceSeq:        src.Seq,
-				VisibleMsgID:     owner.visibleID,
-				VisibleRowIndex:  owner.rowIndex,
-				FoldedControlKey: owner.controlKey,
+		}
+		out = append(out, match)
+	}
+	return out
+}
+
+func (f *FindState) prepareTextIndex(snap session.ViewState, visible []session.Message) (entries []findTextEntry, durablePrefixLen int, durableValid bool) {
+	n := len(visible)
+	if durableKey := snap.DurableHistoryProjectionKey(); durableKey.Valid() {
+		durablePrefixLen = durableVisiblePrefixLen(snap, visible)
+		key := findTextIndexKey{
+			key:              durableKey,
+			isDurable:        true,
+			binding:          snap.PlanHistoryBinding,
+			selectedID:       snap.SelectedID,
+			durablePrefixLen: durablePrefixLen,
+		}
+		if durablePrefixLen > 0 {
+			key.durableFirstID = visible[0].ID
+			key.durableLastID = visible[durablePrefixLen-1].ID
+		}
+		if f.textIndex.ready && f.textIndex.key == key && len(f.textIndex.entries) >= durablePrefixLen {
+			entries = f.textIndex.entries
+			if n <= cap(entries) {
+				prevLen := len(entries)
+				entries = entries[:n]
+				for i := n; i < prevLen; i++ {
+					entries[:cap(entries)][i] = findTextEntry{}
+				}
+			} else {
+				grown := make([]findTextEntry, n)
+				copy(grown, entries[:durablePrefixLen])
+				entries = grown
 			}
-			if src.Kind == session.MessageKindThinking {
-				match.ThinkingMsgID = src.ID
+			for i := durablePrefixLen; i < n; i++ {
+				entries[i] = findTextEntry{raw: messageSearchableText(visible[i])}
+			}
+			f.textIndex.entries = entries
+			return entries, durablePrefixLen, true
+		}
+		entries = make([]findTextEntry, n)
+		for i := range visible {
+			entries[i] = findTextEntry{raw: messageSearchableText(visible[i])}
+		}
+		f.textIndex = findTextIndexCache{
+			ready:   true,
+			key:     key,
+			entries: entries,
+		}
+		return entries, durablePrefixLen, true
+	}
+
+	if histKey := snap.HistoryProjectionKey(); histKey.Valid() {
+		key := findTextIndexKey{
+			key:              histKey,
+			isDurable:        false,
+			binding:          snap.PlanHistoryBinding,
+			selectedID:       snap.SelectedID,
+			durablePrefixLen: n,
+		}
+		if n > 0 {
+			key.durableFirstID = visible[0].ID
+			key.durableLastID = visible[n-1].ID
+		}
+		if f.textIndex.ready && f.textIndex.key == key && len(f.textIndex.entries) == n {
+			return f.textIndex.entries, n, false
+		}
+		entries = make([]findTextEntry, n)
+		for i := range visible {
+			entries[i] = findTextEntry{raw: messageSearchableText(visible[i])}
+		}
+		f.textIndex = findTextIndexCache{
+			ready:   true,
+			key:     key,
+			entries: entries,
+		}
+		return entries, n, false
+	}
+
+	// Hand-constructed snapshots have invalid projection keys; bypass cache.
+	return nil, 0, false
+}
+
+func (f *FindState) prepareRowMap(
+	m Model,
+	rowKey findRowMapKey,
+	msgs []session.Message,
+	controls map[string]transcriptControl,
+) (visibleIndexByID map[string]int, foldedByMember map[string]findFoldedOwner, durableMsgsLen int, durableOK bool) {
+	if durableKey := m.Snapshot.DurableHistoryProjectionKey(); durableKey.Valid() {
+		durableMsgsLen = durableVisiblePrefixLen(m.Snapshot, msgs)
+		tailHasClosedFold := false
+		for i := durableMsgsLen; i < len(msgs); i++ {
+			if ctrl, ok := controls[msgs[i].ID]; ok && !ctrl.open && len(ctrl.members) > 0 {
+				tailHasClosedFold = true
+				break
+			}
+		}
+		if !tailHasClosedFold {
+			dKey := findDurableRowMapKey{
+				durableKey:     durableKey,
+				binding:        rowKey.binding,
+				selectedID:     rowKey.selectedID,
+				mode:           rowKey.mode,
+				expandedLen:    rowKey.expandedLen,
+				expandedXOR:    rowKey.expandedXOR,
+				expandedSum:    rowKey.expandedSum,
+				durableMsgsLen: durableMsgsLen,
+				controlsLen:    len(controls),
+			}
+			if durableMsgsLen > 0 {
+				dKey.durableFirstID = msgs[0].ID
+				dKey.durableLastID = msgs[durableMsgsLen-1].ID
+			}
+			if f.rowMap.durableReady && f.rowMap.durableKey == dKey {
+				return f.rowMap.visibleIndexByID, f.rowMap.foldedByMember, durableMsgsLen, true
+			}
+			f.rowMap.visibleIndexByID, f.rowMap.foldedByMember = buildRowMaps(
+				msgs[:durableMsgsLen],
+				controls,
+				f.rowMap.visibleIndexByID,
+				f.rowMap.foldedByMember,
+			)
+			f.rowMap.durableKey = dKey
+			f.rowMap.durableReady = true
+			f.rowMap.ready = false
+			return f.rowMap.visibleIndexByID, f.rowMap.foldedByMember, durableMsgsLen, true
+		}
+	}
+
+	if rowKey.projKey.Valid() {
+		if f.rowMap.ready && f.rowMap.key == rowKey {
+			return f.rowMap.visibleIndexByID, f.rowMap.foldedByMember, len(msgs), false
+		}
+		f.rowMap.visibleIndexByID, f.rowMap.foldedByMember = buildRowMaps(
+			msgs,
+			controls,
+			f.rowMap.visibleIndexByID,
+			f.rowMap.foldedByMember,
+		)
+		f.rowMap.key = rowKey
+		f.rowMap.ready = true
+		f.rowMap.durableReady = false
+		return f.rowMap.visibleIndexByID, f.rowMap.foldedByMember, len(msgs), false
+	}
+
+	// Hand-constructed snapshots have invalid projection keys; compute fresh maps.
+	visibleIndexByID, foldedByMember = buildRowMaps(msgs, controls, nil, nil)
+	return visibleIndexByID, foldedByMember, len(msgs), false
+}
+
+func (f *FindState) scanMatches(
+	m Model,
+	rowKey findRowMapKey,
+	visible, msgs []session.Message,
+	controls map[string]transcriptControl,
+	query string,
+	caseSensitive bool,
+) []FindMatch {
+	q := strings.TrimSpace(query)
+	if q == "" || len(visible) == 0 {
+		return nil
+	}
+	var lowerQ string
+	if !caseSensitive {
+		lowerQ = strings.ToLower(q)
+	}
+	entries, durablePrefixLen, durableTextOK := f.prepareTextIndex(m.Snapshot, visible)
+	visibleIndexByID, foldedByMember, durableMsgsLen, durableRowMapOK := f.prepareRowMap(m, rowKey, msgs, controls)
+	var tailMsgs []session.Message
+	if durableRowMapOK && durableMsgsLen < len(msgs) {
+		tailMsgs = msgs[durableMsgsLen:]
+	}
+
+	if durableTextOK && durableRowMapOK {
+		dmKey := findDurableMatchKey{
+			rowKey:           f.rowMap.durableKey,
+			durablePrefixLen: durablePrefixLen,
+			durableFirstID:   f.textIndex.key.durableFirstID,
+			durableLastID:    f.textIndex.key.durableLastID,
+			query:            q,
+			caseSensitive:    caseSensitive,
+		}
+		var durableMatches []FindMatch
+		if f.durableMatches.ready && f.durableMatches.key == dmKey {
+			durableMatches = f.durableMatches.matches
+		} else {
+			var seenFolded map[foldedDedupeKey]bool
+			for i := 0; i < durablePrefixLen; i++ {
+				if !entries[i].matches(q, lowerQ, caseSensitive) {
+					continue
+				}
+				src := visible[i]
+				match, isFolded, ok := resolveFindMatch(src, visibleIndexByID, foldedByMember, nil, 0)
+				if !ok {
+					continue
+				}
+				if isFolded {
+					dk := foldedDedupeKey{visibleID: match.VisibleMsgID, sourceID: src.ID}
+					if seenFolded == nil {
+						seenFolded = make(map[foldedDedupeKey]bool)
+					} else if seenFolded[dk] {
+						continue
+					}
+					seenFolded[dk] = true
+				}
+				durableMatches = append(durableMatches, match)
+			}
+			if len(durableMatches) > 0 {
+				durableMatches = durableMatches[:len(durableMatches):len(durableMatches)]
+			}
+			f.durableMatches = findDurableMatchCache{
+				ready:   true,
+				key:     dmKey,
+				matches: durableMatches,
+			}
+		}
+
+		out := durableMatches
+		var seenTailFolded map[foldedDedupeKey]bool
+		for i := durablePrefixLen; i < len(visible); i++ {
+			if !entries[i].matches(q, lowerQ, caseSensitive) {
+				continue
+			}
+			src := visible[i]
+			match, isFolded, ok := resolveFindMatch(src, visibleIndexByID, foldedByMember, tailMsgs, durableMsgsLen)
+			if !ok {
+				continue
+			}
+			if isFolded {
+				dup := false
+				for j := range durableMatches {
+					if durableMatches[j].VisibleMsgID == match.VisibleMsgID && durableMatches[j].SourceMsgID == src.ID {
+						dup = true
+						break
+					}
+				}
+				if dup {
+					continue
+				}
+				dk := foldedDedupeKey{visibleID: match.VisibleMsgID, sourceID: src.ID}
+				if seenTailFolded == nil {
+					seenTailFolded = make(map[foldedDedupeKey]bool)
+				} else if seenTailFolded[dk] {
+					continue
+				}
+				seenTailFolded[dk] = true
 			}
 			out = append(out, match)
 		}
+		return out
+	}
+
+	var out []FindMatch
+	var seenFolded map[foldedDedupeKey]bool
+	for i, src := range visible {
+		var matched bool
+		if entries != nil {
+			matched = entries[i].matches(q, lowerQ, caseSensitive)
+		} else {
+			entry := findTextEntry{raw: messageSearchableText(src)}
+			matched = entry.matches(q, lowerQ, caseSensitive)
+		}
+		if !matched {
+			continue
+		}
+		match, isFolded, ok := resolveFindMatch(src, visibleIndexByID, foldedByMember, tailMsgs, durableMsgsLen)
+		if !ok {
+			continue
+		}
+		if isFolded {
+			dk := foldedDedupeKey{visibleID: match.VisibleMsgID, sourceID: src.ID}
+			if seenFolded == nil {
+				seenFolded = make(map[foldedDedupeKey]bool)
+			} else if seenFolded[dk] {
+				continue
+			}
+			seenFolded[dk] = true
+		}
+		out = append(out, match)
 	}
 	return out
 }
@@ -400,13 +872,18 @@ func (f *FindState) ensureMatches(m Model, visible, msgs []session.Message, cont
 		f.activeVisibleMsgID = ""
 		return nil
 	}
-	key := buildFindMemoKey(m, visible, msgs, f.Query, f.CaseSensitive)
-	if f.memoReady && f.memoKey == key {
+	rowKey := buildFindRowMapKey(m, visible, msgs)
+	key := findMemoKey{
+		rowKey:        rowKey,
+		query:         f.Query,
+		caseSensitive: f.CaseSensitive,
+	}
+	if f.memoReady && rowKey.projKey.Valid() && f.memoKey == key {
 		return f.matches
 	}
 	f.memoKey = key
-	f.memoReady = true
-	f.matches = findTranscriptMatches(visible, msgs, controls, f.Query, f.CaseSensitive)
+	f.memoReady = rowKey.projKey.Valid()
+	f.matches = f.scanMatches(m, rowKey, visible, msgs, controls, f.Query, f.CaseSensitive)
 	if len(f.matches) == 0 {
 		f.ActiveIndex = 0
 		f.activeVisibleMsgID = ""
@@ -482,33 +959,122 @@ func (f *FindState) applyPendingHandoff(c *ui.Context, m Model, visible, msgs []
 	// Prefer snippet match to locate the exact message hit; if query also
 	// matches that same message, keep query in the find bar so the user can
 	// continue stepping across all matches of their search term.
-	if snippet != "" {
-		snippetMatches := findTranscriptMatches(visible, msgs, controls, snippet, false)
+	if snippet != "" && query != "" && len(visible) > 0 {
+		rowKey := buildFindRowMapKey(m, visible, msgs)
+		entries, _, _ := f.prepareTextIndex(m.Snapshot, visible)
+		visibleIndexByID, foldedByMember, durableMsgsLen, durableRowMapOK := f.prepareRowMap(m, rowKey, msgs, controls)
+		var tailMsgs []session.Message
+		if durableRowMapOK && durableMsgsLen < len(msgs) {
+			tailMsgs = msgs[durableMsgsLen:]
+		}
+		lowerSnippet := strings.ToLower(snippet)
+		lowerQuery := strings.ToLower(query)
+
+		var snippetMatches []FindMatch
+		var queryMatches []FindMatch
+		var seenSnippetFolded map[foldedDedupeKey]bool
+		var seenQueryFolded map[foldedDedupeKey]bool
+		targetMsgID := ""
+		queryTargetIdx := -1
+
+		for i, src := range visible {
+			var hitSnippet, hitQuery bool
+			if entries != nil {
+				hitSnippet = entries[i].matches(snippet, lowerSnippet, false)
+				hitQuery = entries[i].matches(query, lowerQuery, false)
+			} else {
+				entry := findTextEntry{raw: messageSearchableText(src)}
+				hitSnippet = entry.matches(snippet, lowerSnippet, false)
+				hitQuery = entry.matches(query, lowerQuery, false)
+			}
+			if !hitSnippet && !hitQuery {
+				continue
+			}
+			match, isFolded, ok := resolveFindMatch(src, visibleIndexByID, foldedByMember, tailMsgs, durableMsgsLen)
+			if !ok {
+				continue
+			}
+			if hitSnippet {
+				skip := false
+				if isFolded {
+					dk := foldedDedupeKey{visibleID: match.VisibleMsgID, sourceID: src.ID}
+					if seenSnippetFolded == nil {
+						seenSnippetFolded = make(map[foldedDedupeKey]bool)
+					} else if seenSnippetFolded[dk] {
+						skip = true
+					}
+					if !skip {
+						seenSnippetFolded[dk] = true
+					}
+				}
+				if !skip {
+					if targetMsgID == "" {
+						targetMsgID = match.SourceMsgID
+					}
+					snippetMatches = append(snippetMatches, match)
+				}
+			}
+			if hitQuery {
+				skip := false
+				if isFolded {
+					dk := foldedDedupeKey{visibleID: match.VisibleMsgID, sourceID: src.ID}
+					if seenQueryFolded == nil {
+						seenQueryFolded = make(map[foldedDedupeKey]bool)
+					} else if seenQueryFolded[dk] {
+						skip = true
+					}
+					if !skip {
+						seenQueryFolded[dk] = true
+					}
+				}
+				if !skip {
+					if queryTargetIdx < 0 && targetMsgID != "" && match.SourceMsgID == targetMsgID {
+						queryTargetIdx = len(queryMatches)
+					}
+					queryMatches = append(queryMatches, match)
+				}
+			}
+		}
+
 		if len(snippetMatches) > 0 {
-			targetMsgID := snippetMatches[0].SourceMsgID
-			if query != "" {
-				queryMatches := findTranscriptMatches(visible, msgs, controls, query, false)
+			if queryTargetIdx < 0 {
 				for i, qm := range queryMatches {
 					if qm.SourceMsgID == targetMsgID {
-						f.Query = query
-						f.matches = queryMatches
-						f.memoKey = buildFindMemoKey(m, visible, msgs, f.Query, f.CaseSensitive)
-						f.memoReady = true
-						f.jumpToMatch(c, m, list, i)
-						return
+						queryTargetIdx = i
+						break
 					}
 				}
 			}
+			if queryTargetIdx >= 0 {
+				f.Query = query
+				f.matches = queryMatches
+				f.memoKey = findMemoKey{rowKey: rowKey, query: f.Query, caseSensitive: f.CaseSensitive}
+				f.memoReady = rowKey.projKey.Valid()
+				f.jumpToMatch(c, m, list, queryTargetIdx)
+				return
+			}
 			f.Query = snippet
 			f.matches = snippetMatches
-			f.memoKey = buildFindMemoKey(m, visible, msgs, f.Query, f.CaseSensitive)
-			f.memoReady = true
+			f.memoKey = findMemoKey{rowKey: rowKey, query: f.Query, caseSensitive: f.CaseSensitive}
+			f.memoReady = rowKey.projKey.Valid()
 			f.jumpToMatch(c, m, list, 0)
 			return
 		}
+
+		// Snippet did not match any loaded message; reuse already collected query matches.
+		f.Query = query
+		f.matches = queryMatches
+		f.memoKey = findMemoKey{rowKey: rowKey, query: f.Query, caseSensitive: f.CaseSensitive}
+		f.memoReady = rowKey.projKey.Valid()
+		if len(queryMatches) > 0 {
+			f.jumpToMatch(c, m, list, 0)
+		} else {
+			f.activeVisibleMsgID = ""
+		}
+		return
 	}
 
-	// Fallback to the original query (or cleaned snippet if query is empty).
+	// Single-term handoff (only query or only snippet, or empty visible transcript).
 	if query != "" {
 		f.Query = query
 	} else {
