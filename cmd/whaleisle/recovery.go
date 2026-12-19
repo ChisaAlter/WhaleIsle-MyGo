@@ -13,6 +13,8 @@ import (
 	"whaleisle/internal/recovery"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/composer"
+	"whaleisle/internal/ui/files"
+	"whaleisle/internal/ui/frame"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -35,13 +37,11 @@ func (s *mainState) openResumeForProfile(profile launcherctl.ProfileHandle) {
 		s.resumeError = errcopy.Sentence(err)
 		return
 	}
-	s.resumeStore = store
 	if !exists {
+		s.resumeStore = store
 		return
 	}
-	s.resumePendingSession = saved.SelectedSession
-	s.resumeWorkspace = saved.Workspace
-	s.composerDrafts = map[string]*composer.DraftState{}
+	drafts := make(map[string]*composer.DraftState, len(saved.Drafts))
 	for key, raw := range saved.Drafts {
 		draft, err := composer.RestoreDraftChecked(raw)
 		if err != nil {
@@ -49,56 +49,93 @@ func (s *mainState) openResumeForProfile(profile launcherctl.ProfileHandle) {
 			s.resumeError = errcopy.Sentence(err)
 			return
 		}
-		s.composerDrafts[key] = draft
+		drafts[key] = draft
 	}
-	if err := s.fileTabs.Restore(saved.Files); err != nil {
+	var stagedFiles files.Tabs
+	if err := stagedFiles.Restore(saved.Files); err != nil {
 		log.Printf("resume: restore files from %s: %v", store.Path(), err)
 		s.resumeError = errcopy.Sentence(err)
 		return
 	}
-	s.markFileTabsMutatedLocked()
 	l := saved.Layout
+	nextLayout := s.layout
 	if finiteSize(l.TranscriptWidth, 1, 100000) {
-		s.layout.TranscriptWidth = l.TranscriptWidth
+		nextLayout.TranscriptWidth = l.TranscriptWidth
 	}
 	// Older snapshots have no expanded preference: retain the configured width.
-	s.layout.SidebarExpanded = s.layout.Sidebar
+	nextLayout.SidebarExpanded = nextLayout.Sidebar
 	if finiteSize(l.SidebarExpanded, 264, 420) {
-		s.layout.SidebarExpanded = l.SidebarExpanded
+		nextLayout.SidebarExpanded = l.SidebarExpanded
 	}
 	if l.Sidebar == 0 {
-		s.layout.Sidebar = 0
+		nextLayout.Sidebar = 0
 	} else if finiteSize(l.Sidebar, 264, 420) {
-		s.layout.Sidebar = l.Sidebar
+		nextLayout.Sidebar = l.Sidebar
 	}
 	if finiteSize(l.Right, 300, 3000) {
-		s.layout.Right = l.Right
+		nextLayout.Right = l.Right
 	}
+	nextTerminalSavedBottom := s.terminalSavedBottom
 	if finiteSize(l.Bottom, 80, 1600) {
-		s.terminalSavedBottom = l.Bottom
+		nextTerminalSavedBottom = l.Bottom
 	}
+	nextTerminalVisible := s.terminalVisible
+	nextTerminalResumePending := s.terminalResumePending
 	if l.TerminalOpen {
-		s.terminalVisible = true
-		s.layout.Bottom = s.terminalSavedBottom
-		s.terminalResumePending = true
+		nextTerminalVisible = true
+		nextLayout.Bottom = nextTerminalSavedBottom
+		nextTerminalResumePending = true
 	}
 	if finiteSize(l.RightTree, 60, 2000) {
-		s.layout.RightTree = l.RightTree
+		nextLayout.RightTree = l.RightTree
 	}
-	s.filesPaneOpen = l.RightOpen
+	nextFilesPaneOpen := l.RightOpen
+	nextRightPaneTab := s.rightPaneTab
 	if l.RightTab == "files" || l.RightTab == "diff" || l.RightTab == "agents" || l.RightTab == "browser" || l.RightTab == "host-terminal" {
-		s.rightPaneTab = l.RightTab
+		nextRightPaneTab = l.RightTab
 	}
+	nextChatPaneTab := s.chatPaneTab
 	if l.ChatTab == "chat" || l.ChatTab == "trajectory" {
-		s.chatPaneTab = l.ChatTab
+		nextChatPaneTab = l.ChatTab
 	}
-	s.planBoardOpen = l.PlanOpen
-	s.todoPanelCollapsed = l.TodoCollapsed
-	if err := s.restoreWorkspaceSessions(saved); err != nil {
+	nextPlanBoardOpen := l.PlanOpen
+	nextTodoPanelCollapsed := l.TodoCollapsed
+	proj := s.workspaceProjectionLocked()
+	proj.Sizes = &nextLayout
+	proj.RightPaneTab = &nextRightPaneTab
+	if len(saved.Files) > 0 {
+		proj.FileTabs = &stagedFiles
+	}
+	layouts, err := parseWorkspaceSessions(saved, nextLayout.Right, nextLayout.RightTree, proj)
+	if err != nil {
+		stagedFiles.Dispose()
 		log.Printf("resume: restore workspace sessions from %s: %v", store.Path(), err)
 		s.resumeError = errcopy.Sentence(err)
 		return
 	}
+	// All subfields validated; commit recovery state and bind store atomically.
+	s.resumeStore = store
+	s.resumePendingSession = saved.SelectedSession
+	s.resumeWorkspace = saved.Workspace
+	s.composerDrafts = drafts
+	if len(saved.Files) > 0 {
+		s.fileTabs.Dispose()
+		s.fileTabs = stagedFiles
+	}
+	s.markFileTabsMutatedLocked()
+	s.layout = nextLayout
+	s.terminalSavedBottom = nextTerminalSavedBottom
+	s.terminalVisible = nextTerminalVisible
+	s.terminalResumePending = nextTerminalResumePending
+	s.filesPaneOpen = nextFilesPaneOpen
+	s.rightPaneTab = nextRightPaneTab
+	s.chatPaneTab = nextChatPaneTab
+	s.planBoardOpen = nextPlanBoardOpen
+	s.todoPanelCollapsed = nextTodoPanelCollapsed
+	s.workspaceSessions = layouts
+	// No layout is active until the actual selected session is known. The
+	// recovered session's tree cannot leak into the temporary empty selection.
+	s.layout.Workspace = &frame.WorkspacePanes{}
 	// Terminal height is remembered, but a previous shell command is never replayed.
 }
 func finiteSize(v, min, max float32) bool {
@@ -148,10 +185,14 @@ func (s *mainState) restoreResumeSelection() {
 
 func (s *mainState) saveResume() error {
 	s.mu.Lock()
+	resumeErr := s.resumeError
 	interactions := s.interactions
 	checkpoint := s.resumeCheckpoint
 	win := s.win
 	s.mu.Unlock()
+	if resumeErr != "" {
+		return fmt.Errorf("%s", resumeErr)
+	}
 	if checkpoint != nil {
 		checkpoint.pause()
 		defer checkpoint.resume()

@@ -9,14 +9,25 @@ import (
 	"github.com/egoist/mygo"
 	"whaleisle/internal/recovery"
 	"whaleisle/internal/store/session"
+	"whaleisle/internal/ui/i18n"
 )
 
 // Bind only after the current local profile's client and shared mux are ready.
 func (s *mainState) bindSubmissionRecovery(ctx context.Context, sessions *session.Store) {
 	s.mu.Lock()
-	store, win := s.resumeStore, s.win
+	store, resumeErr, win := s.resumeStore, s.resumeError, s.win
 	s.mu.Unlock()
 	if sessions == nil {
+		return
+	}
+	if resumeErr != "" || store == nil {
+		msg := resumeErr
+		if msg == "" {
+			msg = i18n.T(i18n.KeyCmdResumeStorageUnavailable)
+		}
+		cause := errors.New(msg)
+		sessions.RequireSubmissionRecovery(cause)
+		sessions.SetLastAction(errcopy.Sentence(cause))
 		return
 	}
 	owner := questionDraftProfileOwner()
@@ -86,8 +97,13 @@ func applySubmissionRecord(state *recovery.State, owner string, record session.S
 	}
 	if len(record.DraftSnapshot) > 0 {
 		var prior struct{ SendSequence uint64 }
-		_, exists := state.Drafts[record.DraftKey]
-		if !exists || json.Unmarshal(state.Drafts[record.DraftKey], &prior) != nil || prior.SendSequence < record.DraftSequence {
+		existing, exists := state.Drafts[record.DraftKey]
+		if exists {
+			if err := json.Unmarshal(existing, &prior); err != nil {
+				return err
+			}
+		}
+		if !exists || prior.SendSequence < record.DraftSequence {
 			if state.Drafts == nil {
 				state.Drafts = make(map[string]json.RawMessage)
 			}
