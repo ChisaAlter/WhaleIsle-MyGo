@@ -1,6 +1,7 @@
 package captain
 
 import (
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -37,7 +38,11 @@ func detailView(c *ui.Context, m Model, st *State, t *design.Tokens) {
 				})
 				ui.Text(c, it.Title).FontSize(design.TextBase.Size).FixedLineHeight(design.TextBase.LineHeight).FontWeight(design.WeightSemibold).TextColor(t.Foreground)
 				if openItem(it) {
-					actionRow(c, m, st, &it, t)
+					if isPlanApprovalItem(&it) {
+						planActionRow(c, m, st, &it, t)
+					} else {
+						actionRow(c, m, st, &it, t)
+					}
 				}
 				if it.Status == StatusWaiting && (it.WaitNote != "" || it.WaitUntil > 0) {
 					waitBanner(c, &it, t)
@@ -100,6 +105,75 @@ func detailView(c *ui.Context, m Model, st *State, t *design.Tokens) {
 		})
 	})
 	cancelDialog(c, m, st, &it, t)
+	rejectDialog(c, m, st, &it, t)
+}
+
+// isPlanApprovalItem reports whether the open item is a room-plan approval
+// item (Captain Phase 5): a plan link without a step suffix, owner assignee,
+// still awaiting the decision. The 批准计划/驳回 buttons replace the generic
+// accept flow for these — accepting the item directly would close the
+// question without starting execution.
+func isPlanApprovalItem(it *Item) bool {
+	if it.AssigneeKind != "owner" || it.Status != StatusNeedsYou {
+		return false
+	}
+	for _, link := range it.Links {
+		if link.Kind == "plan" && !strings.Contains(strings.TrimPrefix(link.Ref, "plan:"), "/") {
+			return true
+		}
+	}
+	return false
+}
+
+// planActionRow paints the plan-gate owner actions: 批准计划 (primary) and
+// 驳回 (reason dialog), replacing the generic actions on approval items.
+func planActionRow(c *ui.Context, m Model, st *State, it *Item, t *design.Tokens) {
+	ui.Row(c).FillWidth().Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
+		if coss.Button(c, tr("plan.approve"), coss.ButtonOptions{
+			Variant: coss.ButtonDefault, Size: coss.ButtonSM, Icon: coss.IconCheck,
+			Disabled: m.WriteBusy, Loading: m.WriteBusy,
+		}).Clicked() && m.OnPlanApprove != nil {
+			m.OnPlanApprove(it.UID)
+		}
+		if coss.Button(c, tr("plan.reject"), coss.ButtonOptions{
+			Variant: coss.ButtonDestructiveOutline, Size: coss.ButtonSM, Icon: coss.IconX, Disabled: m.WriteBusy,
+		}).Clicked() {
+			st.RejectOpen = true
+			st.RejectReason = ""
+		}
+	})
+}
+
+// rejectDialog mirrors cancelDialog: a reason is required so the room agent
+// can revise against it on the next submission.
+func rejectDialog(c *ui.Context, m Model, st *State, it *Item, t *design.Tokens) {
+	if !st.RejectOpen {
+		return
+	}
+	open := true
+	coss.AlertDialog(c, &open, coss.DialogOptions{
+		Title:       tr("plan.rejectTitle"),
+		Description: tr("plan.rejectDescription"),
+		MaxWidth:    440,
+		Footer: func() {
+			if coss.Button(c, tr("cancel.back"), coss.ButtonOptions{Variant: coss.ButtonOutline}).Clicked() {
+				open = false
+			}
+			disabled := st.RejectReason == "" || m.WriteBusy
+			if coss.Button(c, tr("plan.rejectConfirm"), coss.ButtonOptions{
+				Variant: coss.ButtonDestructive, Disabled: disabled, Loading: m.WriteBusy,
+			}).Clicked() && m.OnPlanReject != nil {
+				m.OnPlanReject(it.UID, st.RejectReason)
+				open = false
+			}
+		},
+	}, func() {
+		coss.Textarea(c, &st.RejectReason, coss.TextareaOptions{Placeholder: tr("plan.rejectPlaceholder")})
+	})
+	if !open {
+		st.RejectOpen = false
+		st.RejectReason = ""
+	}
 }
 
 // actionRow paints the owner actions: 验收通过 (primary, disabled with the

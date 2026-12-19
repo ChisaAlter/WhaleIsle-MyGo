@@ -11,6 +11,9 @@ import (
 //go:embed mygo-bots.mjs
 var mygoBotsModule string
 
+//go:embed mygo-bots-ask-participant.mjs
+var mygoBotsAskParticipantPiece string
+
 // writeMygoBotsOverlay mounts the thin native-bots bridge as a profile-local
 // overlay plugin, mirroring writeCaptainOverlay. The module only registers
 // prompt sections, the capability guard, model routing hooks and the memory
@@ -20,7 +23,13 @@ func writeMygoBotsOverlay(o PrepareOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	manifest := `{"name":"mygo-bots","version":"1.0.0","type":"module","main":"index.mjs"}`
+	// The room preset's restrict piece resolves as mygo-bots/ask-participant
+	// through the overlay's own package exports.
+	if _, err := writeRawOverlay(o.ProfileDir, "mygo-bots", "ask-participant.mjs", mygoBotsAskParticipantPiece); err != nil {
+		return "", err
+	}
+	manifest := `{"name":"mygo-bots","version":"1.0.0","type":"module","main":"index.mjs","exports":{".":"./index.mjs","./ask-participant":"./ask-participant.mjs"}}`
+
 	if _, err := writeRawOverlay(o.ProfileDir, "mygo-bots", "package.json", manifest); err != nil {
 		return "", err
 	}

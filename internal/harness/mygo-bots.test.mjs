@@ -272,10 +272,10 @@ test('apply registers sections, hooks, guard and gated memory tools', () => {
   // No fetch env on purpose: apply must not throw when the control plane is
   // unreachable; the cache simply stays cold.
   apply(ctx);
-  assert.deepEqual(registrations.sections, ['dshbot:persona', 'dshbot:teammates', 'dshbot:capabilities']);
-  assert.deepEqual(registrations.hooks, ['system-prompt/assemble', 'agent/request']);
+  assert.deepEqual(registrations.sections, ['dshbot:persona', 'dshbot:inbox', 'dshbot:teammates', 'dshbot:capabilities']);
+  assert.deepEqual(registrations.hooks, ['system-prompt/assemble', 'agent/request', 'agent/pre-step', 'session/event', 'agent/created', 'agent/status', 'agent/status', 'llm/stream']); // objective reconcile + routine settlement: the plugin registers agent/status three times the same way
   assert.equal(registrations.guards, 1);
-  assert.deepEqual(registrations.tools.map((t) => t.name), ['memory', 'remember']);
+  assert.deepEqual(registrations.tools.map((t) => t.name), ['send_room_message', 'ask_participant', 'memory', 'remember', 'send_to_agent', 'delegate_to_agent', 'update_task', 'list_tasks', 'routine_notepad']);
   // cold cache: memory tools are gated off (no bot resolvable)
-  assert.equal(registrations.tools[0].when({ agent: { session: { id: 'x' } } }), false);
+  assert.equal(registrations.tools.find((t) => t.name === 'memory').when({ agent: { session: { id: 'x' } } }), false);
 });
