@@ -245,7 +245,7 @@ func sidebarBrandPtr(c *ui.Context, m *Model, platform string) {
 	skinLayout := theme.ResolvedSkinLayout(m.ThemeID, m.SystemDark)
 	identity := func() {
 		if skinLayout.Skin == theme.SkinCodex {
-			ui.Text(c, product.Name).Font(theme.RenderPreferences().Interface.Family).FontSize(15).FontWeight(design.WeightSemibold).LetterSpacing(-.15).Grow(1).MinWidth(0).SingleLine().TextColor(fg)
+			ui.Text(c, product.Name).Font(theme.RenderPreferences().Interface.Family).FontSize(fs(15)).FontWeight(design.WeightSemibold).LetterSpacing(-.15).Grow(1).MinWidth(0).SingleLine().TextColor(fg)
 			return
 		}
 		if bmp := chrome.BrandAvatar(); bmp != nil {
@@ -280,7 +280,7 @@ func sidebarBrandPtr(c *ui.Context, m *Model, platform string) {
 		Key:     "sidebar-brand-new",
 		Content: func() {},
 	}).Description(i18n.T(i18n.KeySidebarNewSessionFallback)).
-		Grow(1).Shrink(1).MinWidth(0).Height(38).Gap(design.Sp(1.75)).Padding(0).BorderWidth(0).
+		Grow(1).Shrink(1).MinWidth(0).MinHeight(38).Gap(design.Sp(1.75)).Padding(0).BorderWidth(0).
 		AlignItems(ui.Center).Justify(ui.Start).Radius(design.RadiusMD)
 	brand.Children(identity)
 	if brand.Clicked() {
@@ -302,18 +302,19 @@ func newSessionButtonPtr(c *ui.Context, m *Model) {
 	if sc := strings.TrimSpace(m.NewSessionShortcut); sc != "" {
 		tip = label + " (" + sc + ")"
 	}
-	if theme.ResolvedSkin(m.ThemeID, m.SystemDark) == theme.SkinCodex {
+	skinLayout := theme.ResolvedSkinLayout(m.ThemeID, m.SystemDark)
+	if skinLayout.Skin == theme.SkinCodex {
 		btn := coss.Button(c, "", coss.ButtonOptions{
 			Variant: coss.ButtonGhost,
 			Size:    coss.ButtonMD,
 			Label:   label,
 			Key:     "sidebar-new-session",
 			Content: func() {},
-		}).FillWidth().Height(32).Radius(design.RadiusMD).Margin(design.Sp(0.5), 0, design.Sp(1.5), 0).
+		}).FillWidth().Height(skinLayout.NewHeight).Radius(design.RadiusMD).Margin(design.Sp(0.5), 0, design.Sp(1.5), 0).
 			Padding(0, design.Sp(2)).BorderWidth(0).Justify(ui.Start).Gap(design.Sp(2)).TextColor(fg).Tooltip(tip)
 		btn.Children(func() {
 			ui.Icon(c, newSessionIcon).Key("sidebar-new-icon").Size(design.IconSM, design.IconSM).Shrink(0).TextColor(fg)
-			ui.Text(c, label).Key("sidebar-new-label").FontSize(13).FontWeight(design.WeightMedium).SingleLine().TextColor(fg)
+			ui.Text(c, label).Key("sidebar-new-label").FontSize(skinLayout.SidebarFont).FontWeight(design.WeightMedium).SingleLine().TextColor(fg)
 		})
 		if btn.Clicked() {
 			m.OnCreate()
@@ -331,7 +332,7 @@ func newSessionButtonPtr(c *ui.Context, m *Model) {
 		Label:   label,
 		Key:     "sidebar-new-session",
 		Content: func() {},
-	}).FillWidth().Height(38).Radius(design.RadiusXL).
+	}).FillWidth().Height(skinLayout.NewHeight).Radius(design.RadiusXL).
 		Margin(design.Sp(1), design.Sp(0.5), 0, design.Sp(0.5)).MaxWidth(252).
 		TextColor(fg).FontSize(fs(14)).FontWeight(design.WeightMedium).
 		Padding(design.Sp(2), design.Sp(3), design.Sp(2), design.Sp(3)).
@@ -354,7 +355,7 @@ func newSessionButtonPtr(c *ui.Context, m *Model) {
 	btn.Children(func() {
 		ui.Icon(c, newSessionIcon).Key("sidebar-new-icon").Size(14, 14).Shrink(0).TextColor(fg)
 		ui.Text(c, label).Key("sidebar-new-label").Role(ui.RoleNone).FontSize(fs(14)).FontWeight(design.WeightMedium).
-			FixedLineHeight(22).SingleLine().TextColor(fg).PassThrough()
+			FixedLineHeight(fs(22)).SingleLine().TextColor(fg).PassThrough()
 	})
 	if btn.Clicked() {
 		m.OnCreate()
@@ -455,7 +456,7 @@ func ViewPtr(c *ui.Context, m *Model) {
 			}
 			wide.Children(func() {
 				ui.Column(c.Key("sidebar-brand-memo")).FillWidth().Shrink(0).Memo(sidebarBrandMemoVersion(m)).Children(func() {
-					ui.Row(c).Key("sidebar-brand-row").FillWidth().Height(skinLayout.BrandHeight).Margin(0, 0, skinLayout.BrandBottom, 0).Gap(design.Sp(1.5)).AlignItems(ui.Center).
+					ui.Row(c).Key("sidebar-brand-row").FillWidth().MinHeight(skinLayout.BrandHeight).Margin(0, 0, skinLayout.BrandBottom, 0).Gap(design.Sp(1.5)).AlignItems(ui.Center).
 						DragWindow().Children(func() {
 						sidebarBrandPtr(c, m, runtime.GOOS)
 						if m.OnToggle != nil {
@@ -496,7 +497,7 @@ func ViewPtr(c *ui.Context, m *Model) {
 							Content: func() {},
 						}).FillWidth().Height(skinLayout.NavHeight).Radius(design.RadiusXL).
 							TextColor(fg).BorderWidth(0).
-							Padding(design.Sp(1.75), design.Sp(2), design.Sp(1.75), design.Sp(2)).AlignItems(ui.Center)
+							Padding(design.Sp(1.75), design.Sp(2), design.Sp(1.75), design.Sp(2)).AlignItems(ui.Center).Tooltip(label)
 						active := m.ActivePanel == id
 						if active {
 							row.Background(sbSelectedBg(t))
@@ -506,7 +507,7 @@ func ViewPtr(c *ui.Context, m *Model) {
 							row.Background(ui.Transparent)
 						}
 						if skinLayout.Skin == theme.SkinCodex {
-							row.Padding(design.Sp(1.5), design.Sp(2)).MinHeight(32)
+							row.Padding(design.Sp(1.5), design.Sp(2)).MinHeight(skinLayout.NavHeight)
 						}
 						ink := sbRowInk(t, active, fg)
 						row.Children(func() {
@@ -516,10 +517,10 @@ func ViewPtr(c *ui.Context, m *Model) {
 								}
 								lineHeight := fs(22)
 								if skinLayout.Active() {
-									lineHeight = 20
+									lineHeight = fs(20)
 								}
 								ui.Text(c, label).FontSize(skinLayout.SidebarFont).FontWeight(design.WeightMedium).
-									FixedLineHeight(lineHeight).TextColor(ink).Grow(1)
+									FixedLineHeight(lineHeight).TextColor(ink).Grow(1).MinWidth(0).SingleLine()
 							})
 						})
 						if contextMenu != nil {
