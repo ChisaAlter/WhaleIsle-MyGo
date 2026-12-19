@@ -33,7 +33,7 @@ func (s *Store) SetSessionBatchScope(scope SessionBatchScope) {
 		return
 	}
 	s.batch.scope = scope
-	s.batch.Selected = map[string]string{}
+	s.batch.Selected = nil
 	if !s.batch.Busy {
 		s.batchToken++
 		s.batch.Token = s.batchToken
@@ -42,6 +42,7 @@ func (s *Store) SetSessionBatchScope(scope SessionBatchScope) {
 		s.batch.Kind = ""
 		s.batch.Attempted = 0
 	}
+	s.syncBatchActiveLocked()
 	s.mu.Unlock()
 	s.fire()
 }

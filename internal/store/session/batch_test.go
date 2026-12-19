@@ -92,3 +92,91 @@ func TestSessionBatchArchiveProgressRetainsFailure(t *testing.T) {
 		t.Fatalf("batch=%+v", b)
 	}
 }
+
+func TestSessionBatchAndRenameFastPathsZeroAlloc(t *testing.T) {
+	s := New()
+	if got := s.SessionBatch(); got.Enabled || got.Confirming || got.Busy || got.Selected != nil || len(got.Results) != 0 {
+		t.Fatalf("unexpected initial SessionBatch: %+v", got)
+	}
+	if s.batchActive.Load() {
+		t.Fatal("expected batchActive false initially")
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = s.SessionBatch()
+	}); allocs != 0 {
+		t.Fatalf("idle SessionBatch allocated %v times/op, want 0", allocs)
+	}
+
+	// Enable batch without selections: Selected stays nil (zero map allocs).
+	s.EditSessionBatch("toggle", nil)
+	if !s.batchActive.Load() {
+		t.Fatal("expected batchActive true while enabled")
+	}
+	if got := s.SessionBatch(); !got.Enabled || got.Selected != nil {
+		t.Fatalf("expected enabled batch with nil Selected, got %+v", got)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = s.SessionBatch()
+	}); allocs != 0 {
+		t.Fatalf("enabled empty SessionBatch allocated %v times/op, want 0", allocs)
+	}
+
+	// Selecting an item allocates on read and isolates caller mutations.
+	s.EditSessionBatch("select", []SessionBatchTarget{{ID: "s1", Title: "One"}})
+	got := s.SessionBatch()
+	if len(got.Selected) != 1 || got.Selected["s1"] != "One" {
+		t.Fatalf("unexpected selected map: %+v", got.Selected)
+	}
+
+	// Toggling off returns to zero-alloc fast path.
+	s.EditSessionBatch("toggle", nil)
+	if s.batchActive.Load() {
+		t.Fatal("expected batchActive false after toggle off")
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = s.SessionBatch()
+	}); allocs != 0 {
+		t.Fatalf("post-toggle-off SessionBatch allocated %v times/op, want 0", allocs)
+	}
+
+	// Workspace cwd change resets active batch back to fast path.
+	s.EditSessionBatch("toggle", nil)
+	s.SetWorkspaceCwd("/next-cwd")
+	if snap := s.Snapshot(); snap.WorkspaceCwd != "/next-cwd" {
+		t.Fatalf("ViewState.WorkspaceCwd = %q, want /next-cwd", snap.WorkspaceCwd)
+	}
+	if got := s.SessionBatch(); got.Enabled || got.Selected != nil {
+		t.Fatalf("expected reset batch after cwd change, got %+v", got)
+	}
+	if s.batchActive.Load() {
+		t.Fatal("expected batchActive false after cwd reset")
+	}
+
+	// SessionRename fast path transitions.
+	if s.renameActive.Load() {
+		t.Fatal("expected renameActive false initially")
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = s.SessionRename()
+	}); allocs != 0 {
+		t.Fatalf("idle SessionRename allocated %v times/op, want 0", allocs)
+	}
+	s.BeginSessionRename("s1", "Old")
+	if !s.renameActive.Load() {
+		t.Fatal("expected renameActive true after BeginSessionRename")
+	}
+	if r := s.SessionRename(); r.SessionID != "s1" || r.Draft != "Old" {
+		t.Fatalf("unexpected SessionRename: %+v", r)
+	}
+	s.EditSessionRename("New")
+	if r := s.SessionRename(); r.Draft != "New" {
+		t.Fatalf("unexpected edited SessionRename: %+v", r)
+	}
+	s.CancelSessionRename()
+	if s.renameActive.Load() {
+		t.Fatal("expected renameActive false after CancelSessionRename")
+	}
+	if r := s.SessionRename(); r != (SessionRenameView{}) {
+		t.Fatalf("expected zero SessionRename after cancel, got %+v", r)
+	}
+}

@@ -31,23 +31,39 @@ type SessionBatch struct {
 	scopeSet                  bool
 }
 
+func (s *Store) syncBatchActiveLocked() {
+	active := s.batch.Enabled || s.batch.Confirming || s.batch.Busy || len(s.batch.Selected) > 0 || len(s.batch.Results) > 0
+	s.batchActive.Store(active)
+}
+
 func (s *Store) ensureBatchLocked() {
-	if s.batch.generation != s.eventsGeneration || s.batch.cwd != s.cwd || s.batch.Selected == nil {
+	if s.batch.generation != s.eventsGeneration || s.batch.cwd != s.cwd || s.batch.Token == 0 {
 		s.batchToken++
-		s.batch = SessionBatch{Selected: map[string]string{}, Token: s.batchToken, generation: s.eventsGeneration, cwd: s.cwd}
+		s.batch = SessionBatch{Token: s.batchToken, generation: s.eventsGeneration, cwd: s.cwd}
+		s.syncBatchActiveLocked()
 		// Every frame reads SessionBatch for its dialog state; advancing the
 		// revision on those reads rebuilt the whole Snapshot each frame.
 		s.invalidateViewLocked()
 	}
 }
 func (s *Store) SessionBatch() SessionBatch {
+	if !s.batchActive.Load() {
+		return SessionBatch{}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensureBatchLocked()
+	if !s.batchActive.Load() {
+		return SessionBatch{}
+	}
 	out := s.batch
-	out.Selected = map[string]string{}
-	for k, v := range s.batch.Selected {
-		out.Selected[k] = v
+	if len(s.batch.Selected) > 0 {
+		out.Selected = make(map[string]string, len(s.batch.Selected))
+		for k, v := range s.batch.Selected {
+			out.Selected[k] = v
+		}
+	} else {
+		out.Selected = nil
 	}
 	out.Targets = append([]SessionBatchTarget(nil), s.batch.Targets...)
 	out.Results = append([]SessionBatchResult(nil), s.batch.Results...)
@@ -65,10 +81,10 @@ func (s *Store) EditSessionBatch(action string, targets []SessionBatchTarget) {
 	switch action {
 	case "toggle":
 		s.batch.Enabled = !s.batch.Enabled
-		s.batch.Selected = map[string]string{}
+		s.batch.Selected = nil
 		s.batch.Results = nil
 	case "clear":
-		s.batch.Selected = map[string]string{}
+		s.batch.Selected = nil
 	case "dismiss":
 		s.batch.Results = nil
 	case "select", "visible":
@@ -80,6 +96,9 @@ func (s *Store) EditSessionBatch(action string, targets []SessionBatchTarget) {
 			if strings.TrimSpace(t.ID) == "" {
 				continue
 			}
+			if s.batch.Selected == nil {
+				s.batch.Selected = make(map[string]string, len(targets))
+			}
 			if _, ok := s.batch.Selected[t.ID]; ok && action == "select" {
 				delete(s.batch.Selected, t.ID)
 			} else {
@@ -87,6 +106,7 @@ func (s *Store) EditSessionBatch(action string, targets []SessionBatchTarget) {
 			}
 		}
 	}
+	s.syncBatchActiveLocked()
 	s.mu.Unlock()
 	s.fire()
 }
@@ -108,6 +128,7 @@ func (s *Store) RequestSessionBatch(kind string) {
 	}
 	sort.Slice(s.batch.Targets, func(i, j int) bool { return s.batch.Targets[i].ID < s.batch.Targets[j].ID })
 	s.batch.Confirming = true
+	s.syncBatchActiveLocked()
 	s.mu.Unlock()
 	s.fire()
 }
@@ -117,6 +138,7 @@ func (s *Store) CancelSessionBatch(token uint64) {
 	if s.batch.Token == token && !s.batch.Busy {
 		s.batch.Confirming = false
 	}
+	s.syncBatchActiveLocked()
 	s.mu.Unlock()
 	s.fire()
 }
@@ -129,6 +151,7 @@ func (s *Store) ConfirmSessionBatch(ctx context.Context, token uint64) {
 	}
 	s.batch.Busy = true
 	s.batch.Confirming = false
+	s.syncBatchActiveLocked()
 	op, client := s.batch, s.client
 	op.Targets = append([]SessionBatchTarget(nil), s.batch.Targets...)
 	s.mu.Unlock()
@@ -201,6 +224,7 @@ func (s *Store) ConfirmSessionBatch(ctx context.Context, token uint64) {
 			}
 			s.batch.Results = append(s.batch.Results, result)
 			s.batch.Attempted++
+			s.syncBatchActiveLocked()
 			s.invalidateViewLocked()
 			s.mu.Unlock()
 			s.fire()
@@ -213,15 +237,19 @@ func (s *Store) ConfirmSessionBatch(ctx context.Context, token uint64) {
 		}
 		// Failures stay retryable only in the browser scope that confirmed them.
 		if s.batch.scope != op.scope {
-			s.batch.Selected = map[string]string{}
+			s.batch.Selected = nil
 		} else {
 			for _, result := range s.batch.Results {
 				if result.Error != "" {
+					if s.batch.Selected == nil {
+						s.batch.Selected = map[string]string{}
+					}
 					s.batch.Selected[result.ID] = result.Title
 				}
 			}
 		}
 		s.batch.Busy = false
+		s.syncBatchActiveLocked()
 		s.lastAction = fmt.Sprintf("batch %s: %d sessions processed", op.Kind, s.batch.Attempted)
 		// Bind the final refresh to the same Host; cancellation admits no new RPC.
 		var generation uint64

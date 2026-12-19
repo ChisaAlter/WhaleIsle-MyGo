@@ -17,10 +17,10 @@ func batchDialog(c *ui.Context, m Model) {
 }
 
 func batchDialogPtr(c *ui.Context, m *Model) {
-	b := m.Batch
-	if !b.Confirming && !b.Busy {
+	if !m.Batch.Confirming && !m.Batch.Busy {
 		return
 	}
+	b := m.Batch
 	onCancel := m.OnBatchCancel
 	onConfirm := m.OnBatchConfirm
 	t := tok(c)

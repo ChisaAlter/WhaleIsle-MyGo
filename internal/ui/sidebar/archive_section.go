@@ -24,7 +24,7 @@ func archivedSectionPtr(c *ui.Context, m *Model, items []session.Item, ink, mute
 	t := tok(c)
 	section := ui.Column(c.Key("workspace-archive-section")).FillWidth().Gap(design.Sp(0.5)).Margin(design.Sp(0.5), 0, 0, 0).Shrink(0)
 	limit := ui.Local(section, "archive-visible-limit", func() int { return archiveSessionPageBase })
-	section.Transition(workspaceArchiveSectionMotion(c, section, m.Snapshot)).Children(func() {
+	section.Transition(workspaceArchiveSectionMotion(c, section, m.Snapshot, m.archiveMotion)).Children(func() {
 		label := i18n.T(i18n.KeySidebarArchivedSection)
 		header := coss.Button(c, "", coss.ButtonOptions{
 			Variant: coss.ButtonGhost,
