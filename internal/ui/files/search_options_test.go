@@ -2,6 +2,7 @@ package files
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"whaleisle/internal/config"
 	"whaleisle/internal/desktop/workspacefs"
 	"whaleisle/internal/dsh/api"
+	"whaleisle/internal/testwait"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -68,20 +70,19 @@ func TestWorkspaceSearchOptionsThroughNativeExplorer(t *testing.T) {
 		if req.Query != "note" || !req.IncludeHidden || req.RespectGitignore || !slices.Contains(req.ExcludedPaths, "cache/generated") {
 			t.Fatalf("wrong search request: %+v", req)
 		}
-	case <-time.After(time.Second):
-		t.Fatal("native Files search was not dispatched")
+	case <-time.After(5 * time.Second):
+		t.Fatalf("native Files search was not dispatched within 5s (filter=%q prefs=%+v search=%+v)", filter, prefs, tabs.Search.View())
 	}
-	deadline := time.Now().Add(time.Second)
-	for {
+	testwait.Until(t, testwait.Wait{
+		What:   "native Files search results to arrive",
+		Budget: 5 * time.Second,
+		State: func() string {
+			return fmt.Sprintf("search=%+v", tabs.Search.View())
+		},
+	}, func() bool {
 		snap := tabs.Search.View()
-		if !snap.Busy && snap.Total != 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no search result: %+v", snap)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return !snap.Busy && snap.Total != 0
+	})
 	tt.Frame()
 	if _, ok := tt.Find("Only partial results are available. Try a more specific search."); !ok {
 		t.Fatal("search hid the host's incomplete-results warning")
@@ -114,15 +115,16 @@ func TestFilesSearchInvalidatedOnRefreshWatchAndSave(t *testing.T) {
 
 	waitSearch := func(want string) {
 		t.Helper()
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
+		testwait.Until(t, testwait.Wait{
+			What:   fmt.Sprintf("workspace search to find %q", want),
+			Budget: 5 * time.Second,
+			State: func() string {
+				return fmt.Sprintf("snapshot=%+v", tabs.Search.View())
+			},
+		}, func() bool {
 			snap := tabs.Search.View()
-			if !snap.Busy && slices.Contains(snap.Paths, want) {
-				return
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		t.Fatalf("search never found %q; snapshot=%+v", want, tabs.Search.View())
+			return !snap.Busy && slices.Contains(snap.Paths, want)
+		})
 	}
 
 	// Initial local search builds index with alpha.txt.

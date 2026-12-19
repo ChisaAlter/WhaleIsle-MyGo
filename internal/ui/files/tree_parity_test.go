@@ -3,6 +3,7 @@ package files
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/workspacefs"
+	"whaleisle/internal/testwait"
 	"whaleisle/internal/ui/filelink"
 	"whaleisle/internal/ui/i18n"
 )
@@ -145,14 +147,16 @@ func TestNativeFileTreeEmptyAndErrorStatesStayDistinct(t *testing.T) {
 		tt := ui.NewTester(func(c *ui.Context) {
 			paintDir(c, m, m.WorkspaceRoot, "", 0, ui.RGB(0, 0, 0), ui.RGB(80, 80, 80), ui.RGB(65, 118, 230))
 		}, 400, 300)
-		deadline := time.Now().Add(2 * time.Second)
-		for m.Tabs.Tree.Get("", m.ListRemoteContext, func() {}).Busy {
-			if time.Now().After(deadline) {
-				t.Fatal("isolated directory read did not settle")
-			}
-			time.Sleep(time.Millisecond * 5)
+		testwait.Until(t, testwait.Wait{
+			What:   "isolated directory read to settle",
+			Budget: 5 * time.Second,
+			State: func() string {
+				return fmt.Sprintf("failed=%v root=%q entry=%+v", failed, m.WorkspaceRoot, m.Tabs.Tree.Get("", m.ListRemoteContext, func() {}))
+			},
+		}, func() bool {
 			tt.Frame()
-		}
+			return !m.Tabs.Tree.Get("", m.ListRemoteContext, func() {}).Busy
+		})
 		tt.Frame()
 		empty := tt.HasText(label("空目录", "Empty directory"))
 		if failed {

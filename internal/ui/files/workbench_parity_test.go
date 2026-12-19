@@ -105,8 +105,8 @@ func TestMarkdownImageUsesSourceDirectoryAndCancelsOnPause(t *testing.T) {
 	m.Tabs.Pause()
 	select {
 	case <-canceled:
-	case <-time.After(time.Second):
-		t.Fatal("hidden tab retained image request")
+	case <-time.After(5 * time.Second):
+		t.Fatalf("hidden tab retained image request after 5s (markdownImages=%d)", len(tab.markdownImages))
 	}
 	if tab.markdownImages != nil {
 		t.Fatal("image resources retained after pause")

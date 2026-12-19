@@ -261,7 +261,26 @@ func TestDirectoryPickerNativeModeAndWorkspacePersistMergeExternalConfigEdit(t *
 	}
 	root := browserRoot()
 	sessions := session.New()
-	s := &mainState{cfgStore: cfg}
+
+	// Unsupported platform seam: SetNativeMode must be a no-op and leave config untouched.
+	unsupported := &mainState{
+		cfgStore:                     cfg,
+		dirPickerNativeModeSupported: func() bool { return false },
+	}
+	unsupported.dirPickerController().SetState(dirpicker.State{
+		Open:    true,
+		Mode:    "workspace",
+		Browser: dirpick.BrowserState{Parent: &root},
+	})
+	unsupported.dirPickerController().SetNativeMode(sessions, nil, true)
+	if st := unsupported.dirPickerController().Snapshot(); st.Err != "" || st.Browser.UseNative || cfg.Get().DirectoryPickerUseNative {
+		t.Fatalf("unsupported native mode modified state or config: useNative=%v err=%q cfg=%+v", st.Browser.UseNative, st.Err, cfg.Get())
+	}
+
+	s := &mainState{
+		cfgStore:                     cfg,
+		dirPickerNativeModeSupported: func() bool { return true },
+	}
 	s.dirPickerController().SetState(dirpicker.State{
 		Open:    true,
 		Mode:    "workspace",

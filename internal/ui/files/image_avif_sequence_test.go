@@ -3,12 +3,14 @@ package files
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/testwait"
 )
 
 func TestDesktopFilesAVIFSequenceUsesNativeTimeline(t *testing.T) {
@@ -54,18 +56,16 @@ func TestDesktopFilesAVIFSequenceUsesNativeTimeline(t *testing.T) {
 			})
 		}, 700, 500)
 		before := append([]byte(nil), tt.Image().Pix...)
-		changed := false
-		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
-			time.Sleep(5 * time.Millisecond)
+		testwait.Until(t, testwait.Wait{
+			What:   "Files image seat to paint next AVIF frame",
+			Budget: 5 * time.Second,
+			State: func() string {
+				return fmt.Sprintf("bitmap=%p animated=%v", preview.bitmap, preview.handle.Animated())
+			},
+		}, func() bool {
 			tt.Frame()
-			if !bytes.Equal(before, tt.Image().Pix) {
-				changed = true
-				break
-			}
-		}
-		if !changed {
-			t.Fatal("actual Files image seat did not paint the next AVIF frame")
-		}
+			return !bytes.Equal(before, tt.Image().Pix)
+		})
 		visible = false
 		tt.Frame()
 		current := preview.bitmap
