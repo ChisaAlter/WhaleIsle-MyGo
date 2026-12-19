@@ -20,6 +20,9 @@ const (
 	// RefreshInterval throttles periodic local repository status checks for the
 	// same workspace root.
 	RefreshInterval = 3 * time.Second
+	// MutationRefreshDebounce coalesces rapid local tree mutations before
+	// triggering an immediate Git status refresh.
+	MutationRefreshDebounce = 150 * time.Millisecond
 	// PRRefreshInterval throttles periodic pull-request status checks for the
 	// same workspace root.
 	PRRefreshInterval = 30 * time.Second
@@ -69,6 +72,7 @@ type Snapshot struct {
 	Branch           string
 	Dirty            bool
 	RepositoryStatus *desktopgit.RepositoryStatus
+	FileStatuses     map[string]byte
 	Msg              string
 	Busy             bool
 	Progress         *desktopgit.Progress
@@ -103,6 +107,7 @@ type Controller struct {
 	branch           string
 	dirty            bool
 	repositoryStatus *desktopgit.RepositoryStatus
+	fileStatuses     map[string]byte
 	msg              string
 	busy             bool
 	progress         *desktopgit.Progress
@@ -111,6 +116,8 @@ type Controller struct {
 	checkedRoot      string
 	checkedAt        time.Time
 	refresh          *refreshRead
+	refreshTimer     *time.Timer
+	refreshTimerGen  uint64
 
 	prOpen   bool
 	prBusy   bool
@@ -182,11 +189,23 @@ func (c *Controller) setLastAction(msg string) {
 	}
 }
 
+func cloneFileStatuses(status *desktopgit.RepositoryStatus) map[string]byte {
+	if status == nil || len(status.Files) == 0 {
+		return nil
+	}
+	out := make(map[string]byte, len(status.Files))
+	for k, v := range status.Files {
+		out[k] = byte(v)
+	}
+	return out
+}
+
 func (c *Controller) snapshotLocked() Snapshot {
 	return Snapshot{
 		Branch:           c.branch,
 		Dirty:            c.dirty,
 		RepositoryStatus: c.repositoryStatus,
+		FileStatuses:     c.fileStatuses,
 		Msg:              c.msg,
 		Busy:             c.busy,
 		Progress:         c.progress,
@@ -270,6 +289,7 @@ func (c *Controller) SeedStatus(root string, status *desktopgit.RepositoryStatus
 	c.checkedRoot = root
 	c.checkedAt = checkedAt
 	c.repositoryStatus = status
+	c.fileStatuses = cloneFileStatuses(status)
 	if status != nil {
 		c.branch = status.Branch
 		if status.IsRepo && c.branch == "" {

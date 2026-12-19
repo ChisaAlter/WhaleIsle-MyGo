@@ -6,6 +6,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/app/gitwork"
+	desktopgit "whaleisle/internal/desktop/git"
+	"whaleisle/internal/ui/files"
 )
 
 func gitWindowRef(w *mygo.Window) any {
@@ -26,6 +28,21 @@ func (s *mainState) gitController() *gitwork.Controller {
 	ctl := s.gitCtl
 	s.initCtrlMu.Unlock()
 	return ctl
+}
+
+func (s *mainState) projectFileGitStatus(repoStatus *desktopgit.RepositoryStatus, raw map[string]byte) *files.GitStatusMap {
+	if s == nil || repoStatus == nil || len(raw) == 0 {
+		return nil
+	}
+	s.initCtrlMu.Lock()
+	defer s.initCtrlMu.Unlock()
+	if s.gitFileStatusSrc == repoStatus {
+		return s.gitFileStatusMap
+	}
+	projected := files.NewGitStatusMap(raw)
+	s.gitFileStatusSrc = repoStatus
+	s.gitFileStatusMap = projected
+	return projected
 }
 
 type mainGitDeps struct{ s *mainState }

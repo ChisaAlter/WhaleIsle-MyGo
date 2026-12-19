@@ -41,7 +41,9 @@ func viewExplorer(c *ui.Context, m Model) {
 			return
 		}
 		// Top toolbar row: Files / Content mode switch beside new/refresh/options actions.
-		ui.Row(c).FillWidth().Shrink(0).Padding(design.Sp(2), design.Sp(3), 0, design.Sp(3)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
+		topBar := ui.Row(c).FillWidth().Shrink(0).Padding(design.Sp(2), design.Sp(3), 0, design.Sp(3)).Gap(design.Sp(2)).AlignItems(ui.Center).Radius(design.RadiusMD)
+		wireTreeDropTarget(c, m, topBar, "", chrome.Color(colors.Accent), false)
+		topBar.Children(func() {
 			paintFileSearchModeSwitch(c, m, colors)
 			ui.Box(c).Grow(1).MinWidth(0)
 			canMutate := canMutateWorkspace(m)

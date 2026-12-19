@@ -72,6 +72,15 @@ var filesLocaleZH = map[string]string{
 	"crud.deleteCancel":            "取消",
 	"crud.deleteConfirm":           "确认删除",
 	"crud.deletedDraftKept":        "文件已从磁盘删除，未保存草稿仍保留。",
+	"git.status.modified":          "已修改",
+	"git.status.added":             "已新增",
+	"git.status.untracked":         "未跟踪",
+	"git.status.deleted":           "已删除",
+	"git.status.renamed":           "已重命名",
+	"git.status.copied":            "已复制",
+	"git.status.conflict":          "存在冲突",
+	"git.dirDirty":                 "包含未提交更改",
+	"drag.dropRoot":                "移至工作区根目录",
 }
 
 // filesLocaleEN mirrors @deepseek-ai/dsh-client-ui-files/lib/types/client/locales.js (en).
@@ -141,6 +150,15 @@ var filesLocaleEN = map[string]string{
 	"crud.deleteCancel":            "Cancel",
 	"crud.deleteConfirm":           "Delete",
 	"crud.deletedDraftKept":        "File removed from disk; unsaved draft kept.",
+	"git.status.modified":          "Modified",
+	"git.status.added":             "Added",
+	"git.status.untracked":         "Untracked",
+	"git.status.deleted":           "Deleted",
+	"git.status.renamed":           "Renamed",
+	"git.status.copied":            "Copied",
+	"git.status.conflict":          "Conflict",
+	"git.dirDirty":                 "Contains uncommitted changes",
+	"drag.dropRoot":                "Move to workspace root",
 }
 
 // sidebarFilesLocaleZH mirrors @deepseek-ai/dsh-client-ui-sidebar-files/lib/types/client/locales.js (zh).
