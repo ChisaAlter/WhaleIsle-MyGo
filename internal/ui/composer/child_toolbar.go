@@ -47,14 +47,19 @@ func paintChildToolbar(c *ui.Context, v ChildEditorModel, send func()) {
 				v.OnPasteImage(true)
 			}
 		}
-		if coss.Button(c, "", coss.ButtonOptions{
-			Variant:  coss.ButtonDefault,
-			Size:     coss.ButtonIcon,
-			Icon:     coss.IconArrowUp,
-			Label:    i18n.T(i18n.KeyComposerSend),
-			Disabled: locked || (v.OnSend == nil && v.OnSendGesture == nil) || strings.TrimSpace(v.Draft.Text) == "" && len(v.Images) == 0,
-		}).Radius(design.RadiusFull).Tooltip(i18n.T(i18n.KeyComposerSend)).Margin(0, 0, 0, ui.Auto).Clicked() {
-			send()
-		}
+		ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Margin(0, 0, 0, ui.Auto).Children(func() {
+			if !v.Disabled {
+				paintPromptHistoryIndicator(c, v.Draft, v.Snapshot.Messages, locked)
+			}
+			if coss.Button(c, "", coss.ButtonOptions{
+				Variant:  coss.ButtonDefault,
+				Size:     coss.ButtonIcon,
+				Icon:     coss.IconArrowUp,
+				Label:    i18n.T(i18n.KeyComposerSend),
+				Disabled: locked || (v.OnSend == nil && v.OnSendGesture == nil) || strings.TrimSpace(v.Draft.Text) == "" && len(v.Images) == 0,
+			}).Radius(design.RadiusFull).Tooltip(i18n.T(i18n.KeyComposerSend)).Clicked() {
+				send()
+			}
+		})
 	})
 }

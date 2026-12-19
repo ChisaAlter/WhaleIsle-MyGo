@@ -225,6 +225,9 @@ func ViewPtr(c *ui.Context, m *Model) {
 			}
 		})
 	}
+	if m.State != nil {
+		m.State.syncPromptHistory(m.Snapshot.Messages)
+	}
 	draft := ""
 	if m.Draft != nil {
 		draft = *m.Draft
@@ -559,6 +562,9 @@ func ViewPtr(c *ui.Context, m *Model) {
 					if m.ExtraActions != nil {
 						m.ExtraActions(c)
 					}
+					if !inputDisabled && !m.Editing && m.State != nil {
+						paintPromptHistoryIndicator(c, m.State, m.Snapshot.Messages, m.State.Sending || m.State.Preparing > 0)
+					}
 					// The hero keeps the reference's control set: the occupancy ring
 					// only appears once the Host reports token usage.
 					if !m.Hero || m.Snapshot.ContextOccupancy != nil {
@@ -615,9 +621,15 @@ func ViewPtr(c *ui.Context, m *Model) {
 							text := *m.Draft
 							if handleSlashSend(*m, text) {
 								if m.State == nil || m.State.Error == "" {
+									if m.State != nil {
+										m.State.RecordPromptHistory(text)
+									}
 									*m.Draft = ""
 								}
 							} else {
+								if m.State != nil {
+									m.State.RecordPromptHistory(text)
+								}
 								*m.Draft = ""
 								m.OnSend(text)
 							}

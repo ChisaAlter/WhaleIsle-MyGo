@@ -46,6 +46,7 @@ func (d *DraftState) BeginDetachedSend() (DraftFlight, bool) {
 		d.flights = make(map[uint64]DraftFlight)
 	}
 	d.flights[f.ID] = f
+	d.RecordPromptHistory(f.Text)
 	d.Text, d.Attachments, d.Error = "", nil, ""
 	d.failedRestored = nil
 	d.Client.ClearHistory()
@@ -80,6 +81,7 @@ func (d *DraftState) CompleteDetachedSend(id uint64, attachments []session.Compo
 			d.Client.ClearHistory()
 		}
 		if f.Exclusive && f.EditSeq == 0 {
+			d.RecordPromptHistory(f.Text)
 			d.GroupReply = nil
 		}
 		if d.Error == f.Error || isUnconfirmedCopy(d.Error) {

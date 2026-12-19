@@ -14,6 +14,7 @@ import (
 // Each session keeps its own text input client, selection, attachments and error.
 type DraftState struct {
 	references         referenceQueryState
+	promptHistory      promptHistoryState
 	Suggestions        SuggestionState
 	GroupReply         *GroupReplyDraft
 	ModelCommand       ModelCommandState

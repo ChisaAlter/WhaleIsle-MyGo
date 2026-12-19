@@ -10,6 +10,7 @@ func (d *DraftState) BeginEdit(id string, seq float64, body string) bool {
 	if id == "" || seq <= 0 || d.Sending || d.Preparing > 0 || d.EditSeq > 0 {
 		return false
 	}
+	d.exitPromptHistory()
 	d.Client.Sync()
 	d.stashedReferences = append([]draftReference(nil), d.Client.references...)
 	d.stashedText, d.stashedAttachments = d.Text, d.Attachments

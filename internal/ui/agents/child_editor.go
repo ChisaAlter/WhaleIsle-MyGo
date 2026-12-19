@@ -37,6 +37,9 @@ func childEditor(c *ui.Context, m Model, v session.AgentNavigationView, bounds .
 	}
 	f := ui.Local(owner, "send-flight", func() flight { return flight{receipt: v.PromptReceipt} })
 	if v.PromptReceipt != f.receipt {
+		if f.pending {
+			draft.RecordPromptHistory(f.text)
+		}
 		if f.pending && draft.Text == f.text && draft.Client.Revision() == f.revision {
 			draft.Text = ""
 			draft.Client.Sync()
@@ -108,6 +111,7 @@ func childEditor(c *ui.Context, m Model, v session.AgentNavigationView, bounds .
 func childStopModel(m Model, v session.AgentNavigationView, draft *composer.DraftState) composer.Model {
 	view := m.Snapshot
 	view.SelectedID = v.Address.ChildSessionID
+	view.Messages = v.Messages
 	view.StopGeneration = v.Token
 	view.StopTurnSeq = 0
 	for _, record := range v.Process.Records {
