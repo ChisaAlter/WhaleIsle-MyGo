@@ -37,7 +37,7 @@ func beginNextTextPage(m Model) {
 	tab.readLoading = true
 	tab.pendingLine.resume = false
 	t.readTab = tab
-	path, remote, previous := tab.Path, tab.Remote && tab.deliverySource == nil, tab.textPage
+	root, path, remote, previous := m.WorkspaceRoot, tab.Path, tab.Remote && tab.deliverySource == nil, tab.textPage
 	reader := m.ReadTextPageContext
 	t.textReader.request(textReadOwnerFor(m, tab), func(ctx context.Context) textReadResult {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -54,10 +54,9 @@ func beginNextTextPage(m Model) {
 				page, err = reader(ctx, path, previous.Next)
 			}
 		} else {
-			var full string
-			full, err = resolve()
+			_, err = resolve()
 			if err == nil {
-				page, err = workspacefs.ReadFileTextPage(full, previous.Next)
+				page, err = workspacefs.ReadWorkspaceFileTextPage(root, path, previous.Next)
 			}
 		}
 		versionChanged := err == nil && previous.Version != page.Version

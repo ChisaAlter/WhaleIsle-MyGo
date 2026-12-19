@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"whaleisle/internal/dsh"
@@ -24,26 +23,37 @@ func ReadFileTextPage(path string, offset int64) (TextPage, error) {
 	if offset < 0 {
 		return TextPage{}, errors.New("negative text offset")
 	}
-	f, err := os.Open(path)
+	opened, err := openParentRootRegularReadOnly(path)
 	if err != nil {
 		return TextPage{}, err
 	}
-	defer f.Close()
-	st, err := f.Stat()
+	defer opened.Close()
+	return readTextPageFromOpened(opened, offset)
+}
+
+// ReadWorkspaceFileTextPage reads a bounded local text page confined within
+// root via *os.Root without following symlinks.
+func ReadWorkspaceFileTextPage(root, rel string, offset int64) (TextPage, error) {
+	if offset < 0 {
+		return TextPage{}, errors.New("negative text offset")
+	}
+	opened, err := openWorkspaceRegularReadOnly(root, rel)
 	if err != nil {
 		return TextPage{}, err
 	}
-	if !st.Mode().IsRegular() {
-		return TextPage{}, ErrNotFile
-	}
-	if _, err = f.Seek(offset, io.SeekStart); err != nil {
+	defer opened.Close()
+	return readTextPageFromOpened(opened, offset)
+}
+
+func readTextPageFromOpened(opened *openedRegularFile, offset int64) (TextPage, error) {
+	if _, err := opened.file.Seek(offset, io.SeekStart); err != nil {
 		return TextPage{}, err
 	}
-	r, err := readTextPrefix(f, st.Size()-offset)
+	r, err := readTextPrefix(opened.file, opened.info.Size()-offset)
 	if err != nil {
 		return TextPage{}, err
 	}
-	return TextPage{Text: r.Text, Next: offset + int64(len(r.Text)), EOF: !r.Truncated, Version: fmt.Sprintf("%d:%d", st.Size(), st.ModTime().UnixNano())}, nil
+	return TextPage{Text: r.Text, Next: offset + int64(len(r.Text)), EOF: !r.Truncated, Version: fmt.Sprintf("%d:%d", opened.info.Size(), opened.info.ModTime().UnixNano())}, nil
 }
 
 func ReadRemoteTextPage(ctx context.Context, client *dsh.Client, sessionID, path string, offset int64) (TextPage, error) {
