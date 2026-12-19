@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"whaleisle/internal/desktop/bots"
 	"whaleisle/internal/desktop/captain"
@@ -51,6 +52,7 @@ func (s *Service) OpenNativeBots(userData string) {
 		return
 	}
 	s.AttachNativeBots(service, backend, nil)
+	s.SyncNativeRoster()
 }
 
 func (s *Service) attachNativeBackend(service *bots.Service, backend *bots.Backend) {
@@ -223,6 +225,42 @@ func (s *Service) RunNativeBotsHygiene(ctx context.Context, client *dsh.Client) 
 	}
 	go func() {
 		bots.ReconcileManagedSessions(ctx, client, backend.Service().Items())
+	}()
+	s.SyncNativeRoster()
+}
+
+// SyncNativeRoster fills the sidebar roster cache from the native catalog.
+// The cache exists for the plugin control plane, where describe-driven flows
+// (contacts sync, mark-read, lifecycle writes) keep it warm; in native mode
+// none of those run at startup, so without this fill the 大肥鱼队友 section
+// stays empty no matter what the catalog holds. The fill is idempotent and
+// best-effort: it no-ops when either piece is missing, and it runs again on
+// every Host connect, on roster attach, and after native activation, since
+// those three have no ordering guarantee.
+func (s *Service) SyncNativeRoster() {
+	if s == nil {
+		return
+	}
+	backend := s.NativeBotsBackend()
+	roster := s.DshbotRoster()
+	if backend == nil || roster == nil {
+		return
+	}
+	ep, _, _ := s.safeHost().BootEndpoint()
+	host := s.safeHost()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		view, err := backend.DshbotDescribeTyped(ctx, "")
+		if err != nil || view.View.NS == "" {
+			return
+		}
+		host.RunOnMain(func() {
+			if s.DshbotRoster() != roster || s.NativeBotsBackend() != backend {
+				return
+			}
+			roster.SetFromDescribeForHost(view, false, ep.Origin)
+		})
 	}()
 }
 

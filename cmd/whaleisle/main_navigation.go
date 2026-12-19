@@ -10,6 +10,7 @@ import (
 	"whaleisle/internal/harness"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/frame"
+	"whaleisle/internal/ui/sidebar"
 )
 
 func connectionUnavailableMessage(bootstrapError string, offline, lost bool) string {
@@ -170,6 +171,16 @@ func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m *frame.Mod
 	}
 	m.OnOpenMarket = func() { s.selectMainPanel("plugins") }
 	m.SidebarPlugins = s.sidebarPluginEntries(i18n.Locale())
+	// The shared rail owns the sidebar in this mode — wiring the rows only into
+	// the per-page frame model leaves the section empty on the real desktop
+	// shell (the inner frame skips its sidebar when ExternalNavigation is set).
+	m.SidebarTeammates = s.buildCaptainTeammates(s.assistantService())
+	m.OnOpenTeammate = func(tm sidebar.Teammate) {
+		if tm.SessionID != "" && sessions != nil {
+			sessions.Select(tm.SessionID)
+		}
+		s.openCaptainPane(win, tm.BotID)
+	}
 	m.OnOpenSidebarPlugin = func(id string) { s.openInstalledPluginViewWithLabel(id, s.sidebarPluginLabel(id)) }
 	if m.OnCreatePluginDraft == nil && sessions != nil {
 		m.OnCreatePluginDraft = func(region string) { s.startCreatorPluginDraft(win, sessions, region) }

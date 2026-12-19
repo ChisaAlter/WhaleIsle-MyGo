@@ -5,6 +5,7 @@ import (
 
 	assistantctl "whaleisle/internal/app/assistant"
 	"whaleisle/internal/config"
+	"whaleisle/internal/desktop/bots"
 	"whaleisle/internal/desktop/captain"
 	"whaleisle/internal/desktop/pluginrpc"
 	dshbotstore "whaleisle/internal/store/dshbot"
@@ -185,4 +186,33 @@ func TestCaptainDerivedCacheSkipsUnchangedRebuild(t *testing.T) {
 	if len(third.Snapshot.Items) != 2 {
 		t.Fatalf("rebuilt items = %+v", third.Snapshot.Items)
 	}
+}
+
+func TestCaptainSurfaceVisibleInNativeModeWithDeadFlagOff(t *testing.T) {
+	// Real-machine regression: a migrating user has dshbotEnabled off (the
+	// flag is dead and defaults false) — with native bots on, the backend owns
+	// the catalog in-process and the surface must still appear.
+	state, svc := captainUITestState(t)
+	state.cfgStore.Update(func(cfg *config.Config) { cfg.DshbotEnabled = false })
+	if rows := state.buildCaptainTeammates(svc); len(rows) != 0 {
+		t.Fatalf("plugin mode with the flag off must hide teammates, got %d", len(rows))
+	}
+
+	backend := openNativeBackendForCaptainTest(t)
+	svc.AttachNativeBots(backend.Service(), backend, nil)
+	if rows := state.buildCaptainTeammates(svc); len(rows) != 2 {
+		t.Fatalf("native backend must surface teammates regardless of the dead flag, got %d", len(rows))
+	}
+	if m := state.buildCaptainModel(nil, svc, "", false); m == nil {
+		t.Fatal("native backend must build the captain model regardless of the dead flag")
+	}
+}
+
+func openNativeBackendForCaptainTest(t *testing.T) *bots.Backend {
+	t.Helper()
+	service, err := bots.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bots.NewBackend(service)
 }

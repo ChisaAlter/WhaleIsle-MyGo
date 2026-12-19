@@ -7,8 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	"time"
 	"whaleisle/internal/config"
 	"whaleisle/internal/desktop/bots"
+	dshbotstore "whaleisle/internal/store/dshbot"
+
 	"whaleisle/internal/harness"
 )
 
@@ -187,5 +190,67 @@ func TestOpenNativeBotsImportFailureDisables(t *testing.T) {
 	}
 	if svc.NativeBotsError() == "" {
 		t.Fatal("import failure must surface")
+	}
+}
+
+func TestSyncNativeRosterPopulatesFromNativeCatalog(t *testing.T) {
+	svc := NewService(HostDeps{
+		RunOnMain: func(fn func()) { fn() },
+		BootEndpoint: func() (harness.Endpoint, harness.State, int) {
+			return harness.Endpoint{Origin: "native.test"}, harness.Ready, 1
+		},
+	})
+	t.Cleanup(svc.SuspendAll)
+	attachNative(t, svc)
+
+	roster, err := dshbotstore.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.AttachDshbotRoster(roster)
+
+	// AttachDshbotRoster already kicks the fill; wait for the async write.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		snap := roster.Published()
+		if snap != nil && len(snap.Value.Rows) >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("roster never filled from the native catalog: %+v", snap)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	rows := roster.Published().Value.Rows
+	ids := map[string]bool{}
+	for _, row := range rows {
+		ids[row.ID] = true
+	}
+	for _, want := range []string{"bot-a", "bot-b"} {
+		if !ids[want] {
+			t.Fatalf("roster rows missing %q: %+v", want, rows)
+		}
+	}
+	if got := roster.Published().Value.Origin; got != "native.test" {
+		t.Fatalf("origin = %q, want native.test", got)
+	}
+
+	// Without the native backend the fill is a clean no-op (plugin mode).
+	svc2 := NewService(HostDeps{
+		RunOnMain: func(fn func()) { fn() },
+		BootEndpoint: func() (harness.Endpoint, harness.State, int) {
+			return harness.Endpoint{Origin: "native.test"}, harness.Ready, 1
+		},
+	})
+	t.Cleanup(svc2.SuspendAll)
+	roster2, err := dshbotstore.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc2.AttachDshbotRoster(roster2)
+	svc2.SyncNativeRoster()
+	time.Sleep(50 * time.Millisecond)
+	if rows := roster2.Published().Value.Rows; len(rows) != 0 {
+		t.Fatalf("plugin-mode roster must stay untouched, got %+v", rows)
 	}
 }
