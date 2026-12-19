@@ -181,6 +181,131 @@ func (p *Panel) ClearPane(id uint64) bool {
 	return true
 }
 
+// FocusNextPane cycles focus within the active split group by delta.
+// Returns false when the active group has at most one pane or delta is zero.
+func (p *Panel) FocusNextPane(delta int) bool {
+	if p == nil || delta == 0 {
+		return false
+	}
+	group := p.activeGroup()
+	if group == nil || len(group.panes) <= 1 {
+		return false
+	}
+	idx := 0
+	for i, id := range group.panes {
+		if id == p.active {
+			idx = i
+			break
+		}
+	}
+	n := len(group.panes)
+	nextIdx := ((idx+delta)%n + n) % n
+	targetID := group.panes[nextIdx]
+	p.activate(targetID)
+	p.focusPending = targetID
+	if p.focused != 0 {
+		p.focused = targetID
+	}
+	return true
+}
+
+// FocusNextGroup cycles across terminal tab groups by delta, flushing hidden
+// group PTY sizes via activate and arming focus on the target group's first pane.
+func (p *Panel) FocusNextGroup(delta int) bool {
+	if p == nil || len(p.groups) <= 1 || delta == 0 {
+		return false
+	}
+	active := p.activeGroup()
+	idx := 0
+	for i, group := range p.groups {
+		if group == active {
+			idx = i
+			break
+		}
+	}
+	n := len(p.groups)
+	nextIdx := ((idx+delta)%n + n) % n
+	nextGroup := p.groups[nextIdx]
+	if nextGroup == nil || len(nextGroup.panes) == 0 {
+		return false
+	}
+	targetID := nextGroup.panes[0]
+	p.activate(targetID)
+	p.focusPending = targetID
+	if p.focused != 0 {
+		p.focused = targetID
+	}
+	return true
+}
+
+// NewLocalPane creates a new independent terminal tab group in the workspace
+// directory and arms focus on the new pane.
+func (p *Panel) NewLocalPane(dark bool) error {
+	if p == nil {
+		return errors.New(terminalLabel("本地终端暂不可用", "Local terminal is unavailable"))
+	}
+	if err := p.createPane(dark, false, false); err != nil {
+		return err
+	}
+	p.focusPending = p.active
+	if p.focused != 0 {
+		p.focused = p.active
+	}
+	return nil
+}
+
+// SplitActivePane splits the active terminal group horizontally (vertical=false)
+// or vertically (vertical=true), capped at maxPanesPerGroup panes.
+func (p *Panel) SplitActivePane(dark, vertical bool) error {
+	if p == nil {
+		return errors.New(terminalLabel("本地终端暂不可用", "Local terminal is unavailable"))
+	}
+	if err := p.createPane(dark, true, vertical); err != nil {
+		return err
+	}
+	p.focusPending = p.active
+	if p.focused != 0 {
+		p.focused = p.active
+	}
+	return nil
+}
+
+// ToggleMaximized toggles the terminal drawer's maximized height state.
+func (p *Panel) ToggleMaximized() bool {
+	if p == nil {
+		return false
+	}
+	p.Maximized = !p.Maximized
+	return p.Maximized
+}
+
+// RequestCloseActivePane closes the active pane, prompting first if its process
+// is still running. When closing the final pane, onReturnFocus and onClose are invoked.
+func (p *Panel) RequestCloseActivePane(onClose, onReturnFocus func()) {
+	if p == nil || p.active == 0 {
+		return
+	}
+	pane := p.pane(p.active)
+	if pane == nil {
+		return
+	}
+	if runningPane(pane) {
+		p.pendingClose = pane.id
+		return
+	}
+	p.closePane(pane.id)
+	if len(p.panes) == 0 {
+		if onReturnFocus != nil {
+			onReturnFocus()
+		} else if p.returnFocusFn != nil {
+			p.returnFocusFn()
+		}
+		if onClose != nil {
+			onClose()
+		}
+	}
+}
+
 func (p *Panel) paneOrdinal(id uint64) int {
 	for i, pane := range p.panes {
 		if pane.id == id {
@@ -269,7 +394,9 @@ func (p *Panel) createPane(dark, split, vertical bool) error {
 func (p *Panel) createPaneWithShell(dark, split, vertical bool, shell terminalruntime.ShellOption) error {
 	group := p.activeGroup()
 	if split && (group == nil || len(group.panes) >= maxPanesPerGroup) {
-		return errors.New(terminalLabel("每组最多四个终端", "A split group supports up to four terminals"))
+		msg := terminalLabel("每组最多四个终端", "A split group supports up to four terminals")
+		p.notice = msg
+		return errors.New(msg)
 	}
 	p.nextID++
 	cmd := shell.Command()

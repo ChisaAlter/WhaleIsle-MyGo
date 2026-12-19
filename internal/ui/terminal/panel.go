@@ -246,6 +246,23 @@ func (p *Panel) CanFind() bool {
 	return false
 }
 
+// HasFocus reports whether a local terminal pane currently owns keyboard focus
+// and is not blocked by tab renaming, a close confirmation prompt, or a pending
+// inline find bar focus transition.
+func (p *Panel) HasFocus() bool {
+	if p == nil || len(p.panes) == 0 || p.focused == 0 {
+		return false
+	}
+	if p.renamingID != 0 || p.pendingClose != 0 {
+		return false
+	}
+	pane := p.pane(p.focused)
+	if pane == nil || pane.find.focusPending {
+		return false
+	}
+	return true
+}
+
 // ClearFocus cancels any pending one-shot focus request so collapsing and
 // reopening the terminal drawer never steals focus from the composer, and
 // returns focus if a terminal pane currently held it.
@@ -319,6 +336,9 @@ type Model struct {
 	// TargetBinding identifies the painted Host/session for pointer ownership.
 	TargetBinding string
 	OnOpenTarget  func(selection string) error
+	// ShortcutHints maps command IDs to platform-formatted display strings
+	// rendered in toolbar button tooltips.
+	ShortcutHints map[string]string
 }
 
 func terminalLabel(zh, en string) string {
@@ -468,12 +488,17 @@ func View(c *ui.Context, m Model) {
 			return
 		}
 		paint := func() {
+			multiPane := len(group.panes) > 1
 			for _, id := range append([]uint64(nil), group.panes...) {
 				shell := p.pane(id)
 				if shell == nil {
 					continue
 				}
-				ui.Column(c).Key(shell.id).Fill().Grow(1).MinWidth(0).MinHeight(0).Padding(design.Sp(1), design.Sp(2), design.Sp(2), design.Sp(2)).Children(func() {
+				paneBox := ui.Column(c).Key(shell.id).Fill().Grow(1).MinWidth(0).MinHeight(0).Padding(design.Sp(1), design.Sp(2), design.Sp(2), design.Sp(2))
+				if multiPane {
+					paneBox.Radius(design.RadiusMD).Border(design.BorderWidth, c.Theme().Border)
+				}
+				paneBox.Children(func() {
 					if shell.remote.Pending() && shell.term == nil && shell.err == nil {
 						ui.Text(c, terminalLabel("正在连接远程终端…", "Connecting to the remote terminal…")).FontSize(12).TextColor(muted)
 						return
@@ -521,19 +546,22 @@ func View(c *ui.Context, m Model) {
 						surface.Focus()
 						p.focused = shell.id
 						p.focusPending = 0
-					} else if surface.Focused() {
+					} else if p.focusPending == 0 && surface.Focused() {
 						p.focused = shell.id
 						if shell.id != p.active {
 							p.activate(shell.id)
 							c.Invalidate()
 						}
-					} else if p.focused == shell.id {
+					} else if p.focused == shell.id && p.focusPending == 0 {
 						p.focused = 0
 					}
 					if fragment := FormatSelection(selection); shell.id == p.active && fragment != "" {
 						paintSelectionActionBar(c, m, p, shell, colors, border, surface.Bounds(), selection, fragment, selectionKey)
 					}
 				})
+				if multiPane && shell.id == p.active && p.focused == shell.id {
+					paneBox.BorderColor(design.For(c).Ring)
+				}
 			}
 			p.focusPending = 0
 		}

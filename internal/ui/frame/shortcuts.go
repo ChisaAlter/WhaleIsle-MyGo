@@ -149,6 +149,17 @@ func pageCommandEnabled(m *Model, mainChildActive bool, id string) bool {
 		return (m.Terminal != nil && m.Terminal.FocusedPane() != 0) || hostTerminalKeyboardFocused(m.HostTerminalUI)
 	case "terminal.promptPrevious", "terminal.promptNext":
 		return (m.Terminal != nil && m.Terminal.FocusedPane() != 0) || hostTerminalKeyboardFocused(m.HostTerminalUI)
+	case "terminal.pane.prev",
+		"terminal.pane.next",
+		"terminal.group.prev",
+		"terminal.group.next",
+		"terminal.local.new",
+		"terminal.local.splitRight",
+		"terminal.local.splitDown",
+		"terminal.local.clear",
+		"terminal.local.maximize",
+		"terminal.local.close":
+		return m.Terminal != nil && m.Terminal.HasFocus()
 	case "market.open":
 		return m.OnOpenMarket != nil
 	case "schedule.open":
@@ -237,6 +248,52 @@ func dispatchPageCommand(c *ui.Context, m *Model, id string) {
 		}
 		if m.HostTerminalUI != nil {
 			m.HostTerminalUI.ScrollPrompt(previous)
+		}
+	case "terminal.pane.prev":
+		if m.Terminal != nil && m.Terminal.FocusNextPane(-1) {
+			c.Invalidate()
+		}
+	case "terminal.pane.next":
+		if m.Terminal != nil && m.Terminal.FocusNextPane(1) {
+			c.Invalidate()
+		}
+	case "terminal.group.prev":
+		if m.Terminal != nil && m.Terminal.FocusNextGroup(-1) {
+			c.Invalidate()
+		}
+	case "terminal.group.next":
+		if m.Terminal != nil && m.Terminal.FocusNextGroup(1) {
+			c.Invalidate()
+		}
+	case "terminal.local.new":
+		if m.Terminal != nil {
+			_ = m.Terminal.NewLocalPane(m.SystemDark)
+			c.Invalidate()
+		}
+	case "terminal.local.splitRight":
+		if m.Terminal != nil {
+			_ = m.Terminal.SplitActivePane(m.SystemDark, false)
+			c.Invalidate()
+		}
+	case "terminal.local.splitDown":
+		if m.Terminal != nil {
+			_ = m.Terminal.SplitActivePane(m.SystemDark, true)
+			c.Invalidate()
+		}
+	case "terminal.local.clear":
+		if m.Terminal != nil && m.Terminal.ClearActive() {
+			m.Terminal.FocusActive()
+			c.Invalidate()
+		}
+	case "terminal.local.maximize":
+		if m.Terminal != nil {
+			m.Terminal.ToggleMaximized()
+			c.Invalidate()
+		}
+	case "terminal.local.close":
+		if m.Terminal != nil {
+			m.Terminal.RequestCloseActivePane(m.OnCloseTerminal, nil)
+			c.Invalidate()
 		}
 	case "market.open":
 		if m.OnOpenMarket != nil {
