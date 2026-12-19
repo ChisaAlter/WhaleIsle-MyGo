@@ -934,3 +934,57 @@ func TestRunFirstRunCompletesDoneWhenDshHomeIsAbsent(t *testing.T) {
 		t.Fatalf("config.json not copied: %v", err)
 	}
 }
+
+func TestRunFirstRunDeduplicatesConflictingAgentsSkillAndPrefersHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	source, dest := firstRunFixture(t)
+	writeFileAll(t, filepath.Join(source, "dsh-home", "skills", "demo-skill", "SKILL.md"), "# home demo skill\n")
+	writeFileAll(t, filepath.Join(home, ".agents", "skills", "demo-skill", "SKILL.md"), "# agents demo skill\n")
+	writeFileAll(t, filepath.Join(home, ".agents", "skills", "agents-only", "SKILL.md"), "# agents only skill\n")
+
+	plan, offered := DetectFirstRun(dest, source)
+	if !offered {
+		t.Fatal("offer missing")
+	}
+
+	result, err := RunFirstRun(context.Background(), plan)
+	if err != nil {
+		t.Fatalf("RunFirstRun failed with conflicting skills: %v\n%s", err, strings.Join(result.Journal, "\n"))
+	}
+
+	if _, err := os.Stat(filepath.Join(dest, "dsh-home", "sessions", "fixture-cwd", "fixture-session", "session.jsonl")); err != nil {
+		t.Fatalf("session not imported: %v", err)
+	}
+	copiedDemo, err := os.ReadFile(filepath.Join(dest, "dsh-home", "skills", "demo-skill", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("home:demo-skill not imported: %v", err)
+	}
+	if string(copiedDemo) != "# home demo skill\n" {
+		t.Fatalf("demo-skill content = %q, want legacy home content", string(copiedDemo))
+	}
+	copiedAgentsOnly, err := os.ReadFile(filepath.Join(dest, "dsh-home", "skills", "agents-only", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("non-conflicting agents skill not imported: %v", err)
+	}
+	if string(copiedAgentsOnly) != "# agents only skill\n" {
+		t.Fatalf("agents-only content = %q, want agents content", string(copiedAgentsOnly))
+	}
+
+	journal := strings.Join(result.Journal, "\n")
+	if !strings.Contains(journal, "agents:demo-skill") || !strings.Contains(journal, "home:demo-skill") {
+		t.Fatalf("result.Journal missing duplicate skill diagnostic:\n%s", journal)
+	}
+
+	if got := FirstRunStatus(dest); got != FirstRunDone {
+		t.Fatalf("FirstRunStatus = %q, want %q", got, FirstRunDone)
+	}
+	if _, offered := DetectFirstRun(dest, source); offered {
+		t.Fatal("DetectFirstRun still offered after done")
+	}
+	if _, offered := FirstRunOffer(dest, source); offered {
+		t.Fatal("FirstRunOffer still offered after done")
+	}
+}

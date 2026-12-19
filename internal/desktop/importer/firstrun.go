@@ -390,6 +390,24 @@ func RunFirstRun(ctx context.Context, plan FirstRunPlan) (FirstRunResult, error)
 	// A first run has no marketplace session to reinstall plugins with;
 	// Launcher Data Import owns that afterwards.
 	selection.SelectedPluginIDs = nil
+	selectedSkillByTarget := make(map[string]string, len(selection.SelectedSkillIDs))
+	for _, s := range cat.Skills {
+		if !s.Selected {
+			continue
+		}
+		key := skillTargetKey(s.Label)
+		if _, exists := selectedSkillByTarget[key]; !exists {
+			selectedSkillByTarget[key] = s.ID
+		}
+	}
+	for _, s := range cat.Skills {
+		if s.Selected {
+			continue
+		}
+		if keptID, conflict := selectedSkillByTarget[skillTargetKey(s.Label)]; conflict {
+			note(fmt.Sprintf("skill %s: skipped duplicate destination %q (kept %s)", s.ID, s.Label, keptID))
+		}
+	}
 	if cat.SourceHome != "" && selection.Count() > 0 {
 		applied, err := ApplyCatalogWithPlugins(ctx, cat, selection, nil, nil)
 		// Permanent credential outcomes (a referenced key absent from the

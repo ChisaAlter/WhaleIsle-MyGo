@@ -174,7 +174,14 @@ func BuildCatalogContext(ctx context.Context, sourceHome, destHome string) (Cata
 	for i := range cat.Sessions {
 		cat.Sessions[i].Selected = cat.Sessions[i].Blocker.Importable()
 	}
+	selectedSkillTargets := make(map[string]struct{}, len(cat.Skills))
 	for i := range cat.Skills {
+		key := skillTargetKey(cat.Skills[i].Label)
+		if _, exists := selectedSkillTargets[key]; exists {
+			cat.Skills[i].Selected = false
+			continue
+		}
+		selectedSkillTargets[key] = struct{}{}
 		cat.Skills[i].Selected = true
 	}
 	for i := range cat.Plugins {
@@ -219,15 +226,22 @@ func AppendSkillDirectory(cat *Catalog, dir string) int {
 		cat.ExtraSkillRoots = append(cat.ExtraSkillRoots, dir)
 	}
 	prefix := "extra:" + filepath.ToSlash(dir)
+	selectedTargets := selectedSkillTargetSet(cat.Skills)
 	added := 0
 	if entryExists(filepath.Join(dir, "SKILL.md"), false) {
 		name := filepath.Base(dir)
 		id := prefix + ":" + name
 		if !skillIDExists(cat.Skills, id) {
+			key := skillTargetKey(name)
+			_, targetSelected := selectedTargets[key]
+			selected := !targetSelected
+			if selected {
+				selectedTargets[key] = struct{}{}
+			}
 			cat.Skills = append(cat.Skills, CatalogItem{
 				ID: id, Label: name, Group: dir, Abs: dir,
 				Conflict: entryExists(filepath.Join(destSkills, name), true),
-				Selected: true,
+				Selected: selected,
 			})
 			added++
 		}
@@ -250,10 +264,16 @@ func AppendSkillDirectory(cat *Catalog, dir string) int {
 		if skillIDExists(cat.Skills, id) {
 			continue
 		}
+		key := skillTargetKey(name)
+		_, targetSelected := selectedTargets[key]
+		selected := !targetSelected
+		if selected {
+			selectedTargets[key] = struct{}{}
+		}
 		cat.Skills = append(cat.Skills, CatalogItem{
 			ID: id, Label: name, Group: dir, Abs: abs,
 			Conflict: entryExists(filepath.Join(destSkills, name), true),
-			Selected: true,
+			Selected: selected,
 		})
 		added++
 	}
