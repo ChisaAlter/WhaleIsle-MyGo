@@ -2170,6 +2170,10 @@ func main() {
 	})
 
 	startup.RunWarmupAsync(func() {
+		_ = windowIcon()
+		_ = trayIcon()
+	})
+	startup.RunWarmupAsync(func() {
 		theme.EnsureSkinFonts()
 		state.mu.Lock()
 		win := state.win
@@ -2178,8 +2182,6 @@ func main() {
 			win.Invalidate()
 		}
 		chrome.WarmBrandAssets()
-		_ = windowIcon()
-		_ = trayIcon()
 		chrome.WarmHeroBrandInks()
 	})
 

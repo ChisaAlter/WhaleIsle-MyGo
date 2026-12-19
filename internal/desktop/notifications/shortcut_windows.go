@@ -107,6 +107,12 @@ func createShortcut(lnk, target, appID string) error {
 			if d.AppID != appID || !sameShortcutTarget(d.Target, target) || d.Args != "" || d.IconIndex != 0 || (d.Icon != "" && !sameShortcutTarget(d.Icon, d.Target)) || (d.HasActivator && d.Activator != toastActivatorGUID) {
 				return fmt.Errorf("notifications: preserving an existing foreign or customized shortcut")
 			}
+			if d.Icon != "" && sameShortcutTarget(d.Icon, d.Target) && d.HasActivator && d.Activator == toastActivatorGUID {
+				if appID == "" {
+					return nil
+				}
+				return SetProcessIdentity(appID)
+			}
 		} else if !os.IsNotExist(err) {
 			return err
 		}
