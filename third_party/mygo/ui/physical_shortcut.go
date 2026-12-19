@@ -43,7 +43,7 @@ func (c *Context) PhysicalShortcut(mods Modifiers, code, second string, identity
 	}
 	terminal := len(identity) > 1 && identity[1] == "terminal"
 	region := ""
-	if len(identity) > 1 && (identity[1] == "application-fixed" || identity[1] == "page-close" || identity[1] == "page-resource" || identity[1] == "native-priority" || identity[1] == "native-no-modal" || identity[1] == "settings-open" || identity[1] == "shortcuts-open") {
+	if len(identity) > 1 && (identity[1] == "application-fixed" || identity[1] == "page-close" || identity[1] == "page-resource" || identity[1] == "native-priority" || identity[1] == "native-no-modal" || identity[1] == "settings-open" || identity[1] == "shortcuts-open" || identity[1] == "command-palette") {
 		region = identity[1]
 	}
 	r := physicalShortcut{mods: mods, code: code, second: second, identity: owner, terminal: terminal, region: region}
@@ -76,7 +76,7 @@ func (rt *engine) physicalRegistrationAllowed(r physicalShortcut) bool {
 			}
 		}
 	}
-	if r.region == "native-priority" || r.region == "native-no-modal" || r.region == "settings-open" || r.region == "shortcuts-open" {
+	if r.region == "native-priority" || r.region == "native-no-modal" || r.region == "settings-open" || r.region == "shortcuts-open" || r.region == "command-palette" {
 		if !rt.windowFocused {
 			return false
 		}
@@ -98,6 +98,8 @@ func (rt *engine) physicalRegistrationAllowed(r physicalShortcut) bool {
 			return name == "settings"
 		case "shortcuts-open":
 			return name == "settings" || name == "shortcuts"
+		case "command-palette":
+			return name == "command-palette" || name == "settings"
 		default:
 			return false
 		}

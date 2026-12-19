@@ -33,6 +33,9 @@ func (s *mainState) applicationCommandActions(c *ui.Context) map[string]func() {
 			editor.ReferenceOpen = true
 			c.Invalidate()
 		},
+		"commandPalette.open": func() {
+			s.toggleCommandPalette(c)
+		},
 	}
 }
 

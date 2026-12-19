@@ -60,6 +60,7 @@ var commands = []Command{
 	{"pane.split", "向右拆分当前面板", "Split pane right", "Mod+Shift+\\"},
 	{"pane.splitDown", "向下拆分当前面板", "Split pane down", "Mod+Alt+\\"},
 	{"pane.fullscreen.toggle", "切换面板全屏", "Toggle pane fullscreen", "Mod+Alt+Enter"},
+	{"commandPalette.open", "打开命令面板", "Open command palette", "Mod+Shift+P"},
 }
 
 var (

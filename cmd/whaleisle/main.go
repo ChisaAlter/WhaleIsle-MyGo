@@ -156,6 +156,9 @@ type mainState struct {
 	wallpaperControls           *settings.WallpaperEditor
 	wallpaperVisible            bool
 	commandSearchFocus          bool
+	commandPaletteOpen          bool
+	commandPaletteQuery         string
+	commandPaletteRecent        []string
 	appearanceEditor            *theme.Editor
 	appearanceVisible           bool
 	shortcutEditor              *shortcuts.Editor
@@ -6171,6 +6174,7 @@ func mainView(c *ui.Context) {
 						}
 						state.applyWorkspacePath(win, sessions, path, false)
 					})
+					state.renderCommandPalette(c, frameModel)
 					state.mu.Lock()
 					state.commitComposerWritebackLocked(compStart, captureComposerWriteback(compStart.suggestRev, compStart.skillsListRev, composerSuggest, composerSkillsList, composerSkillsOpen, composerSkillsFilter, skillCreateName, composerChipEdit))
 					previousChatPaneTab := state.commitMainViewWritebackLocked(wbStart, mainViewWritebackSnapshot{
@@ -6286,6 +6290,7 @@ func mainView(c *ui.Context) {
 			state.commitGitWorkbenchByRev(wbStart.revs.gitWorkbench, gitWorkbench)
 		}
 		paintSettingsOverlay()
+		state.renderCommandPalette(c, nil)
 
 	})
 }

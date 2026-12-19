@@ -155,6 +155,7 @@ var applicationMenuActionIDs = map[string]bool{
 	"window.actualSize":   true,
 	"window.fullscreen":   true,
 	"shortcuts.open":      true,
+	"commandPalette.open": true,
 	"workspace.add":       true,
 	"workspace.reveal":    true,
 	"workspace.openLocal": true,
