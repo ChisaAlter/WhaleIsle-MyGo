@@ -10,14 +10,150 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"whaleisle/internal/rootio"
 )
 
+const partialModeFull = "full"
+
 type partialIdentity struct {
 	URL, SHA256 string
 	Size        int64
+	Mode        string `json:"Mode,omitempty"`
+}
+
+type stagedReuseOptions struct {
+	stageRoot          *os.Root
+	destLeaf           string
+	workLeaf           string
+	destPath           string
+	expectSHA256       string
+	expectSize         int64
+	maxBytes           int64
+	blockMap           *BlockMapInfo
+	requireSignature   bool
+	expectedPublisher  string
+	onPhase            func(StagePhase)
+	onProgress         func(int64, int64)
+	preserveOnMismatch bool
+}
+
+func hashRootFileBounded(stageRoot *os.Root, leaf string, maxBytes int64) (string, int64, error) {
+	f, err := stageRoot.Open(leaf)
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return "", 0, err
+	}
+	if n > maxBytes {
+		return "", 0, fmt.Errorf("installer exceeds size limit")
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+func verifyRootBlockMap(stageRoot *os.Root, leaf string, info BlockMapInfo) error {
+	f, err := stageRoot.Open(leaf)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return verifyBlockMapFile(f, info)
+}
+
+func tryReuseStagedDest(ctx context.Context, opt stagedReuseOptions) (ApplyResult, bool, error) {
+	if opt.stageRoot == nil || opt.expectSize <= 0 || opt.maxBytes <= 0 || opt.expectSize > opt.maxBytes {
+		return ApplyResult{}, false, nil
+	}
+	expect := strings.ToLower(strings.TrimSpace(opt.expectSHA256))
+	if opt.blockMap == nil && expect == "" {
+		return ApplyResult{}, false, nil
+	}
+	st, err := opt.stageRoot.Lstat(opt.destLeaf)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return ApplyResult{}, false, nil
+		}
+		if !opt.preserveOnMismatch {
+			_ = opt.stageRoot.Remove(opt.destLeaf)
+		}
+		return ApplyResult{}, false, nil
+	}
+	removeCorrupt := func() {
+		if !opt.preserveOnMismatch {
+			_ = opt.stageRoot.Remove(opt.destLeaf)
+		}
+	}
+	if !st.Mode().IsRegular() || st.Size() != opt.expectSize {
+		removeCorrupt()
+		return ApplyResult{}, false, nil
+	}
+	reportStagePhase(ctx, opt.onPhase, StageVerifying)
+	sum, n, err := hashRootFileBounded(opt.stageRoot, opt.destLeaf, opt.maxBytes)
+	if err != nil || n != opt.expectSize || (expect != "" && expect != sum) {
+		removeCorrupt()
+		return ApplyResult{}, false, nil
+	}
+	if opt.blockMap != nil {
+		if err := verifyRootBlockMap(opt.stageRoot, opt.destLeaf, *opt.blockMap); err != nil {
+			removeCorrupt()
+			return ApplyResult{}, false, nil
+		}
+	}
+	sig, err := CheckSignature(ctx, opt.destPath, VerifyOptions{
+		RequireSignature:  opt.requireSignature,
+		ExpectedPublisher: opt.expectedPublisher,
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return ApplyResult{}, false, ctx.Err()
+		}
+		removeCorrupt()
+		return ApplyResult{}, false, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return ApplyResult{}, false, err
+	}
+	if opt.onProgress != nil {
+		opt.onProgress(n, n)
+	}
+	if err := ctx.Err(); err != nil {
+		return ApplyResult{}, false, err
+	}
+	if opt.workLeaf != "" && opt.workLeaf != opt.destLeaf {
+		_ = opt.stageRoot.Remove(opt.workLeaf)
+		_ = opt.stageRoot.Remove(opt.workLeaf + ".json")
+	}
+	out := ApplyResult{
+		Path:      opt.destPath,
+		Message:   "staged " + opt.destPath,
+		SHA256:    sum,
+		Size:      n,
+		Signature: sig.Status,
+		Publisher: sig.Publisher,
+	}
+	if opt.blockMap != nil {
+		out.CopiedBlocks = len(opt.blockMap.Blocks)
+		out.Message = fmt.Sprintf("staged %s; blockmap verified (reused staged installer)", opt.destPath)
+	}
+	if expect != "" {
+		out.Message += "; sha256 ok"
+	}
+	if sig.Status == SignatureValid {
+		label := "signature"
+		if runtime.GOOS == "windows" {
+			label = "authenticode"
+		} else if runtime.GOOS == "darwin" {
+			label = "codesign"
+		}
+		out.Message += "; " + label + " ok"
+	}
+	return out, true, nil
 }
 
 func receiveUpdatePayload(ctx context.Context, opt StageOptions, client *http.Client, stageRoot *os.Root, destDir, workLeaf string, maxBytes int64) (int64, string, error) {
@@ -40,7 +176,12 @@ func receiveUpdatePayload(ctx context.Context, opt StageOptions, client *http.Cl
 	}
 
 	var offset int64
-	identity := partialIdentity{opt.ReleaseURL, strings.ToLower(opt.ExpectSHA256), opt.ExpectSize}
+	identity := partialIdentity{
+		URL:    opt.ReleaseURL,
+		SHA256: strings.ToLower(strings.TrimSpace(opt.ExpectSHA256)),
+		Size:   opt.ExpectSize,
+		Mode:   partialModeFull,
+	}
 	if opt.Resume {
 		if identity.SHA256 == "" || identity.Size <= 0 {
 			return 0, "", fmt.Errorf("resuming requires the exact installer digest and size")

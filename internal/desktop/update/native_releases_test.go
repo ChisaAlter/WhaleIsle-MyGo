@@ -2,12 +2,17 @@ package update
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"whaleisle/internal/hostprovenance"
@@ -414,4 +419,163 @@ func TestPruneNativeInstallerCache(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStageNativeReleasePostRenameAndCacheCancelResumeWithoutRedownload(t *testing.T) {
+	prevTransport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = prevTransport })
+	t.Setenv("WHALEISLE_UPDATE_REQUIRE_SIGNATURE", "0")
+	t.Setenv("WHALEISLE_UPDATE_PUBLISHER", "")
+
+	payload := []byte("inert native installer fixture for cache cancel resume test")
+	sum := sha256.Sum256(payload)
+	digest := hex.EncodeToString(sum[:])
+
+	var hits atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+	http.DefaultTransport = srv.Client().Transport
+
+	stageForTest := func(ctx context.Context, rel NativeRelease, opt NativeStageOptions) (ApplyResult, error) {
+		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+			return StageNativeReleaseWithOptions(ctx, rel, opt)
+		}
+		return stageNativeReleaseForPlatform(ctx, rel, opt, "windows", "amd64")
+	}
+
+	makeRelease := func() NativeRelease {
+		rel := nativeFixture()
+		if runtime.GOOS == "darwin" {
+			rel.Platform = "darwin"
+			rel.Arch = runtime.GOARCH
+			rel.Format = "dmg"
+			rel.URL = srv.URL + "/WhaleIsle-MyGo-1.2.3.dmg"
+		} else {
+			rel.Platform = "windows"
+			if runtime.GOOS == "windows" {
+				rel.Arch = runtime.GOARCH
+			} else {
+				rel.Arch = "amd64"
+			}
+			rel.Format = "nsis"
+			rel.URL = srv.URL + "/WhaleIsle-MyGo-Setup-1.2.3.exe"
+		}
+		rel.SHA256 = digest
+		rel.Size = int64(len(payload))
+		rel.RuntimeIncluded = false
+		return rel
+	}
+
+	t.Run("resume-preserves-dest-on-cache-cancel-and-reuses-with-zero-http", func(t *testing.T) {
+		hits.Store(0)
+		rel := makeRelease()
+		destDir := t.TempDir()
+		cacheDir := filepath.Join(t.TempDir(), "native-cache")
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		prevCache := cacheNativeInstallerFn
+		cacheNativeInstallerFn = func(c context.Context, r NativeRelease, res ApplyResult, dir string) error {
+			cancel()
+			return prevCache(c, r, res, dir)
+		}
+		t.Cleanup(func() { cacheNativeInstallerFn = prevCache })
+
+		_, err := stageForTest(ctx, rel, NativeStageOptions{
+			Resume:         true,
+			CurrentVersion: "1.2.2",
+			CacheDir:       cacheDir,
+			DestDir:        destDir,
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled on cache cancellation, got %v", err)
+		}
+		if hits.Load() != 1 {
+			t.Fatalf("expected 1 HTTP hit during initial download, got %d", hits.Load())
+		}
+		destPath := stageFileName(destDir, rel.URL)
+		if st, statErr := os.Stat(destPath); statErr != nil || st.Size() != rel.Size {
+			t.Fatalf("expected verified destLeaf retained at %s, st=%v err=%v", destPath, st, statErr)
+		}
+
+		// Restore real cache function and resume: must reuse verified destLeaf with 0 HTTP hits.
+		cacheNativeInstallerFn = prevCache
+		got, err := stageForTest(context.Background(), rel, NativeStageOptions{
+			Resume:         true,
+			CurrentVersion: "1.2.2",
+			CacheDir:       cacheDir,
+			DestDir:        destDir,
+		})
+		if err != nil {
+			t.Fatalf("resume after cache cancel failed: %v", err)
+		}
+		if hits.Load() != 1 {
+			t.Fatalf("expected 0 additional HTTP hits on resume, total hits=%d", hits.Load())
+		}
+		if got.Path != destPath || got.SHA256 != digest || got.Size != rel.Size {
+			t.Fatalf("unexpected resumed result: %+v", got)
+		}
+		if strings.Contains(got.Message, "native base cache unavailable:") {
+			t.Fatalf("unexpected cache warning on clean resume: %q", got.Message)
+		}
+	})
+
+	t.Run("non-resume-deletes-dest-on-cache-cancel", func(t *testing.T) {
+		hits.Store(0)
+		rel := makeRelease()
+		destDir := t.TempDir()
+		cacheDir := filepath.Join(t.TempDir(), "native-cache")
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		prevCache := cacheNativeInstallerFn
+		cacheNativeInstallerFn = func(c context.Context, r NativeRelease, res ApplyResult, dir string) error {
+			cancel()
+			return prevCache(c, r, res, dir)
+		}
+		t.Cleanup(func() { cacheNativeInstallerFn = prevCache })
+
+		_, err := stageForTest(ctx, rel, NativeStageOptions{
+			Resume:         false,
+			CurrentVersion: "1.2.2",
+			CacheDir:       cacheDir,
+			DestDir:        destDir,
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		destPath := stageFileName(destDir, rel.URL)
+		if _, statErr := os.Stat(destPath); !os.IsNotExist(statErr) {
+			t.Fatalf("expected destLeaf removed when Resume=false, err=%v", statErr)
+		}
+	})
+
+	t.Run("non-cancel-cache-error-retains-degraded-warning", func(t *testing.T) {
+		hits.Store(0)
+		rel := makeRelease()
+		destDir := t.TempDir()
+		blockingFile := filepath.Join(t.TempDir(), "not-a-dir")
+		if err := os.WriteFile(blockingFile, []byte("block"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := stageForTest(context.Background(), rel, NativeStageOptions{
+			Resume:         true,
+			CurrentVersion: "1.2.2",
+			CacheDir:       blockingFile,
+			DestDir:        destDir,
+		})
+		if err != nil {
+			t.Fatalf("expected non-cancel cache error to degrade gracefully, got %v", err)
+		}
+		if !strings.Contains(got.Message, "native base cache unavailable:") {
+			t.Fatalf("expected degraded cache warning in message, got %q", got.Message)
+		}
+	})
 }

@@ -100,11 +100,53 @@ func ApplyBlockPatchOpts(ctx context.Context, opt PatchOptions) (ApplyResult, er
 	var partial *os.File
 	var partialSize int64
 	if opt.Resume {
-		destDir, _, partLeaf, _, _, err := resolveStagePaths(opt.DestDir, releaseURL, true)
+		destDir, destLeaf, partLeaf, dest, _, err := resolveStagePaths(opt.DestDir, releaseURL, true)
 		if err != nil {
 			return ApplyResult{}, err
 		}
 		if root, err := os.OpenRoot(destDir); err == nil {
+			maxBytes := opt.MaxBytes
+			if maxBytes <= 0 {
+				maxBytes = 512 << 20
+			}
+			expectSize := opt.Feed.Size
+			if expectSize <= 0 {
+				expectSize = opt.BlockMap.FileSize
+			}
+			if expectSize <= 0 {
+				for _, b := range opt.BlockMap.Blocks {
+					if end := b.Offset + b.Size; end > expectSize {
+						expectSize = end
+					}
+				}
+			}
+			reused, ok, reuseErr := tryReuseStagedDest(ctx, stagedReuseOptions{
+				stageRoot:          root,
+				destLeaf:           destLeaf,
+				workLeaf:           partLeaf,
+				destPath:           dest,
+				expectSHA256:       opt.Feed.SHA256,
+				expectSize:         expectSize,
+				maxBytes:           maxBytes,
+				blockMap:           &opt.BlockMap,
+				requireSignature:   opt.RequireSignature,
+				expectedPublisher:  opt.ExpectedPublisher,
+				onPhase:            opt.OnPhase,
+				onProgress:         opt.OnProgress,
+				preserveOnMismatch: sameFilePath(opt.OldPath, dest),
+			})
+			if reuseErr != nil {
+				_ = root.Close()
+				return ApplyResult{}, reuseErr
+			}
+			if ok {
+				_ = root.Close()
+				closeOld()
+				if opt.Start && CanStartStaged(reused) {
+					return StartStaged(reused)
+				}
+				return reused, nil
+			}
 			partial, _ = root.Open(partLeaf)
 			_ = root.Close()
 		}
@@ -191,6 +233,9 @@ func reconstructFromBlocks(ctx context.Context, opt PatchOptions, old *os.File, 
 		return ApplyResult{}, fmt.Errorf("reconstructed size %d exceeds limit", outSize)
 	}
 
+	if err := stageRoot.Remove(partLeaf + ".json"); err != nil && !os.IsNotExist(err) {
+		return ApplyResult{}, err
+	}
 	var f *os.File
 	if opt.Resume {
 		f, err = stageRoot.OpenFile(partLeaf, os.O_CREATE|os.O_RDWR, 0600)

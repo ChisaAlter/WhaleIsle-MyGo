@@ -428,7 +428,13 @@ func nativeSignatureRequired(publisher string) bool {
 	return runtime.GOOS != "windows"
 }
 
+var cacheNativeInstallerFn = cacheNativeInstaller
+
 func StageNativeReleaseWithOptions(ctx context.Context, release NativeRelease, opt NativeStageOptions) (ApplyResult, error) {
+	return stageNativeReleaseForPlatform(ctx, release, opt, runtime.GOOS, runtime.GOARCH)
+}
+
+func stageNativeReleaseForPlatform(ctx context.Context, release NativeRelease, opt NativeStageOptions, goos, goarch string) (ApplyResult, error) {
 	if !release.IsAvailable() {
 		kind := release.UnavailableKind
 		if kind == IncompatNone {
@@ -439,7 +445,7 @@ func StageNativeReleaseWithOptions(ctx context.Context, release NativeRelease, o
 	if err := validateNativeVersionUpgrade(release.Version, opt.CurrentVersion); err != nil {
 		return ApplyResult{}, err
 	}
-	if err := release.Validate(runtime.GOOS, runtime.GOARCH, opt.RequireRuntime); err != nil {
+	if err := release.Validate(goos, goarch, opt.RequireRuntime); err != nil {
 		return ApplyResult{}, err
 	}
 	publisher := strings.TrimSpace(os.Getenv("WHALEISLE_UPDATE_PUBLISHER"))
@@ -466,13 +472,27 @@ func StageNativeReleaseWithOptions(ctx context.Context, release NativeRelease, o
 		return ApplyResult{}, err
 	}
 	if err = ctx.Err(); err != nil {
-		_ = os.Remove(result.Path)
+		if !opt.Resume {
+			_ = os.Remove(result.Path)
+		}
 		return ApplyResult{}, err
 	}
 	if opt.CacheDir != "" {
-		if cacheErr := cacheNativeInstaller(ctx, release, result, opt.CacheDir); cacheErr != nil {
+		if cacheErr := cacheNativeInstallerFn(ctx, release, result, opt.CacheDir); cacheErr != nil {
+			if err = ctx.Err(); err != nil {
+				if !opt.Resume {
+					_ = os.Remove(result.Path)
+				}
+				return ApplyResult{}, err
+			}
 			result.Message += "; native base cache unavailable: " + cacheErr.Error() + "; future updates can use a full package"
 		} else {
+			if err = ctx.Err(); err != nil {
+				if !opt.Resume {
+					_ = os.Remove(result.Path)
+				}
+				return ApplyResult{}, err
+			}
 			PruneNativeInstallerCache(opt.CacheDir, opt.CurrentVersion, strings.ToLower(release.SHA256))
 		}
 	}
