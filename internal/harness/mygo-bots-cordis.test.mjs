@@ -202,6 +202,63 @@ test('apply without the optional agentPresets service keeps every other bridge',
   assert.equal(registered.prefixes.length, 1);
 });
 
+// The Host's schema enforcement, re-expressed as structural invariants so CI
+// can guard it without the runtime tree: output schemas carry required only
+// as object-level arrays, and parameter maps are bare property maps whose
+// nodes use only the DSL keys (no object wrapper, no scalar constraints like
+// maxLength/minimum — both rejected by the rc5 compiler).
+function schemaViolations(node, path, violations) {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    node.forEach((entry, index) => schemaViolations(entry, `${path}[${index}]`, violations));
+    return;
+  }
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'required' && !Array.isArray(value)) violations.push(`${path}.required is the misplaced scalar keyword`);
+    schemaViolations(value, `${path}.${key}`, violations);
+  }
+}
+
+const PARAM_CONSTRAINT_KEYS = new Set(['maxLength', 'minLength', 'maxItems', 'minItems', 'minimum', 'maximum', 'pattern', 'format']);
+
+function paramViolations(node, path, violations) {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    node.forEach((entry, index) => paramViolations(entry, `${path}[${index}]`, violations));
+    return;
+  }
+  if (node.type === 'object' && typeof node.additionalProperties !== 'boolean') {
+    violations.push(`${path} is an object node without explicit additionalProperties`);
+  }
+  for (const [key, value] of Object.entries(node)) {
+    if (PARAM_CONSTRAINT_KEYS.has(key)) violations.push(`${path}.${key} is unsupported by the value schema DSL`);
+    paramViolations(value, `${path}.${key}`, violations);
+  }
+}
+
+test('every registered tool schema satisfies the Host enforcement shape', async () => {
+  const host = makeHost();
+  const registered = runtimeServices(host);
+  const ctx = host.pluginCtx(INJECT);
+  const calls = [];
+  await withFetch(botsFetch({ catalog: { revision: 1, items: [] } }, calls), async () => {
+    apply(ctx);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+  assert.ok(registered.tools.length >= 5);
+  for (const { definition } of registered.tools) {
+    const outViolations = [];
+    schemaViolations(definition.output?.schema, `schema`, outViolations);
+    assert.deepEqual(outViolations, [], `${definition.name} output: ${outViolations.join('; ')}`);
+    const paramErrs = [];
+    if (definition.parameters?.type !== undefined || definition.parameters?.properties !== undefined) {
+      paramErrs.push('parameters still uses the object wrapper instead of the bare property map');
+    }
+    paramViolations(definition.parameters, 'parameters', paramErrs);
+    assert.deepEqual(paramErrs, [], `${definition.name} parameters: ${paramErrs.join('; ')}`);
+  }
+});
+
 test('objective reconcile tolerates a Host without the goals service', async () => {
   const host = makeHost();
   runtimeServices(host);

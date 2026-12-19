@@ -44,6 +44,65 @@ export async function desktopBots(action, sessionId, payload, signal) {
 
 const sessionIdOf = (agent) => agent?.session?.id ?? agent?.id;
 
+// strictOutputSchema rewrites the plugin-shaped output schema (per-property
+// `required: true`, the authoring style copied from dshbot) into the JSON
+// Schema subset the Host enforces at tools.register time — object-level
+// required arrays, no misplaced scalar keywords. The runtime validates the
+// output schema BEFORE any spec conversion (packages/core/tools/lib/index.js
+// register: assertSupportedJsonSchema(output.schema)), so even the original
+// plugin's own output shapes reject on rc5; parameter property-maps are
+// unaffected because the runtime converts those itself. Twin of the helper
+// in captain-tools.mjs — the two overlays ship as separate plugin bundles
+// and cannot share an import.
+export function strictOutputSchema(schema) {
+  if (typeof schema !== 'object' || schema === null || Array.isArray(schema)) return schema;
+  const out = {};
+  const requiredArray = Array.isArray(schema.required) ? schema.required : null;
+  let sawProperties = false;
+  for (const [key, value] of Object.entries(schema)) {
+    if (key === 'required') {
+      // Object-level arrays merge in the properties pass below; a scalar here
+      // is the misplaced property-level keyword the parent consumes.
+      continue;
+    }
+    if (key === 'properties' && value && typeof value === 'object' && !Array.isArray(value)) {
+      sawProperties = true;
+      const props = {};
+      const lifted = [];
+      for (const [pname, pschema] of Object.entries(value)) {
+        if (pschema && typeof pschema === 'object' && !Array.isArray(pschema) && pschema.required === true) lifted.push(pname);
+        props[pname] = strictOutputSchema(pschema);
+      }
+      out.properties = props;
+      const merged = [...new Set([...(requiredArray ?? []), ...lifted])];
+      if (merged.length) out.required = merged;
+      continue;
+    }
+    if (key === 'items' && value && typeof value === 'object') {
+      out.items = strictOutputSchema(value);
+      continue;
+    }
+    if ((key === 'oneOf' || key === 'anyOf') && Array.isArray(value)) {
+      out[key] = value.map(strictOutputSchema);
+      continue;
+    }
+    out[key] = value;
+  }
+  if (!sawProperties && requiredArray?.length) out.required = requiredArray;
+  return out;
+}
+
+// registerToolStrict normalizes the output schema at the one boundary the
+// Host validates, so every tool definition in this overlay can keep the
+// plugin's authoring shape without crashing registration in a real Host.
+export function registerToolStrict(tools, definition, when) {
+  const output = definition?.output;
+  const strict = output && typeof output === 'object'
+    ? { ...output, schema: strictOutputSchema(output.schema) }
+    : output;
+  return tools.register({ ...definition, output: strict }, when);
+}
+
 // Revision-keyed catalog cache plus per-bot section pieces. Refresh is
 // fire-and-forget everywhere except the async assemble hook, which awaits it.
 export function makeCatalogCache(fetchCatalog, fetchPieces) {
@@ -1057,7 +1116,7 @@ export function apply(ctx) {
     when: ({ agent }) => Boolean(cache.botForSession(sessionIdOf(agent))),
   };
   for (const definition of [...memoryToolDefinitions(), ...a2aToolDefinitions(ctx, cache), routineNotepadToolDefinition(ctx, cache)]) {
-    const undo = ctx.tools.register(definition, toolWhen);
+    const undo = registerToolStrict(ctx.tools, definition, toolWhen);
     ctx.effect(() => undo, 'mygo.bots');
   }
 }
@@ -1750,6 +1809,7 @@ export function askParticipantToolDefinition(ctx, cache) {
       },
       groupProtocol: {
         type: 'object',
+        additionalProperties: true,
         description: 'Deterministic group round and continuation dispatch metadata.',
       },
     },
@@ -1907,7 +1967,7 @@ export function registerRoomBridge(ctx, cache) {
     [sendRoomMessageToolDefinition(), roomWhen],
     [askParticipantToolDefinition(ctx, cache), askWhen],
   ]) {
-    const undo = ctx.tools.register(pair[0], pair[1]);
+    const undo = registerToolStrict(ctx.tools, pair[0], pair[1]);
     ctx.effect(() => undo, 'mygo.bots-rooms');
   }
 }
@@ -1935,6 +1995,7 @@ export function roomPlanSubmitToolDefinition(ctx, cache) {
         description: 'Ordered steps; dependsOn references other step ids.',
         items: {
           type: 'object',
+          additionalProperties: false,
           properties: {
             id: { type: 'string', description: 'Stable step id (defaults to step-N).' },
             memberBotId: { type: 'string', required: true, description: 'Room member executing this step.' },
