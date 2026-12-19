@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -24,6 +25,35 @@ type startupInventoryResult struct {
 	err     error
 }
 
+var offlinePluginUninstallFn = func(ctx context.Context, name string, opts desktopmarket.InstallOptions) error {
+	result := desktopmarket.RemovePluginContext(ctx, name, opts)
+	if !result.OK {
+		return errors.New(result.Error)
+	}
+	return nil
+}
+
+func supervisorIdentity(id any) string {
+	if id == nil {
+		return ""
+	}
+	rv := reflect.ValueOf(id)
+	switch rv.Kind() {
+	case reflect.Pointer, reflect.Chan:
+		if rv.IsNil() {
+			return ""
+		}
+		return fmt.Sprintf("%T:%#x", id, rv.Pointer())
+	case reflect.UnsafePointer:
+		if rv.Pointer() == 0 {
+			return ""
+		}
+		return fmt.Sprintf("%T:%#x", id, rv.Pointer())
+	default:
+		return fmt.Sprintf("%T:%v", id, id)
+	}
+}
+
 // OfflinePluginProfile constructs offline profile read/toggle/remove operations for cfg.
 func OfflinePluginProfile(cfg *config.Store) startuprec.OfflinePlugins {
 	p := startuprec.OfflinePlugins{ProfileDir: paths.WebProfileDir()}
@@ -31,11 +61,7 @@ func OfflinePluginProfile(cfg *config.Store) startuprec.OfflinePlugins {
 		p.LoadDisabled = func() []string { return cfg.Get().DisabledPlugins }
 		p.SaveDisabled = func(names []string) error { return cfg.Update(func(c *config.Config) { c.DisabledPlugins = names }) }
 		p.Uninstall = func(name string) error {
-			result := desktopmarket.RemovePluginContext(context.Background(), name, desktopmarket.InstallOptions{NodeBin: cfg.Get().NodeBin, DshHome: paths.DshHome()})
-			if !result.OK {
-				return errors.New(result.Error)
-			}
-			return nil
+			return offlinePluginUninstallFn(context.Background(), name, desktopmarket.InstallOptions{NodeBin: cfg.Get().NodeBin, DshHome: paths.DshHome()})
 		}
 	}
 	return p
@@ -62,7 +88,7 @@ func (c *Controller) StartupInventory(cfg *config.Store, fresh bool, notify func
 }
 
 // StartupDiagnostics computes the offline plugin repair receipt and shared busy state.
-func (c *Controller) StartupDiagnostics(fresh bool, supID string, notify func()) (startuprec.Diagnostics, bool) {
+func (c *Controller) StartupDiagnostics(fresh bool, notify func()) (startuprec.Diagnostics, bool) {
 	env := c.hostEnv()
 	cfg := env.ConfigStore
 	st := env.BootStatus
@@ -100,7 +126,7 @@ func (c *Controller) StartupDiagnostics(fresh bool, supID string, notify func())
 	if env.HasSupervisor {
 		generation = st.Generation
 	}
-	identity := fmt.Sprintf("%s\x00%d\x00%s", supID, generation, report.Receipt)
+	identity := fmt.Sprintf("%s\x00%d\x00%s", supervisorIdentity(env.SupervisorID), generation, report.Receipt)
 	sum := sha256.Sum256([]byte(identity))
 	report.Receipt = hex.EncodeToString(sum[:])
 	return report, busy
@@ -118,17 +144,17 @@ func (c *Controller) StartupRepairNote(message string) {
 }
 
 // RepairSuspects triggers offline repair of suspect startup plugins matching receipt.
-func (c *Controller) RepairSuspects(receipt string, names []string, supID string) {
-	c.ChangeStartupPlugins(receipt, names, false, false, true, supID)
+func (c *Controller) RepairSuspects(receipt string, names []string) {
+	c.ChangeStartupPlugins(receipt, names, false, false, true)
 }
 
 // ChangeStartupPlugins shares the market/import slot and protected task barrier
 // to toggle, remove, or repair offline plugins cleanly.
-func (c *Controller) ChangeStartupPlugins(receipt string, names []string, enabled, remove, retry bool, supID string) {
+func (c *Controller) ChangeStartupPlugins(receipt string, names []string, enabled, remove, retry bool) {
 	if c.deps == nil {
 		return
 	}
-	report, busy := c.StartupDiagnostics(true, supID, nil)
+	report, busy := c.StartupDiagnostics(true, nil)
 	if busy || !report.InventoryReady || report.Receipt != receipt || (retry && (!report.CanRepair || !slices.Equal(names, report.RepairNames))) {
 		c.StartupRepairNote(i18n.T(i18n.KeyCmdDiagnosticsOrPluginInventoryChangedRef))
 		return
@@ -158,6 +184,7 @@ func (c *Controller) ChangeStartupPlugins(receipt string, names []string, enable
 		return
 	}
 
+	expectedSupID := env.SupervisorID
 	cfg := env.ConfigStore
 	win := env.MainWindow
 	go func() {
@@ -171,7 +198,7 @@ func (c *Controller) ChangeStartupPlugins(receipt string, names []string, enable
 		var applied []string
 		var actionErr error
 		did := c.deps.WithTaskProtection(win, "restart", func() error {
-			current, _ := c.StartupDiagnostics(true, supID, nil)
+			current, _ := c.StartupDiagnostics(true, nil)
 			if current.Receipt != receipt || (retry && (!current.CanRepair || !slices.Equal(names, current.RepairNames))) {
 				return errors.New(i18n.T(i18n.KeyCmdStartupPluginInventoryChanged))
 			}
@@ -179,7 +206,7 @@ func (c *Controller) ChangeStartupPlugins(receipt string, names []string, enable
 				return err
 			}
 			curEnv := c.hostEnv()
-			if !c.deps.HasCurrentSupervisor() || curEnv.LauncherImportBusy || curEnv.Quitting {
+			if curEnv.SupervisorID != expectedSupID || curEnv.ConfigStore != cfg || (retry && !curEnv.HasSupervisor) || curEnv.LauncherImportBusy || curEnv.Quitting {
 				return errors.New(i18n.T(i18n.KeyCmdStartupRuntimeChanged))
 			}
 			profile := OfflinePluginProfile(cfg)
