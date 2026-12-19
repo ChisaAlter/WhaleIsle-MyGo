@@ -431,11 +431,17 @@ test('ask_participant propagates Go refusals as tool errors', async () => {
 
 test('registerRoomPreset registers the plugin composition shape', async () => {
   const registered = [];
+  // cordis shape: agentPresets is outside the module's inject list, so the
+  // registration arrives through `ctx.inject` with the service on the child.
+  const agentPresets = {
+    register: async (definition) => { registered.push(definition); return () => {}; },
+  };
   const ctx = {
-    agentPresets: {
-      register: async (definition) => { registered.push(definition); return () => {}; },
-    },
     effect: () => {},
+    inject: (deps, cb) => {
+      if (!deps.includes('agentPresets')) return;
+      cb({ get: (name) => (name === 'agentPresets' ? agentPresets : undefined), effect: () => {} });
+    },
   };
   registerRoomPreset(ctx);
   await new Promise((resolve) => setTimeout(resolve, 5));
