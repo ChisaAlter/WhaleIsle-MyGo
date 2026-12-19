@@ -3,6 +3,8 @@
 package harness
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -138,5 +140,20 @@ func TestDarwinDetectOrphanFindsExitedShellRecord(t *testing.T) {
 	rec, ok := DetectOrphan(recordPath, os.Getpid())
 	if !ok || rec.PID != child.Process.Pid {
 		t.Fatalf("darwin DetectOrphan = (%+v, %v), want PID %d", rec, ok, child.Process.Pid)
+	}
+}
+
+func TestDarwinReapHostProcessRespectsCancelledContext(t *testing.T) {
+	child, done := startHoldChild(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if err := reapHostProcess(ctx, child.Process.Pid); !errors.Is(err, context.Canceled) {
+		t.Fatalf("reapHostProcess(cancelled) = %v, want context.Canceled", err)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("child exited despite cancelled context: %v", err)
+	default:
 	}
 }

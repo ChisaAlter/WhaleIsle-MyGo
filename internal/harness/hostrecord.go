@@ -1,12 +1,20 @@
 package harness
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+)
+
+// processImageLookup and reapHostProcessFunc are overridden in tests to
+// simulate permission-denied probes or blocking/cancellable reapers.
+var (
+	processImageLookup  = processImage
+	reapHostProcessFunc = reapHostProcess
 )
 
 // HostRecord names the Host process one shell started. The shell writes it when
@@ -78,7 +86,7 @@ func DetectOrphan(path string, self int) (HostRecord, bool) {
 		}
 		return HostRecord{}, false
 	}
-	hostImage, known := processImage(record.PID)
+	hostImage, known := processImageLookup(record.PID)
 	if !known {
 		return HostRecord{}, false
 	}
@@ -89,7 +97,8 @@ func DetectOrphan(path string, self int) (HostRecord, bool) {
 	if record.ShellPID == self {
 		return HostRecord{}, false
 	}
-	if shellImage, shellKnown := processImage(record.ShellPID); shellKnown && sameExecutable(shellImage, record.ShellImage) {
+	shellImage, shellKnown := processImageLookup(record.ShellPID)
+	if !shellKnown || sameExecutable(shellImage, record.ShellImage) {
 		return HostRecord{}, false
 	}
 	return record, true
@@ -97,7 +106,16 @@ func DetectOrphan(path string, self int) (HostRecord, bool) {
 
 // ReapOrphan ends the process tree of a Host no shell owns any more.
 func ReapOrphan(record HostRecord, path string) error {
-	if err := reapHostProcess(record.PID); err != nil {
+	return ReapOrphanContext(context.Background(), record, path)
+}
+
+// ReapOrphanContext ends the process tree of a Host no shell owns any more,
+// aborting early if ctx is cancelled.
+func ReapOrphanContext(ctx context.Context, record HostRecord, path string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := reapHostProcessFunc(ctx, record.PID); err != nil {
 		return err
 	}
 	RemoveHostRecord(path, record.PID)
@@ -131,27 +149,41 @@ func (s *Supervisor) removeHostRecord(pid int) {
 }
 
 // reapOrphan ends a Host a previous shell left running, before this attempt
-// picks its port and opens the profile that Host still holds.
-func (s *Supervisor) reapOrphan(gen int) {
+// picks its port and opens the profile that Host still holds. It returns false
+// when the attempt was cancelled or superseded and launch must abort.
+func (s *Supervisor) reapOrphan(ctx context.Context, gen int) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
+	if !s.current(gen) {
+		return false
+	}
 	if s.opts.RecordPath == "" {
-		return
+		return true
 	}
 	s.recordMu.Lock()
-	if !s.current(gen) {
+	if (ctx != nil && ctx.Err() != nil) || !s.current(gen) {
 		s.recordMu.Unlock()
-		return
+		return false
 	}
 	record, ok := DetectOrphan(s.opts.RecordPath, os.Getpid())
 	s.recordMu.Unlock()
 	if !ok {
-		return
+		return (ctx == nil || ctx.Err() == nil) && s.current(gen)
 	}
 	s.log(fmt.Sprintf("» an orphaned Host from a previous run is still running (pid %d); ending it", record.PID), gen)
-	if err := reapHostProcess(record.PID); err != nil {
+	if err := reapHostProcessFunc(ctx, record.PID); err != nil {
+		if (ctx != nil && ctx.Err() != nil) || !s.current(gen) {
+			return false
+		}
 		s.log("orphan: the previous Host did not stop: "+err.Error(), gen)
-		return
+		return true
+	}
+	if (ctx != nil && ctx.Err() != nil) || !s.current(gen) {
+		return false
 	}
 	s.removeHostRecord(record.PID)
+	return (ctx == nil || ctx.Err() == nil) && s.current(gen)
 }
 
 // recordHost names the child this attempt owns, so the next shell can tell an
