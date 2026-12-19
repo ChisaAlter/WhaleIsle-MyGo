@@ -182,6 +182,10 @@ func (s *Service) AttachDshbotRoster(roster *dshbotstore.Store) {
 	s.mu.Lock()
 	s.dshbotRoster = roster
 	s.mu.Unlock()
+	// Native mode: the roster may arrive after the backend activated — the
+	// cold-store openers have no ordering guarantee — so attempt the fill here
+	// as well. No-op when the plugin control plane owns the catalog.
+	s.SyncNativeRoster()
 }
 
 // AttachProactive attaches the proactive task service and optional open error.
