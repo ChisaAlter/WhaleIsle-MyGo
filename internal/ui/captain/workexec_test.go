@@ -368,3 +368,25 @@ func TestExecutionDetailParkedState(t *testing.T) {
 		t.Fatal("parked execution must stay in the active workers section")
 	}
 }
+
+func TestExecutionDetailPermissionPresetFact(t *testing.T) {
+	m, _ := fixtureExecDetailModel()
+	x := m.Snapshot.ExecDetail.Execution
+	x.PermissionPreset = "workspace-write"
+	m.Snapshot.ExecDetail.Execution = x
+	tt := newTester(&m, 760, 900)
+	tt.Frame()
+	if _, ok := tt.Find("访问模式"); !ok {
+		t.Fatal("access mode fact label missing")
+	}
+	if _, ok := tt.Find("workspace-write"); !ok {
+		t.Fatal("access mode preset value missing")
+	}
+	// Executions without a journaled preset show no row.
+	m2, _ := fixtureExecDetailModel()
+	tt2 := newTester(&m2, 760, 900)
+	tt2.Frame()
+	if _, ok := tt2.Find("访问模式"); ok {
+		t.Fatal("executions without a preset must not render the fact row")
+	}
+}

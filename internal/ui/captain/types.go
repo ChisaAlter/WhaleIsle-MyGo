@@ -87,6 +87,16 @@ type Detail struct {
 	Events []Event
 }
 
+// Decision is one ledger row of the overview's 决策记录 section.
+type Decision struct {
+	Actor      string
+	Decision   string
+	Evidence   string
+	Notes      string
+	ItemNumber int // 0 when the row is not item-scoped or the item is gone
+	At         int64
+}
+
 // Snapshot is everything the pane paints for one frame, rebuilt by the app
 // layer whenever the service or the selection changes.
 type Snapshot struct {
@@ -101,6 +111,9 @@ type Snapshot struct {
 	// ExecDetail is the open execution detail with its inspection.
 	Executions []Execution
 	ExecDetail *ExecDetail
+
+	// Decisions is the selected bot's recent ledger rows, newest first.
+	Decisions []Decision
 }
 
 // State is the pane's persistent interaction state, owned by the shell (one
@@ -113,6 +126,8 @@ type State struct {
 	SnoozeMenu    bool
 	ReassignMenu  bool
 	CancelOpen    bool
+	RejectOpen    bool
+	RejectReason  string
 	CancelReason  string
 	CommentDraft  string
 	CounterFilter string // "" or one of the counter filters: active/auto/needs
@@ -141,7 +156,11 @@ type Model struct {
 	OnSnooze         func(uid string, revision int, until int64)
 	OnReassign       func(uid string, revision int, toBotID string)
 	OnCancel         func(uid string, revision int, reason string)
-	OnComment        func(uid string, revision int, text string)
+	// Plan gate owner actions (Captain Phase 5): wired when the open item is
+	// a room-plan approval item (plan link, owner assignee, needs_you).
+	OnPlanApprove func(uid string)
+	OnPlanReject  func(uid string, reason string)
+	OnComment     func(uid string, revision int, text string)
 	// Execution owner actions: merge carries the CAS expectations read from
 	// the displayed inspection; open session switches the center to the
 	// worker session; refresh refetches the inspection.
@@ -191,9 +210,11 @@ type Execution struct {
 
 	// Carrier facts: "local" or "ssh"; SSHMachine is the display name of
 	// the remote machine, RemoteWT the remote worktree path.
-	Carrier    string
-	SSHMachine string
-	RemoteWT   string
+	Carrier          string
+	SSHMachine       string
+	RemoteWT         string
+	PermissionPreset string
+	PermissionNote   string
 	// Parking facts while the machine is unreachable.
 	ParkedReason   string
 	ParkedDeadline int64

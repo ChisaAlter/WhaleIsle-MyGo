@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"whaleisle/internal/desktop/bots"
 	"whaleisle/internal/desktop/captain"
 )
 
@@ -86,7 +87,21 @@ func (s *Service) DispatchCaptainFromHost(ctx context.Context, action, sessionID
 		return nil, errors.New(loadErr)
 	}
 	botID := ""
-	if roster != nil {
+	if backend := s.NativeBotsBackend(); backend != nil {
+		// Native catalog ownership: the dshbot roster mirror never updates
+		// because the plugin is not mounted, so the bots service is the only
+		// authoritative session→bot mapping.
+		if item, ok := backend.Service().ItemBySession(sessionID); ok && item.Kind != "room" {
+			botID = item.ID
+		} else if _, memberBotID, decoded := bots.GroupMemberSessionIdentity(sessionID); decoded && memberBotID != "" {
+			// Group member sessions carry no catalog item; the executing
+			// member IS a catalog bot (needed so plan-step member turns can
+			// update their work items through bot_items_*).
+			if _, found := backend.Service().Item(memberBotID); found {
+				botID = memberBotID
+			}
+		}
+	} else if roster != nil {
 		botID = roster.BotIDForSession(sessionID)
 	}
 	var value any
@@ -94,6 +109,12 @@ func (s *Service) DispatchCaptainFromHost(ctx context.Context, action, sessionID
 	if botID == "" {
 		err = captain.NewError(captain.ErrCodeItemsUnavailable, "this session is not a registered bot")
 	} else {
+		// turn/check keys the interception budget by session, so the authentic
+		// envelope session id is injected here — a payload-controlled value
+		// could otherwise fragment the budget.
+		if action == "turn/check" {
+			payload = injectSessionID(payload, sessionID)
+		}
 		value, err = service.DispatchBridged(ctx, action, captain.BotPrincipal(botID), payload)
 	}
 	if err != nil {
@@ -106,4 +127,24 @@ func (s *Service) DispatchCaptainFromHost(ctx context.Context, action, sessionID
 		return nil, err
 	}
 	return value, nil
+}
+
+// injectSessionID rewrites the payload object with the authentic session id,
+// preserving every other field. Malformed payloads pass through unchanged;
+// the domain validation rejects them downstream.
+func injectSessionID(payload json.RawMessage, sessionID string) json.RawMessage {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &fields); err != nil || fields == nil {
+		return payload
+	}
+	raw, err := json.Marshal(sessionID)
+	if err != nil {
+		return payload
+	}
+	fields["sessionId"] = raw
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return payload
+	}
+	return out
 }

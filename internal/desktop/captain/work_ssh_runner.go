@@ -191,6 +191,9 @@ func (r *WorkRunner) runSSHLifecycle(ctx context.Context, dispatchID string) {
 		Cwd:       layout.MirrorDir,
 		Title:     x.Spec.Title,
 		Prompt:    FormatWorkerPromptSSH(x.Spec, x.SSH, layout.RemoteWT),
+		RecordPreset: func(preset, note string) {
+			r.service.RecordWorkPreset(dispatchID, x.AttemptEpoch, preset, note)
+		},
 	})
 	if runErr != nil {
 		if ctx.Err() != nil {

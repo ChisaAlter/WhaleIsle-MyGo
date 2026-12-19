@@ -1,6 +1,8 @@
 package captain
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/ui/coss"
@@ -25,6 +27,7 @@ func overviewView(c *ui.Context, m Model, st *State, t *design.Tokens) {
 			statusCard(c, m, needs, t)
 			countersRow(c, m, st, items, t)
 			workersSection(c, m, st, t)
+			decisionsSection(c, m, t)
 			if st.CounterFilter == "" || st.CounterFilter == "needs" {
 				for i := range needs {
 					decisionCard(c, m, st, &needs[i], t)
@@ -265,4 +268,55 @@ func askOptionRow(c *ui.Context, m Model, it *Item, opt AskOption, t *design.Tok
 // iconPaint renders one coss glyph through mygo's vector icon element.
 func iconPaint(c *ui.Context, ic coss.Icon, size float32, col ui.Color) ui.Element {
 	return ui.Icon(c, ic.SVG()).Size(size, size).TextColor(col).Shrink(0)
+}
+
+// decisionLabel renders the ledger decision word through the catalog,
+// falling back to the raw vocabulary for worker phases without a zh row
+// (error/expired settlement variants).
+func decisionLabel(word string) string {
+	out := tr("decision." + word)
+	// Missing catalog rows resolve to the full namespaced key.
+	if strings.HasPrefix(out, "captain.") {
+		return word
+	}
+	return out
+}
+
+// decisionsSection is the overview's 决策记录 block: the bot's latest ledger
+// rows as compact read-only lines. Owner rows name 你 as the actor; worker
+// rows keep the worker's phase vocabulary in the evidence.
+func decisionsSection(c *ui.Context, m Model, t *design.Tokens) {
+	rows := m.Snapshot.Decisions
+	if len(rows) == 0 {
+		return
+	}
+	ui.Column(c).FillWidth().Gap(design.Sp(1.5)).Children(func() {
+		pagekit.Caption(c, tr("decisions.section")+" "+itoa(len(rows)))
+		for i := range rows {
+			row := rows[i]
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(design.Sp(1.5)).Children(func() {
+				actor := row.Actor
+				if actor == "owner" {
+					actor = tr("decision.actor.owner")
+				}
+				headline := actor + " · " + decisionLabel(row.Decision)
+				if row.ItemNumber > 0 {
+					headline += " #" + itoa(row.ItemNumber)
+				}
+				ui.Text(c, headline).FontSize(design.TextSM.Size).FixedLineHeight(design.TextSM.LineHeight).FontWeight(design.WeightMedium).TextColor(t.Foreground).Shrink(0)
+				summary := row.Notes
+				if summary == "" {
+					summary = row.Evidence
+				}
+				if summary != "" {
+					ui.Text(c, summary).FontSize(design.TextXS.Size).FixedLineHeight(design.TextXS.LineHeight).TextColor(t.MutedForeground).Grow(1).MinWidth(0).NoWrap().Ellipsis("…")
+				} else {
+					ui.Column(c).Grow(1).MinWidth(0)
+				}
+				if when := relTime(m.Now, row.At); when != "" {
+					ui.Text(c, when).FontSize(design.TextXS.Size).FixedLineHeight(design.TextXS.LineHeight).TextColor(t.MutedForeground).Shrink(0)
+				}
+			})
+		}
+	})
 }

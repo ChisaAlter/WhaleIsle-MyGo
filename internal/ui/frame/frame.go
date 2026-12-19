@@ -237,6 +237,8 @@ type Model struct {
 	OnCreateSession func()
 
 	Projects projects.Model
+	// ProjectsLegacy feeds the read-only legacy-project import section.
+	ProjectsLegacy projects.LegacyModel
 	// Account is the sidebar's bottom account seat (avatar, name, menu).
 	Account sidebar.Account
 	Store   *session.Store
@@ -932,6 +934,7 @@ func navigationViewPtr(c *ui.Context, m *Model, snap *session.ViewState) {
 	sb.Account = resolveNavigationAccount(*m)
 	sb.Schedules = schedules
 	sb.Projects = projectModel
+	sb.Legacy = m.ProjectsLegacy
 	sb.Collapsed = sizes.sidebarCollapsed()
 	sb.ViewportW = m.ViewportW
 	sb.ViewportH = m.ViewportH

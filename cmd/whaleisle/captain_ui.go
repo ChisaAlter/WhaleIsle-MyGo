@@ -119,6 +119,12 @@ func (s *mainState) buildCaptainModel(win *mygo.Window, asstSvc *assistantctl.Se
 		OnCancel: func(uid string, revision int, reason string) {
 			asstSvc.ApplyCaptainOwner(assistantctl.CaptainCancelCommand(uid, revision, reason), invalidate)
 		},
+		OnPlanApprove: func(uid string) {
+			asstSvc.DecideRoomPlanForItem(uid, true, "", invalidate)
+		},
+		OnPlanReject: func(uid string, reason string) {
+			asstSvc.DecideRoomPlanForItem(uid, false, reason, invalidate)
+		},
 		OnComment: func(uid string, revision int, text string) {
 			asstSvc.ApplyCaptainOwner(assistantctl.CaptainCommentCommand(uid, revision, text), invalidate)
 		},
@@ -170,6 +176,7 @@ func (s *mainState) buildCaptainModel(win *mygo.Window, asstSvc *assistantctl.Se
 		snap.Detail = itemsData.detail
 		snap.Executions = itemsData.executions
 		snap.ExecDetail = itemsData.execDetail
+		snap.Decisions = itemsData.decisions
 	}
 	if st.OpenUID != "" && snap.Detail == nil {
 		// The open item disappeared (bridge cancellation); close the detail
@@ -244,6 +251,7 @@ type captainItemsDerived struct {
 	detail     *captainui.Detail
 	executions []captainui.Execution
 	execDetail *captainui.ExecDetail
+	decisions  []captainui.Decision
 }
 
 // captainRosterData assembles the roster bots with their needs_you counts,
@@ -353,6 +361,16 @@ func (s *mainState) captainItemsData(asstSvc *assistantctl.Service, botID, openU
 		for i := len(work) - 1; i >= 0; i-- {
 			view := captainExecutionView(work[i], numbers)
 			out.executions = append(out.executions, view)
+		}
+		for _, row := range service.ListDecisions(botID, "", 6) {
+			out.decisions = append(out.decisions, captainui.Decision{
+				Actor:      row.Actor,
+				Decision:   row.Decision,
+				Evidence:   row.Evidence,
+				Notes:      row.Notes,
+				ItemNumber: numbers[row.ItemUID],
+				At:         row.Ts,
+			})
 		}
 		if openDispatch != "" {
 			if x, err := service.GetWork(openDispatch); err == nil {
@@ -505,21 +523,23 @@ func (s *mainState) buildCaptainTeammates(asstSvc *assistantctl.Service) []sideb
 // captainExecutionView projects one domain execution for the pane.
 func captainExecutionView(x *captain.Execution, numbers map[string]int) captainui.Execution {
 	view := captainui.Execution{
-		DispatchID:      x.DispatchID,
-		Title:           firstCaptainNonEmpty(x.Spec.Title, x.DispatchID),
-		State:           x.State,
-		ItemUID:         x.ItemUID,
-		ItemNumber:      numbers[x.ItemUID],
-		WorkerSessionID: x.WorkerSessionID,
-		CreatedAt:       x.CreatedAt,
-		UpdatedAt:       x.UpdatedAt,
-		Merged:          x.Merged != nil,
-		Discarded:       x.Discarded,
-		WorktreePath:    x.WorktreePath,
-		Carrier:         x.Spec.Carrier,
-		RemoteWT:        x.RemoteWT,
-		ParkedReason:    x.ParkedReason,
-		ParkedDeadline:  x.ParkedDeadline,
+		DispatchID:       x.DispatchID,
+		Title:            firstCaptainNonEmpty(x.Spec.Title, x.DispatchID),
+		State:            x.State,
+		ItemUID:          x.ItemUID,
+		ItemNumber:       numbers[x.ItemUID],
+		WorkerSessionID:  x.WorkerSessionID,
+		CreatedAt:        x.CreatedAt,
+		UpdatedAt:        x.UpdatedAt,
+		Merged:           x.Merged != nil,
+		Discarded:        x.Discarded,
+		WorktreePath:     x.WorktreePath,
+		Carrier:          x.Spec.Carrier,
+		RemoteWT:         x.RemoteWT,
+		PermissionPreset: x.PermissionPreset,
+		PermissionNote:   x.PermissionNote,
+		ParkedReason:     x.ParkedReason,
+		ParkedDeadline:   x.ParkedDeadline,
 	}
 	if x.SSH != nil {
 		view.SSHMachine = x.SSH.Name
@@ -551,4 +571,22 @@ func captainExecutionView(x *captain.Execution, numbers map[string]int) captainu
 		view.BaseRef = x.Spec.BaseRef
 	}
 	return view
+}
+
+// openCaptainItem opens the Captain pane on the owning bot with the item
+// detail open — the target of the legacy import chips.
+func (s *mainState) openCaptainItem(win *mygo.Window, botID, uid string) {
+	s.mu.Lock()
+	if botID != "" {
+		s.captainBotID = botID
+	}
+	if s.captainUI != nil {
+		s.captainUI.OpenUID = uid
+	}
+	s.filesPaneOpen = true
+	s.rightPaneTab = "captain"
+	s.mu.Unlock()
+	if win != nil {
+		win.Update(func() {})
+	}
 }

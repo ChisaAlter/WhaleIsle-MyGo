@@ -433,6 +433,8 @@ type mainState struct {
 	schedulePanel         scheduleui.Panel
 	schedulePanelRendered bool
 
+	legacyCtl               *projectctl.LegacyController
+	legacyState             *projects.LegacyState
 	captainUI               *captainui.State
 	captainBotID            string
 	captainVersionSeen      uint64
@@ -527,6 +529,7 @@ func desktopControlOps() installctrl.DesktopOps {
 	return installctrl.DesktopOps{
 		Proactive: state.dispatchProactive,
 		Captain:   state.dispatchCaptainFromHost,
+		Bots:      state.dispatchBotsFromHost,
 		Confirm:   state.confirmPluginSideEffect,
 		State: func(context.Context) (any, error) {
 			plugins := state.marketCoordinator().InstalledPluginLabels()
@@ -1129,7 +1132,8 @@ func (s *mainState) syncHarnessFromConfig() {
 		Remote:          cfg.RemoteWorkspaceEnabled,
 		SkipUserPlugins: cfg.SkipUserPlugins,
 		Whale:           cfg.WhaleAssistantEnabled,
-		Dshbot:          cfg.DshbotEnabled,
+		Dshbot:          cfg.DshbotEnabled && !cfg.NativeBotsEnabled,
+		NativeBots:      cfg.NativeBotsEnabled,
 	})
 }
 
@@ -2702,6 +2706,11 @@ func (s *mainState) triggerDeferredColdStores(userData string, ops *deferredCold
 					resolved.openCaptain(userData)
 				}
 			},
+			func(ctx context.Context) {
+				if ctx.Err() == nil {
+					s.assistantService().OpenNativeBots(userData)
+				}
+			},
 			func(ctx context.Context) { resolved.openCustomPanels(userData) },
 			func(ctx context.Context) {
 				if roster, err := resolved.openDshbotRoster(userData); err != nil {
@@ -2893,7 +2902,8 @@ func startHarness(cfg config.Config) {
 			Remote:          cfg.RemoteWorkspaceEnabled,
 			SkipUserPlugins: cfg.SkipUserPlugins,
 			Whale:           cfg.WhaleAssistantEnabled,
-			Dshbot:          cfg.DshbotEnabled,
+			Dshbot:          cfg.DshbotEnabled && !cfg.NativeBotsEnabled,
+			NativeBots:      cfg.NativeBotsEnabled,
 		},
 		Workspace:   cfg.Workspace,
 		AutoRestart: cfg.HarnessAutoRestart,
