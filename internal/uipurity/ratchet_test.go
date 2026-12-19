@@ -8,9 +8,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"whaleisle/internal/guardscope"
 )
 
-const mygoUIImportPath = "github.com/egoist/mygo/ui"
+const mygoUIImportPath = guardscope.MyGoUIImportPath
 
 var update = flag.Bool("update", false, "rewrite the view-purity baseline with current counts")
 
@@ -20,7 +22,10 @@ var update = flag.Bool("update", false, "rewrite the view-purity baseline with c
 // new file+rule fails; a lower count fails too, because the improvement must
 // be locked by running `go test ./internal/uipurity -update`.
 func TestViewPurityRatchet(t *testing.T) {
-	repoRoot := filepath.Join("..", "..")
+	repoRoot, err := guardscope.RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
 	baselinePath := filepath.Join("testdata", "baseline.txt")
 
 	actual, err := ScanRepo(repoRoot, mygoUIImportPath)

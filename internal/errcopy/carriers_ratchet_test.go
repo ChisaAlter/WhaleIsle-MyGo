@@ -13,26 +13,17 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"whaleisle/internal/guardscope"
 )
 
 // updateCarriers rewrites testdata/carriers_baseline.txt with the current
-// counts: `go test ./internal/errcopy -run CarriersRatchet -update`.
+// counts: `go test ./internal/errcopy -run CarriersRatchet -update-carriers`.
 var updateCarriers = flag.Bool("update-carriers", false, "rewrite the carriers ratchet baseline")
 
-// ratchetDirs are the repo-relative layers whose view state must speak
-// classified failures (internal/state.Fault), never a raw .Error() string.
-// The scan is a ratchet: every known violation is counted, new ones fail the
-// test, and shrinking a count without -update-carriers also fails so the
-// baseline locks each improvement in.
-var ratchetDirs = []string{
-	"cmd/whaleisle",
-	"internal/store",
-	"internal/app",
-	"internal/ui",
-	"internal/state",
-	"internal/hoststate",
-	"internal/desktop",
-}
+// errcopySkipDirs lists repo-relative directories under cmd/ or internal/
+// explicitly exempted from the raw-error carrier ratchet, with reasons.
+var errcopySkipDirs = map[string]string{}
 
 // carrierAllowance matches explicit inline allowances for lines that
 // intentionally retain err.Error() behind expandable 详情 disclosures,
@@ -279,44 +270,27 @@ func mentionsError(args []ast.Expr) bool {
 
 func collectCarrierViolations(t *testing.T) []carrierViolation {
 	t.Helper()
-	repoRoot := filepath.Join("..", "..")
+	repoRoot, err := guardscope.RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := guardscope.RepoProdGoFiles(repoRoot, errcopySkipDirs)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var out []carrierViolation
-	for _, dir := range ratchetDirs {
-		root := filepath.Join(repoRoot, filepath.FromSlash(dir))
-		err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			name := d.Name()
-			if d.IsDir() {
-				if name == "testdata" {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-				return nil
-			}
-			src, err := os.ReadFile(path)
-			if err != nil {
-				return fmt.Errorf("read %s: %w", path, err)
-			}
-			fset := token.NewFileSet()
-			file, err := parser.ParseFile(fset, path, src, parser.SkipObjectResolution)
-			if err != nil {
-				return fmt.Errorf("parse %s: %w", path, err)
-			}
-			rel, err := filepath.Rel(repoRoot, path)
-			if err != nil {
-				return err
-			}
-			lines := strings.Split(string(src), "\n")
-			errCarrierInspect(file, fset, filepath.ToSlash(rel), lines, &out)
-			return nil
-		})
+	for _, gf := range files {
+		src, err := os.ReadFile(gf.Path)
+		if err != nil {
+			t.Fatalf("read %s: %v", gf.Rel, err)
+		}
+		fset := token.NewFileSet()
+		file, err := guardscope.ParseFile(fset, gf.Path, src, parser.SkipObjectResolution)
 		if err != nil {
 			t.Fatal(err)
 		}
+		lines := strings.Split(string(src), "\n")
+		errCarrierInspect(file, fset, gf.Rel, lines, &out)
 	}
 	return out
 }

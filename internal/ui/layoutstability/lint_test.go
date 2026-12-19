@@ -3,15 +3,34 @@ package layoutstability
 import (
 	"bytes"
 	"go/ast"
-	"go/parser"
 	"go/printer"
 	"go/token"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"whaleisle/internal/guardscope"
 )
+
+const (
+	widgetsImportPath = "whaleisle/internal/ui/widgets"
+	cossImportPath    = "whaleisle/internal/ui/coss"
+)
+
+type fileImportAliases struct {
+	ui      guardscope.ImportAliases
+	widgets guardscope.ImportAliases
+	coss    guardscope.ImportAliases
+}
+
+func resolveFileImportAliases(f *ast.File) fileImportAliases {
+	return fileImportAliases{
+		ui:      guardscope.ResolveImportAliases(f, guardscope.MyGoUIImportPath),
+		widgets: guardscope.ResolveImportAliases(f, widgetsImportPath),
+		coss:    guardscope.ResolveImportAliases(f, cossImportPath),
+	}
+}
 
 // A line of text that is inserted into a page while something loads, saves or applies, and
 // removed when it is done, moves everything below it twice. Progress belongs in the state of
@@ -104,11 +123,11 @@ func isOverlayCall(call *ast.CallExpr) bool {
 	return false
 }
 
-func isLoadingIndicatorCall(call *ast.CallExpr) (isText bool, ok bool) {
-	if startsWithCall(call, "ui", "Text") {
+func isLoadingIndicatorCall(call *ast.CallExpr, aliases fileImportAliases) (isText bool, ok bool) {
+	if startsWithCall(call, aliases.ui, "Text") {
 		return true, true
 	}
-	if startsWithCall(call, "widgets", "StateDot") || startsWithCall(call, "coss", "Spinner") {
+	if startsWithCall(call, aliases.widgets, "StateDot") || startsWithCall(call, aliases.coss, "Spinner") {
 		return false, true
 	}
 	return false, false
@@ -117,7 +136,7 @@ func isLoadingIndicatorCall(call *ast.CallExpr) (isText bool, ok bool) {
 // findLoadingIndicator recursively searches body for in-flow loading indicator
 // calls (ui.Text, widgets.StateDot, coss.Spinner), including calls nested inside
 // container Children closures, while skipping out-of-flow and overlay subtrees.
-func findLoadingIndicator(fset *token.FileSet, body *ast.BlockStmt, elseIfArm bool) *ast.CallExpr {
+func findLoadingIndicator(fset *token.FileSet, body *ast.BlockStmt, elseIfArm bool, aliases fileImportAliases) *ast.CallExpr {
 	if body == nil {
 		return nil
 	}
@@ -133,7 +152,7 @@ func findLoadingIndicator(fset *token.FileSet, body *ast.BlockStmt, elseIfArm bo
 		if isOverlayCall(call) {
 			return false
 		}
-		isText, isIndicator := isLoadingIndicatorCall(call)
+		isText, isIndicator := isLoadingIndicatorCall(call, aliases)
 		if !isIndicator {
 			return true
 		}
@@ -187,7 +206,7 @@ func hasMatchingFallback(elseBlock *ast.BlockStmt) bool {
 
 // hasSiblingFlowStmt reports whether block contains any statement other than
 // target that may emit sibling in-flow UI elements.
-func hasSiblingFlowStmt(block *ast.BlockStmt, target ast.Stmt) bool {
+func hasSiblingFlowStmt(block *ast.BlockStmt, target ast.Stmt, aliases fileImportAliases) bool {
 	for _, st := range block.List {
 		if st == target {
 			continue
@@ -206,7 +225,7 @@ func hasSiblingFlowStmt(block *ast.BlockStmt, target ast.Stmt) bool {
 					if !ok {
 						return true
 					}
-					if startsWithPkg(call, "ui") || startsWithPkg(call, "widgets") || startsWithPkg(call, "coss") {
+					if startsWithPkg(call, aliases.ui) || startsWithPkg(call, aliases.widgets) || startsWithPkg(call, aliases.coss) {
 						hasUICall = true
 						return false
 					}
@@ -224,7 +243,7 @@ func hasSiblingFlowStmt(block *ast.BlockStmt, target ast.Stmt) bool {
 // insideDirectFixedStatusSlot reports whether the current if/else-if chain is
 // directly inside a fixed-height or fixed-size container (.Height / .Size)
 // with no sibling flow statements that would shift when the condition toggles.
-func insideDirectFixedStatusSlot(stack []ast.Node) bool {
+func insideDirectFixedStatusSlot(stack []ast.Node, aliases fileImportAliases) bool {
 	idx := len(stack) - 1
 	for idx >= 1 {
 		parent, ok := stack[idx-1].(*ast.IfStmt)
@@ -249,13 +268,13 @@ func insideDirectFixedStatusSlot(stack []ast.Node) bool {
 	if !ok || !chainHas(call, "Height", "Size") {
 		return false
 	}
-	if !hasSiblingFlowStmt(block, topIf) {
+	if !hasSiblingFlowStmt(block, topIf, aliases) {
 		return true
 	}
 	// A trailing conditional inside a fixed-height ui.Row (e.g. title.Grow(1)
 	// followed by a status label) neither shifts preceding items horizontally
 	// nor changes the fixed row height.
-	if startsWithCall(call, "ui", "Row") && !chainHas(call, "Justify") && len(block.List) > 0 && block.List[len(block.List)-1] == topIf {
+	if startsWithCall(call, aliases.ui, "Row") && !chainHas(call, "Justify") && len(block.List) > 0 && block.List[len(block.List)-1] == topIf {
 		return true
 	}
 	return false
@@ -264,8 +283,8 @@ func insideDirectFixedStatusSlot(stack []ast.Node) bool {
 // insideExemptContainer reports whether the current AST stack is inside an
 // out-of-flow overlay, popup/dialog/menu/picker helper, early-return
 // replacement branch, or a direct single-slot fixed-height status container.
-func insideExemptContainer(stack []ast.Node) bool {
-	if insideDirectFixedStatusSlot(stack) {
+func insideExemptContainer(stack []ast.Node, aliases fileImportAliases) bool {
+	if insideDirectFixedStatusSlot(stack, aliases) {
 		return true
 	}
 	for i := len(stack) - 2; i >= 0; i-- {
@@ -298,6 +317,7 @@ func isElseIfArm(stack []ast.Node, s *ast.IfStmt) bool {
 }
 
 func scanFile(fset *token.FileSet, f *ast.File) []string {
+	aliases := resolveFileImportAliases(f)
 	var violations []string
 	var stack []ast.Node
 	ast.Inspect(f, func(n ast.Node) bool {
@@ -310,7 +330,7 @@ func scanFile(fset *token.FileSet, f *ast.File) []string {
 		if !ok || hasReturn(s.Body) {
 			return true
 		}
-		if insideExemptContainer(stack) {
+		if insideExemptContainer(stack, aliases) {
 			return true
 		}
 		cond := code(fset, s.Cond)
@@ -318,7 +338,7 @@ func scanFile(fset *token.FileSet, f *ast.File) []string {
 			return true
 		}
 		elseIfArm := isElseIfArm(stack, s)
-		matchedIndicator := findLoadingIndicator(fset, s.Body, elseIfArm)
+		matchedIndicator := findLoadingIndicator(fset, s.Body, elseIfArm, aliases)
 		if matchedIndicator == nil {
 			return true
 		}
@@ -338,28 +358,36 @@ func scanFile(fset *token.FileSet, f *ast.File) []string {
 
 func scanSource(filename, src string) ([]string, error) {
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, filename, src, 0)
+	f, err := guardscope.ParseFile(fset, filename, src, 0)
 	if err != nil {
 		return nil, err
 	}
 	return scanFile(fset, f), nil
 }
 
-func TestNoLoadingTextIsInsertedIntoTheFlow(t *testing.T) {
-	root := ".." // internal/ui
+func scanRepo(repoRoot string) ([]string, error) {
+	files, err := guardscope.UIFiles(repoRoot, guardscope.UIFileOptions{})
+	if err != nil {
+		return nil, err
+	}
 	var violations []string
 	fset := token.NewFileSet()
-	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		f, err := parser.ParseFile(fset, path, nil, 0)
+	for _, gf := range files {
+		f, err := guardscope.ParseFile(fset, gf.Path, nil, 0)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		violations = append(violations, scanFile(fset, f)...)
-		return nil
-	})
+	}
+	return violations, nil
+}
+
+func TestNoLoadingTextIsInsertedIntoTheFlow(t *testing.T) {
+	repoRoot, err := guardscope.RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	violations, err := scanRepo(repoRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,33 +408,37 @@ func itoa(n int) string {
 	return string(d)
 }
 
-// startsWithCall reports whether call starts with pkg.fn(...) with any chain of methods after it.
-func startsWithCall(call *ast.CallExpr, pkg, fn string) bool {
+// startsWithCall reports whether call starts with pkg.fn(...) (or fn(...) when
+// dot-imported) with any chain of methods after it.
+func startsWithCall(call *ast.CallExpr, pkg guardscope.ImportAliases, fn string) bool {
 	for {
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
+		switch fun := call.Fun.(type) {
+		case *ast.Ident:
+			return pkg.Dot && fun.Name == fn
+		case *ast.SelectorExpr:
+			if id, ok := fun.X.(*ast.Ident); ok {
+				return pkg.MatchesIdent(id.Name) && fun.Sel.Name == fn
+			}
+			next, ok := fun.X.(*ast.CallExpr)
+			if !ok {
+				return false
+			}
+			call = next
+		default:
 			return false
 		}
-		if id, ok := sel.X.(*ast.Ident); ok {
-			return id.Name == pkg && sel.Sel.Name == fn
-		}
-		next, ok := sel.X.(*ast.CallExpr)
-		if !ok {
-			return false
-		}
-		call = next
 	}
 }
 
 // startsWithPkg reports whether call starts with pkg.<any>(...) with any chain of methods after it.
-func startsWithPkg(call *ast.CallExpr, pkg string) bool {
+func startsWithPkg(call *ast.CallExpr, pkg guardscope.ImportAliases) bool {
 	for {
 		sel, ok := call.Fun.(*ast.SelectorExpr)
 		if !ok {
 			return false
 		}
 		if id, ok := sel.X.(*ast.Ident); ok {
-			return id.Name == pkg
+			return pkg.MatchesIdent(id.Name)
 		}
 		next, ok := sel.X.(*ast.CallExpr)
 		if !ok {

@@ -4,13 +4,15 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+
+	"whaleisle/internal/guardscope"
 )
 
 // bilingualLiteralZHFirst matches "中文 / English" inside a string literal.
@@ -18,12 +20,13 @@ import (
 // One joined string cannot switch with the locale, so both forms are forbidden.
 var (
 	bilingualLiteralZHFirst = regexp.MustCompile(`\p{Han}[^\n]* */ +[A-Za-z]`)
-	bilingualLiteralENFirst = regexp.MustCompile(`[A-Za-z][^\n]* */ +\p{Han}`)
+	bilingualLiteralENFirst = regexp.MustCompile(`\b[A-Za-z]{2,}[A-Za-z0-9 .,'"-]* +/ +\p{Han}`)
 )
 
-// literalTrees are the roots whose copy must come from a catalog key or a
-// ZH/EN pair, never from a joined bilingual string.
-var literalTrees = []string{"..", filepath.Join("..", "..", "..", "cmd", "whaleisle")}
+// bilingualLiteralSkipDirs lists packages excluded from bilingual literal checks.
+var bilingualLiteralSkipDirs = map[string]string{
+	"internal/ui/i18n": "translation catalog package holds bilingual entries by design",
+}
 
 // literalCatalog reports whether a file is itself the catalog: locales tables
 // legitimately hold "edit 修改 / pause 暂停" style text in their ZH fields, and
@@ -71,38 +74,32 @@ func scanBilingualLiteralViolations(path string, source []byte) ([]string, error
 }
 
 func TestNoBilingualLiteralStrings(t *testing.T) {
+	repoRoot, err := guardscope.RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := guardscope.UIFiles(repoRoot, guardscope.UIFileOptions{
+		SkipDirs: bilingualLiteralSkipDirs,
+	})
+	if err != nil {
+		t.Fatalf("discover UI files: %v", err)
+	}
 	scanned := 0
-	for _, root := range literalTrees {
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() {
-				if d.Name() == "i18n" || strings.HasPrefix(d.Name(), ".") {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			name := d.Name()
-			if !strings.HasSuffix(name, ".go") || literalCatalog(name) {
-				return nil
-			}
-			source, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatalf("read %s: %v", path, err)
-			}
-			scanned++
-			hits, err := scanBilingualLiteralViolations(path, source)
-			if err != nil {
-				t.Fatalf("parse %s: %v", path, err)
-			}
-			for _, hit := range hits {
-				t.Errorf("%s\n  move the copy into a catalog entry or a ZH/EN pair so it follows the locale", hit)
-			}
-			return nil
-		})
+	for _, gf := range files {
+		if literalCatalog(path.Base(gf.Rel)) {
+			continue
+		}
+		source, err := os.ReadFile(gf.Path)
 		if err != nil {
-			t.Fatalf("walk %s: %v", root, err)
+			t.Fatalf("read %s: %v", gf.Rel, err)
+		}
+		scanned++
+		hits, err := scanBilingualLiteralViolations(gf.Rel, source)
+		if err != nil {
+			t.Fatalf("parse %s: %v", gf.Rel, err)
+		}
+		for _, hit := range hits {
+			t.Errorf("%s\n  move the copy into a catalog entry or a ZH/EN pair so it follows the locale", hit)
 		}
 	}
 	if scanned == 0 {
@@ -120,6 +117,9 @@ func TestScanBilingualLiteralViolations(t *testing.T) {
 		"\te = \"纯中文文案\"\n" +
 		"\tf = \"Pure English copy\"\n" +
 		"\tg = \"https://example.com/docs\"\n" +
+		"\th = \"显示 %d / 共 %s 个路径\"\n" +
+		"\ti = \"复制整个 attachments/ 目录\"\n" +
+		"\tj = \"请输入以 http:// 或 https:// 开头的地址\"\n" +
 		")\n")
 	hits, err := scanBilingualLiteralViolations("sample.go", src)
 	if err != nil {

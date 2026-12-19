@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"whaleisle/internal/guardscope"
 )
 
 // counts are a file's design literals.
@@ -92,49 +94,25 @@ func scan(path string) (counts, error) {
 }
 
 func collectMyGoUIAliases(f *ast.File) (aliases map[string]bool, dotImport bool) {
-	aliases = map[string]bool{}
-	for _, spec := range f.Imports {
-		p, err := strconv.Unquote(spec.Path.Value)
-		if err != nil || p != mygoUIImportPath {
-			continue
-		}
-		if spec.Name == nil {
-			aliases["ui"] = true
-			continue
-		}
-		switch spec.Name.Name {
-		case "_":
-			// Blank import cannot be referenced.
-		case ".":
-			dotImport = true
-		default:
-			aliases[spec.Name.Name] = true
-		}
-	}
-	return aliases, dotImport
+	resolved := guardscope.ResolveImportAliases(f, guardscope.MyGoUIImportPath)
+	return resolved.Names, resolved.Dot
 }
 
-const mygoUIImportPath = "github.com/egoist/mygo/ui"
+const mygoUIImportPath = guardscope.MyGoUIImportPath
 
 type guardFile struct {
 	path string
 	rel  string
 }
 
+var designguardSkipDirs = map[string]string{
+	"internal/ui/design":      "design tokens package defines canonical color and metric literals",
+	"internal/ui/designguard": "design literal AST guard package itself",
+}
+
 // fileImportsPackage reports whether the Go source file at path imports pkgPath.
 func fileImportsPackage(path, pkgPath string) (bool, error) {
-	fs := token.NewFileSet()
-	f, err := parser.ParseFile(fs, path, nil, parser.ImportsOnly)
-	if err != nil {
-		return false, err
-	}
-	for _, spec := range f.Imports {
-		p, err := strconv.Unquote(spec.Path.Value)
-		if err == nil && p == pkgPath {
-			return true, nil
-		}
-	}
-	return false, nil
+	return guardscope.FileImportsPackage(path, pkgPath)
 }
 
 // collectGuardFiles returns all non-test Go files in internal/ui (including
@@ -144,7 +122,10 @@ func fileImportsPackage(path, pkgPath string) (bool, error) {
 // etc.), keyed by repo-relative POSIX slash paths.
 func collectGuardFiles(t *testing.T) []guardFile {
 	t.Helper()
-	repoRoot := filepath.Join("..", "..", "..")
+	repoRoot, err := guardscope.RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
 	files, err := collectGuardFilesFromRoot(repoRoot)
 	if err != nil {
 		t.Fatal(err)
@@ -153,58 +134,17 @@ func collectGuardFiles(t *testing.T) []guardFile {
 }
 
 func collectGuardFilesFromRoot(repoRoot string) ([]guardFile, error) {
-	skipDirs := map[string]bool{
-		".git":                    true,
-		"third_party":             true,
-		"node_modules":            true,
-		"tmp":                     true,
-		"reference":               true,
-		"native":                  true,
-		"assets":                  true,
-		"resources":               true,
-		"docs":                    true,
-		"internal/ui/design":      true,
-		"internal/ui/designguard": true,
-	}
-
-	var files []guardFile
-	err := filepath.WalkDir(repoRoot, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(repoRoot, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			if rel == "." {
-				return nil
-			}
-			if skipDirs[rel] || d.Name() == "testdata" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
-			return nil
-		}
-		if !strings.HasPrefix(rel, "internal/ui/") {
-			ok, err := fileImportsPackage(path, mygoUIImportPath)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return nil
-			}
-		}
-		files = append(files, guardFile{path: path, rel: rel})
-		return nil
+	discovered, err := guardscope.UIFiles(repoRoot, guardscope.UIFileOptions{
+		IncludePrefixes: []string{"internal/ui/"},
+		SkipDirs:        designguardSkipDirs,
 	})
 	if err != nil {
 		return nil, err
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].rel < files[j].rel })
+	files := make([]guardFile, len(discovered))
+	for i, f := range discovered {
+		files[i] = guardFile{path: f.Path, rel: f.Rel}
+	}
 	return files, nil
 }
 
