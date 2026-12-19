@@ -28,7 +28,6 @@ func (s *Service) RoutinesModel(ep harness.Endpoint, botID string) dshbotstore.R
 	if s == nil {
 		return dshbotstore.RoutineModel{}
 	}
-	host := s.safeHost()
 	client := s.routineClient(ep, botID)
 	tScope := taskScope(ep, client, botID)
 	scope := dshbotstore.RoutineScope{HostKey: tScope.HostKey, BotID: tScope.BotID}
@@ -37,7 +36,7 @@ func (s *Service) RoutinesModel(ep harness.Endpoint, botID string) dshbotstore.R
 	current := func() bool {
 		return client != nil && s.assistantRoutines.Bound(scope, binding) && s.routineClient(ep, botID) == client
 	}
-	rpc := host.PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	refresh := func() {
 		if !current() {
 			return
@@ -165,7 +164,6 @@ func (s *Service) RoutineCreateModel(ep harness.Endpoint, botID string, source d
 	if s == nil {
 		return dshbotstore.RoutineCreateModel{}
 	}
-	host := s.safeHost()
 	client := s.routineClient(ep, botID)
 	var scope dshbotstore.RoutineScope
 	if client != nil {
@@ -182,7 +180,7 @@ func (s *Service) RoutineCreateModel(ep harness.Endpoint, botID string, source d
 	current := func() bool {
 		return client != nil && s.routineClient(ep, botID) == client && s.assistantRoutines.Bound(source.Scope, binding)
 	}
-	rpc := host.PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	return dshbotstore.RoutineCreateModel{
 		State:     snapshot,
 		HostLabel: ep.Origin,
@@ -277,7 +275,7 @@ func (s *Service) bindRoutineTriggerModel(m *dshbotstore.RoutineModel, ep harnes
 		return
 	}
 	host := s.safeHost()
-	rpc := host.PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	sequence := m.State.Trigger.Sequence
 	validView := func() bool {
 		if current() {

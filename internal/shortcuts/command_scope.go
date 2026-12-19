@@ -14,7 +14,7 @@ func NativeCommandScope(id string) string {
 		return "settings-open"
 	case "shortcuts.open":
 		return "shortcuts-open"
-	case "terminal.find":
+	case "terminal.find", "terminal.focusLeave", "terminal.promptPrevious", "terminal.promptNext":
 		return "terminal"
 	default:
 		return "native-priority"

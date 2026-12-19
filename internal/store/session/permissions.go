@@ -249,3 +249,21 @@ func (s *Store) settlePermissionPreset(ctx context.Context, client *dsh.Client, 
 	s.fire()
 	return err
 }
+
+// ExecuteSessionCommand runs one slash command line in one session through
+// the same commands/execute wire call the store uses internally, exported
+// for non-store callers with their own session ownership (the captain
+// worker runner narrowing a worker session's access mode).
+func ExecuteSessionCommand(ctx context.Context, client *dsh.Client, sessionID, line string) error {
+	return executeCommand(ctx, client, sessionID, line, nil)
+}
+
+// ReadPermissionCatalog reads the process-level permission preset catalog
+// exactly as the composer picker does, flattened to its options.
+func ReadPermissionCatalog(ctx context.Context, client *dsh.Client) ([]PermissionOption, error) {
+	var cat api.PermissionCatalog
+	if err := client.Call(ctx, "permissionPresets/catalog", map[string]any{}, &cat); err != nil {
+		return nil, err
+	}
+	return flattenPermissionCatalog(cat), nil
+}
