@@ -8,6 +8,7 @@ import (
 	"whaleisle/internal/markdownsyntax"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
+	"whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/yuin/goldmark/ast"
@@ -196,7 +197,7 @@ func viewDocumentBlock(c *ui.Context, node ast.Node, source string, st Style) {
 func viewDocumentInlines(c *ui.Context, node ast.Node, source string, st Style) {
 	key := makeBodyKey(st)
 	if st.docInlines != nil {
-		if cached, ok := st.docInlines[node]; ok && cached.key == key && cached.source == source {
+		if cached, ok := st.docInlines[node]; ok && cached.key == key && cached.sourceGen == st.docSourceGen {
 			st.maths = cached.maths
 			st.urlTargets = cached.urlTargets
 			if len(cached.blocks) > 0 {
@@ -219,7 +220,7 @@ func viewDocumentInlines(c *ui.Context, node ast.Node, source string, st Style) 
 	walkInlines(node, source, st, &spans)
 	if st.docInlines != nil {
 		st.docInlines[node] = cachedDocumentInlines{
-			source: source, key: key, spans: spans, blocks: blocks,
+			sourceGen: st.docSourceGen, key: key, spans: spans, blocks: blocks,
 			targets: targets, maths: st.maths, urlTargets: st.urlTargets,
 		}
 	}
@@ -231,25 +232,216 @@ func viewDocumentInlines(c *ui.Context, node ast.Node, source string, st Style) 
 }
 
 const (
-	listMarkerMinWidth = 18
-	listMarkerGap      = 6
+	listMarkerMinWidth        = 18
+	listMarkerGap             = 6
+	listMarkerCacheLimit      = 64
+	listMarkerDigitCacheLimit = 16
 )
+
+type listMarkerDigitKey struct {
+	font      string
+	fontSize  float32
+	textScale float32
+	themeRev  uint64
+}
+
+type listMarkerCacheKey struct {
+	font      string
+	fontSize  float32
+	textScale float32
+	themeRev  uint64
+	start     int
+	count     int
+}
+
+type listMarkerDigitMetrics struct {
+	widths  [10]float32
+	tabular bool
+}
+
+type listMarkerWidthCache struct {
+	widths map[listMarkerCacheKey]float32
+	digits map[listMarkerDigitKey]listMarkerDigitMetrics
+}
+
+func probeListMarkerDigits(c *ui.Context, font string, fontSize float32) listMarkerDigitMetrics {
+	var metrics listMarkerDigitMetrics
+	minW := float32(math.MaxFloat32)
+	maxW := float32(0)
+	for d := 0; d < 10; d++ {
+		w, _ := measureMarkdownText(c, 0, ui.Span{Text: strconv.Itoa(d), Size: fontSize, Font: font})
+		metrics.widths[d] = w
+		if w < minW {
+			minW = w
+		}
+		if w > maxW {
+			maxW = w
+		}
+	}
+	metrics.tabular = maxW-minW <= 0.01
+	return metrics
+}
+
+// widestNumberInFixedDigits returns the integer in [lo, hi] (both having
+// exactly the same number of decimal digits) whose digits have the maximum sum
+// of widths according to digitWidths.
+func widestNumberInFixedDigits(lo, hi int, digitWidths [10]float32) int {
+	if lo >= hi {
+		return lo
+	}
+	loStr := strconv.Itoa(lo)
+	hiStr := strconv.Itoa(hi)
+	n := len(hiStr)
+	type dpState struct {
+		valid bool
+		score float32
+		value int
+	}
+	// tightLo in {0,1}, tightHi in {0,1} -> index tightLo*2 + tightHi
+	cur := [4]dpState{}
+	cur[3] = dpState{valid: true}
+	for pos := 0; pos < n; pos++ {
+		var next [4]dpState
+		loD := int(loStr[pos] - '0')
+		hiD := int(hiStr[pos] - '0')
+		for mask := 0; mask < 4; mask++ {
+			if !cur[mask].valid {
+				continue
+			}
+			tightLo := (mask & 2) != 0
+			tightHi := (mask & 1) != 0
+			minD, maxD := 0, 9
+			if tightLo {
+				minD = loD
+			}
+			if tightHi {
+				maxD = hiD
+			}
+			for d := minD; d <= maxD; d++ {
+				nextMask := 0
+				if tightLo && d == loD {
+					nextMask |= 2
+				}
+				if tightHi && d == hiD {
+					nextMask |= 1
+				}
+				candScore := cur[mask].score + digitWidths[d]
+				candValue := cur[mask].value*10 + d
+				if !next[nextMask].valid || candScore > next[nextMask].score {
+					next[nextMask] = dpState{valid: true, score: candScore, value: candValue}
+				}
+			}
+		}
+		cur = next
+	}
+	best := dpState{}
+	for _, s := range cur {
+		if s.valid && (!best.valid || s.score > best.score) {
+			best = s
+		}
+	}
+	return best.value
+}
 
 func listMarkerWidth(c *ui.Context, list *ast.List, st Style) float32 {
 	width := float32(listMarkerMinWidth)
 	if !list.IsOrdered() {
 		return width
 	}
-	font := proseFont(st)
-	index := list.Start
+	count := 0
 	for item := list.FirstChild(); item != nil; item = item.NextSibling() {
-		marker := strconv.Itoa(index) + "."
-		index++
-		measured, _ := c.MeasureText(0, ui.Span{Text: marker, Size: st.FontSize, Font: font})
+		count++
+	}
+	if count == 0 {
+		return width
+	}
+	font := proseFont(st)
+	textScale := c.Preferences().TextScale
+	themeRev := theme.Revision()
+	cacheKey := listMarkerCacheKey{
+		font:      font,
+		fontSize:  st.FontSize,
+		textScale: textScale,
+		themeRev:  themeRev,
+		start:     list.Start,
+		count:     count,
+	}
+	if cache := st.listMarkerWidths; cache != nil {
+		if cached, ok := cache.widths[cacheKey]; ok {
+			return cached
+		}
+	}
+
+	digitKey := listMarkerDigitKey{
+		font:      font,
+		fontSize:  st.FontSize,
+		textScale: textScale,
+		themeRev:  themeRev,
+	}
+	var digits listMarkerDigitMetrics
+	if cache := st.listMarkerWidths; cache != nil {
+		var ok bool
+		digits, ok = cache.digits[digitKey]
+		if !ok {
+			digits = probeListMarkerDigits(c, font, st.FontSize)
+			if cache.digits == nil {
+				cache.digits = make(map[listMarkerDigitKey]listMarkerDigitMetrics)
+			} else if len(cache.digits) >= listMarkerDigitCacheLimit {
+				clear(cache.digits)
+			}
+			cache.digits[digitKey] = digits
+		}
+	} else {
+		digits = probeListMarkerDigits(c, font, st.FontSize)
+	}
+
+	start := list.Start
+	end := start + count - 1
+	measureCandidate := func(n int) {
+		measured, _ := measureMarkdownText(c, 0, ui.Span{Text: strconv.Itoa(n) + ".", Size: st.FontSize, Font: font})
 		candidate := float32(math.Ceil(float64(measured))) + listMarkerGap
 		if candidate > width {
 			width = candidate
 		}
+	}
+
+	if digits.tabular || start < 0 {
+		measureCandidate(end)
+		if start < 0 && start != end {
+			measureCandidate(start)
+		}
+	} else {
+		measureCandidate(end)
+		endDigits := len(strconv.Itoa(end))
+		pow := 1
+		for i := 1; i < endDigits; i++ {
+			pow *= 10
+		}
+		loMax := max(start, pow)
+		if endDigits == 1 {
+			loMax = start
+		}
+		if cand := widestNumberInFixedDigits(loMax, end, digits.widths); cand != end {
+			measureCandidate(cand)
+		}
+		if endDigits > 1 && start < pow {
+			prevPow := pow / 10
+			loPrev := max(start, prevPow)
+			if endDigits == 2 {
+				loPrev = start
+			}
+			candPrev := widestNumberInFixedDigits(loPrev, pow-1, digits.widths)
+			measureCandidate(candPrev)
+		}
+	}
+
+	if cache := st.listMarkerWidths; cache != nil {
+		if cache.widths == nil {
+			cache.widths = make(map[listMarkerCacheKey]float32)
+		} else if len(cache.widths) >= listMarkerCacheLimit {
+			clear(cache.widths)
+		}
+		cache.widths[cacheKey] = width
 	}
 	return width
 }

@@ -2,6 +2,7 @@ package markdown
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -31,6 +32,24 @@ type preparedTableCell struct {
 	spans   []ui.Span
 	blocks  []richBlock
 	targets map[int]string
+}
+
+type tableLayoutCache struct {
+	table          *extast.Table
+	rows           int
+	lastRow        ast.Node
+	penultimateRow ast.Node
+	sourceLen      int
+	sourceGen      uint64
+	columns        int
+	key            bodyKey
+	textScale      float32
+	alignments     []extast.Alignment
+	prepared       [][]preparedTableCell
+	natural        []float32
+	prefixNatural  []float32
+	hasPendingMath bool
+	prefixMathPend bool
 }
 
 // viewTable lays a GFM table out from measured cell content. Every column takes
@@ -68,25 +87,92 @@ func viewTable(c *ui.Context, table *extast.Table, source string, st Style) {
 	for column := 0; column < columns; column++ {
 		alignments[column] = tableAlignment(table, column)
 	}
-	natural := make([]float32, columns)
-	prepared := make([][]preparedTableCell, len(rows))
-	for rowIndex, row := range rows {
-		_, isHeader := row.(*extast.TableHeader)
-		rowCells := make([]preparedTableCell, 0, columns)
-		index := 0
-		for cell := row.FirstChild(); cell != nil; cell = cell.NextSibling() {
-			if index >= columns {
-				break
+	key := makeBodyKey(st)
+	textScale := c.Preferences().TextScale
+	lastRow := rows[len(rows)-1]
+	var penultimateRow ast.Node
+	if len(rows) >= 2 {
+		penultimateRow = rows[len(rows)-2]
+	}
+	cache := ui.Local(root, "table-layout-cache", func() tableLayoutCache { return tableLayoutCache{} })
+	sameShape := cache.table == table &&
+		cache.sourceGen == st.docSourceGen &&
+		cache.columns == columns &&
+		cache.key == key &&
+		cache.textScale == textScale &&
+		slices.Equal(cache.alignments, alignments)
+
+	var natural []float32
+	var prepared [][]preparedTableCell
+	if sameShape && cache.rows == len(rows) && cache.lastRow == lastRow && cache.sourceLen == len(source) && !cache.hasPendingMath {
+		natural = cache.natural
+		prepared = cache.prepared
+	} else {
+		reuseRows := 0
+		var hasPendingMath bool
+		if sameShape && cache.rows > 0 && len(rows) >= cache.rows {
+			if len(rows) > cache.rows && rows[cache.rows-1] == cache.lastRow && !cache.hasPendingMath {
+				reuseRows = cache.rows
+				natural = slices.Clone(cache.natural)
+				prepared = make([][]preparedTableCell, len(rows))
+				copy(prepared, cache.prepared[:reuseRows])
+			} else if cache.rows >= 2 && rows[cache.rows-2] == cache.penultimateRow && !cache.prefixMathPend {
+				reuseRows = cache.rows - 1
+				natural = slices.Clone(cache.prefixNatural)
+				prepared = make([][]preparedTableCell, len(rows))
+				copy(prepared, cache.prepared[:reuseRows])
 			}
-			prep := prepareTableCell(cell, source, st, isHeader)
-			rowCells = append(rowCells, prep)
-			width := measurePreparedCellWidth(c, prep) + 2*tableCellPadX
-			if width > natural[index] {
-				natural[index] = width
-			}
-			index++
 		}
-		prepared[rowIndex] = rowCells
+		if reuseRows == 0 {
+			natural = make([]float32, columns)
+			prepared = make([][]preparedTableCell, len(rows))
+		}
+		prefixNatural := make([]float32, columns)
+		prefixMathPend := false
+		for rowIndex := reuseRows; rowIndex < len(rows); rowIndex++ {
+			if rowIndex == len(rows)-1 {
+				copy(prefixNatural, natural)
+				prefixMathPend = hasPendingMath
+			}
+			row := rows[rowIndex]
+			_, isHeader := row.(*extast.TableHeader)
+			rowCells := make([]preparedTableCell, 0, columns)
+			index := 0
+			for cell := row.FirstChild(); cell != nil; cell = cell.NextSibling() {
+				if index >= columns {
+					break
+				}
+				prep := prepareTableCell(cell, source, st, isHeader)
+				rowCells = append(rowCells, prep)
+				cellW, pendingMath := measurePreparedCellWidthWithPending(c, prep)
+				if pendingMath {
+					hasPendingMath = true
+				}
+				width := cellW + 2*tableCellPadX
+				if width > natural[index] {
+					natural[index] = width
+				}
+				index++
+			}
+			prepared[rowIndex] = rowCells
+		}
+		*cache = tableLayoutCache{
+			table:          table,
+			rows:           len(rows),
+			lastRow:        lastRow,
+			penultimateRow: penultimateRow,
+			sourceLen:      len(source),
+			sourceGen:      st.docSourceGen,
+			columns:        columns,
+			key:            key,
+			textScale:      textScale,
+			alignments:     alignments,
+			prepared:       prepared,
+			natural:        natural,
+			prefixNatural:  prefixNatural,
+			hasPendingMath: hasPendingMath,
+			prefixMathPend: prefixMathPend,
+		}
 	}
 	stretchSingle := st.AvailableWidth > 0
 	widths, total, scroll := computeTableColumns(natural, available, stretchSingle)
@@ -224,7 +310,7 @@ func paintTableRow(c *ui.Context, row ast.Node, source string, st Style, cells [
 			align := alignments[column]
 			box := ui.Box(c).Width(width).MinWidth(0).Padding(padY, tableCellPadX, padY, tableCellPadX)
 			box.Children(func() {
-				viewPreparedTableCell(c, source, prep, align)
+				viewPreparedTableCell(c, source, st, prep, align)
 			})
 		}
 	})
@@ -238,17 +324,23 @@ func measureCellWidth(c *ui.Context, cell ast.Node, source string, st Style, hea
 }
 
 func measurePreparedCellWidth(c *ui.Context, prep preparedTableCell) float32 {
+	w, _ := measurePreparedCellWidthWithPending(c, prep)
+	return w
+}
+
+func measurePreparedCellWidthWithPending(c *ui.Context, prep preparedTableCell) (float32, bool) {
 	if len(prep.spans) == 0 {
-		return 0
+		return 0, false
 	}
 	defaultFont := proseFont(prep.style)
 	var total float32
+	var pendingMath bool
 	pending := make([]ui.Span, 0, len(prep.spans))
 	flush := func() {
 		if len(pending) == 0 {
 			return
 		}
-		w, _ := c.MeasureText(0, pending...)
+		w, _ := measureMarkdownText(c, 0, pending...)
 		total += w
 		pending = pending[:0]
 	}
@@ -259,6 +351,7 @@ func measurePreparedCellWidth(c *ui.Context, prep preparedTableCell) float32 {
 				total += widthEm * prep.style.FontSize
 				continue
 			}
+			pendingMath = true
 		}
 		measured := span
 		if measured.Font == "" {
@@ -274,7 +367,7 @@ func measurePreparedCellWidth(c *ui.Context, prep preparedTableCell) float32 {
 		pending = append(pending, measured)
 	}
 	flush()
-	return total
+	return total, pendingMath
 }
 
 func clampf(value, low, high float32) float32 {
@@ -307,7 +400,7 @@ func prepareTableCell(cell ast.Node, source string, st Style, header bool) prepa
 	var blocks []richBlock
 	var targets map[int]string
 	if cellStyle.docInlines != nil {
-		if cached, ok := cellStyle.docInlines[cell]; ok && cached.key == key && cached.source == source {
+		if cached, ok := cellStyle.docInlines[cell]; ok && cached.key == key && cached.sourceGen == cellStyle.docSourceGen {
 			spans, blocks, targets = cached.spans, cached.blocks, cached.targets
 			cellStyle.maths, cellStyle.urlTargets = cached.maths, cached.urlTargets
 		} else {
@@ -325,7 +418,7 @@ func prepareTableCell(cell ast.Node, source string, st Style, header bool) prepa
 				}
 			}
 			cellStyle.docInlines[cell] = cachedDocumentInlines{
-				source: source, key: key, spans: spans, blocks: blocks,
+				sourceGen: cellStyle.docSourceGen, key: key, spans: spans, blocks: blocks,
 				targets: targets, maths: cellStyle.maths, urlTargets: cellStyle.urlTargets,
 			}
 		}
@@ -353,10 +446,10 @@ func prepareTableCell(cell ast.Node, source string, st Style, header bool) prepa
 }
 
 func viewTableCell(c *ui.Context, cell ast.Node, source string, st Style, header bool, align extast.Alignment) {
-	viewPreparedTableCell(c, source, prepareTableCell(cell, source, st, header), align)
+	viewPreparedTableCell(c, source, st, prepareTableCell(cell, source, st, header), align)
 }
 
-func viewPreparedTableCell(c *ui.Context, source string, prep preparedTableCell, align extast.Alignment) {
+func viewPreparedTableCell(c *ui.Context, source string, st Style, prep preparedTableCell, align extast.Alignment) {
 	textAlign := ui.Start
 	switch align {
 	case extast.AlignRight:
@@ -365,6 +458,12 @@ func viewPreparedTableCell(c *ui.Context, source string, prep preparedTableCell,
 		textAlign = ui.Center
 	}
 	cellStyle := prep.style
+	cellStyle.RenderFence = st.RenderFence
+	cellStyle.RenderImage = st.RenderImage
+	cellStyle.OnOpenURL = st.OnOpenURL
+	cellStyle.ResolveFile = st.ResolveFile
+	cellStyle.OnOpenFile = st.OnOpenFile
+	cellStyle.CodeSurface = st.CodeSurface
 	cellStyle.textAlign = textAlign
 	if len(prep.blocks) > 0 {
 		viewBlocks(c, source, cellStyle, prep.spans, prep.targets, prep.blocks)

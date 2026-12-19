@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/yuin/goldmark/ast"
+	extast "github.com/yuin/goldmark/extension/ast"
 )
 
 // cacheInlinesLikeRendering stores an entry for every paragraph and text block
@@ -21,9 +22,9 @@ func cacheInlinesLikeRendering(state *streamDocument, blocks []documentBlock) (l
 			switch n.(type) {
 			case *ast.Paragraph, *ast.TextBlock:
 				live++
-				if _, ok := state.inlines[n]; !ok {
+				if cached, ok := state.inlines[n]; !ok || cached.sourceGen != state.sourceGen {
 					misses++
-					state.inlines[n] = cachedDocumentInlines{source: block.source}
+					state.inlines[n] = cachedDocumentInlines{sourceGen: state.sourceGen}
 				}
 			}
 			return ast.WalkContinue, nil
@@ -95,5 +96,87 @@ func TestStreamingTableDoesNotLeakCellInlineCacheEntries(t *testing.T) {
 		if got := len(state.inlines); got != alive {
 			t.Fatalf("row %d: %d cached entries but only %d belong to live nodes", i, got, alive)
 		}
+	}
+}
+
+func cacheTableAndListInlinesLikeRendering(state *streamDocument, blocks []documentBlock) (live, misses int) {
+	for _, block := range blocks {
+		_ = ast.Walk(block.node, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+			if !entering {
+				return ast.WalkContinue, nil
+			}
+			switch n.(type) {
+			case *ast.Paragraph, *ast.TextBlock, *extast.TableCell:
+				live++
+				if cached, ok := state.inlines[n]; !ok || cached.sourceGen != state.sourceGen {
+					misses++
+					state.inlines[n] = cachedDocumentInlines{sourceGen: state.sourceGen}
+				}
+			}
+			return ast.WalkContinue, nil
+		})
+	}
+	return live, misses
+}
+
+func TestStreamingTableInlineCacheMissesAreLinearAndZeroLeak(t *testing.T) {
+	var state streamDocument
+	source := settledPrefix(20)
+	source.WriteString("| A | B | C | D |\n| --- | --- | --- | --- |\n")
+	totalMisses := 0
+	var settled ast.Node
+	for i := 1; i <= 150; i++ {
+		fmt.Fprintf(source, "| cell %d | val %d | **b%d** | `c%d` |\n", i, i, i, i)
+		blocks := state.update(source.String(), true)
+		if settled == nil {
+			for _, block := range blocks {
+				if _, ok := block.node.(*ast.Paragraph); ok {
+					settled = block.node
+					break
+				}
+			}
+		} else if _, ok := state.inlines[settled]; !ok {
+			t.Fatalf("row %d: settled paragraph was evicted from inline cache", i)
+		}
+		live, misses := cacheTableAndListInlinesLikeRendering(&state, blocks)
+		totalMisses += misses
+		if got := len(state.inlines); got != live {
+			t.Fatalf("row %d: cache holds %d entries for %d live nodes", i, got, live)
+		}
+	}
+	// 20 settled paragraphs + (1 header + 150 body rows) * 4 cells = 624 live nodes.
+	// Linear incremental streaming should have ~624 misses, far below O(N^2) (~45,000).
+	if totalMisses > 1200 {
+		t.Fatalf("table inline cache misses grew super-linearly: totalMisses=%d", totalMisses)
+	}
+}
+
+func TestStreamingOrderedListInlineCacheMissesAreLinearAndZeroLeak(t *testing.T) {
+	var state streamDocument
+	source := settledPrefix(20)
+	totalMisses := 0
+	var settled ast.Node
+	for i := 1; i <= 200; i++ {
+		fmt.Fprintf(source, "%d. ordered item %d with text\n", i, i)
+		blocks := state.update(source.String(), true)
+		if settled == nil {
+			for _, block := range blocks {
+				if _, ok := block.node.(*ast.Paragraph); ok {
+					settled = block.node
+					break
+				}
+			}
+		} else if _, ok := state.inlines[settled]; !ok {
+			t.Fatalf("item %d: settled paragraph was evicted from inline cache", i)
+		}
+		live, misses := cacheTableAndListInlinesLikeRendering(&state, blocks)
+		totalMisses += misses
+		if got := len(state.inlines); got != live {
+			t.Fatalf("item %d: cache holds %d entries for %d live nodes", i, got, live)
+		}
+	}
+	// 20 settled paragraphs + 200 items, each item replaced at most once when the next arrives.
+	if totalMisses > 600 {
+		t.Fatalf("ordered list inline cache misses grew super-linearly: totalMisses=%d", totalMisses)
 	}
 }
