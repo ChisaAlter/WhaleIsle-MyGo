@@ -131,7 +131,13 @@ type Config struct {
 	Components          json.RawMessage `json:"components,omitempty"`
 
 	// Built-in plugin and assistant toggles.
+	// DshbotEnabled is dead: default false, superseded by WhaleAssistantEnabled,
+	// and scheduled for retirement in phase 6e of the native bots cutover.
 	DshbotEnabled bool `json:"dshbotEnabled"`
+	// NativeBotsEnabled gates the native Go bots core (internal/desktop/bots).
+	// Phase 6a: nothing reads it outside tests; phase 6b switches Go callers
+	// behind it. Not shown in UI.
+	NativeBotsEnabled bool `json:"nativeBotsEnabled"`
 	// ProjectEnabled mounts the optional Project overlay on each start (default off).
 	// Disabling never removes retained Project data or its prepared package.
 	ProjectEnabled bool `json:"projectEnabled"`

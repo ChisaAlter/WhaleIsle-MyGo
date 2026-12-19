@@ -22,6 +22,7 @@ import (
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/store/settings"
 	"whaleisle/internal/ui/browserpreview"
+	captainui "whaleisle/internal/ui/captain"
 	"whaleisle/internal/ui/chat"
 	"whaleisle/internal/ui/composer"
 	"whaleisle/internal/ui/diffsurface"
@@ -236,6 +237,8 @@ type Model struct {
 	OnCreateSession func()
 
 	Projects projects.Model
+	// ProjectsLegacy feeds the read-only legacy-project import section.
+	ProjectsLegacy projects.LegacyModel
 	// Account is the sidebar's bottom account seat (avatar, name, menu).
 	Account sidebar.Account
 	Store   *session.Store
@@ -293,7 +296,10 @@ type Model struct {
 	FilePaneWidth    *float32 // resolved width for responsive file-preview layout
 	RightPaneOpen    bool     // explicit visibility; Sizes.Right remains remembered when closed
 
-	RightPaneTab            *string // "files" | "diff" | "agents"
+	RightPaneTab *string // "files" | "diff" | "agents"
+	// Captain is the Captain work-items pane model for this frame, nil when
+	// the feature or its service is unavailable.
+	Captain                 *captainui.Model
 	OnOpenAgents            func()
 	OnOpenTeam              func()
 	OrdinaryTeam            func() projects.OrdinaryTeamModel
@@ -350,38 +356,42 @@ type Model struct {
 	FileImageGeneration            uint64
 	OnStatWorkspaceFileContext     func(context.Context, string) string
 	// OnStatWorkspaceFile returns a short workspaceFiles/stat summary.
-	OnStatWorkspaceFile              func(rel string) string
-	FileStatNote                     *string
-	OnPickHeroWorkspace              func()
-	WorkspacePickerAnchor            *ui.Handle
-	OnNoDirectory                    func()
-	OnCreateWorkspaceSession         func(uint64, string)
-	OnCreateWorkspaceTab             func(session.WorkspaceTabCreation)
-	OnSelectWorkspace                func(string)
-	OnBrowseWorkspace                func() // SidebarRoot 鈽?/ folder row
-	DirectoryActions                 []workspacepicker.DirectoryAction
-	OnRevealWorkspace                func()
-	OnOpenWorkspaceLocal             func()
-	OnRenameWorkspace                func(title string)
-	OnDeleteWorkspace                func()
-	OnMoveSessionBefore              func(sessionID, beforeSessionID string)
-	WorkspaceRenameDraft             *string
-	WorkspaceMenuOpen                *bool
-	OnOpenFloatingDoc                func(string)
-	OnOpenDoc                        func(absPath string, kind workspacefs.DocKind, inWebView bool)
-	OnOpenMedia                      func(path string, floating bool)
-	OnRevealFile                     func(absPath string)
-	OnOpenWithApp                    func(absPath, appID string)
-	FileOpenWithApps                 []files.OpenWithApp
-	FileOpenWithState                *files.OpenWithState
-	OnRefreshFileOpenWith            func()
-	OnOpenWithEditor                 func(absPath, editorID string, line int)
-	FileEditorApps                   []files.OpenWithApp
-	OnRenderOfficePDF                func(rel string)
-	OfficePreviewStatus              func(path string) string
-	OnOpenBrowserPreview             func()
-	OnOpenMarket                     func()
-	SidebarPlugins                   []sidebar.PluginEntry
+	OnStatWorkspaceFile      func(rel string) string
+	FileStatNote             *string
+	OnPickHeroWorkspace      func()
+	WorkspacePickerAnchor    *ui.Handle
+	OnNoDirectory            func()
+	OnCreateWorkspaceSession func(uint64, string)
+	OnCreateWorkspaceTab     func(session.WorkspaceTabCreation)
+	OnSelectWorkspace        func(string)
+	OnBrowseWorkspace        func() // SidebarRoot 鈽?/ folder row
+	DirectoryActions         []workspacepicker.DirectoryAction
+	OnRevealWorkspace        func()
+	OnOpenWorkspaceLocal     func()
+	OnRenameWorkspace        func(title string)
+	OnDeleteWorkspace        func()
+	OnMoveSessionBefore      func(sessionID, beforeSessionID string)
+	WorkspaceRenameDraft     *string
+	WorkspaceMenuOpen        *bool
+	OnOpenFloatingDoc        func(string)
+	OnOpenDoc                func(absPath string, kind workspacefs.DocKind, inWebView bool)
+	OnOpenMedia              func(path string, floating bool)
+	OnRevealFile             func(absPath string)
+	OnOpenWithApp            func(absPath, appID string)
+	FileOpenWithApps         []files.OpenWithApp
+	FileOpenWithState        *files.OpenWithState
+	OnRefreshFileOpenWith    func()
+	OnOpenWithEditor         func(absPath, editorID string, line int)
+	FileEditorApps           []files.OpenWithApp
+	OnRenderOfficePDF        func(rel string)
+	OfficePreviewStatus      func(path string) string
+	OnOpenBrowserPreview     func()
+	OnOpenMarket             func()
+	SidebarPlugins           []sidebar.PluginEntry
+	// SidebarTeammates is the dshbot roster bot section fed by the captain
+	// glue; OnOpenTeammate opens the bot conversation and focuses the pane.
+	SidebarTeammates                 []sidebar.Teammate
+	OnOpenTeammate                   func(sidebar.Teammate)
 	OnOpenSidebarPlugin              func(string)
 	OnCreatePluginDraft              func(region string)
 	OnOpenSchedule                   func()
@@ -924,6 +934,7 @@ func navigationViewPtr(c *ui.Context, m *Model, snap *session.ViewState) {
 	sb.Account = resolveNavigationAccount(*m)
 	sb.Schedules = schedules
 	sb.Projects = projectModel
+	sb.Legacy = m.ProjectsLegacy
 	sb.Collapsed = sizes.sidebarCollapsed()
 	sb.ViewportW = m.ViewportW
 	sb.ViewportH = m.ViewportH
@@ -944,6 +955,8 @@ func navigationViewPtr(c *ui.Context, m *Model, snap *session.ViewState) {
 	}
 	sb.OnOpenMarket = m.OnOpenMarket
 	sb.PluginEntries = m.SidebarPlugins
+	sb.Teammates = m.SidebarTeammates
+	sb.OnOpenTeammate = m.OnOpenTeammate
 	sb.OnOpenPlugin = m.OnOpenSidebarPlugin
 	if m.OnCreatePluginDraft != nil {
 		sb.OnCreatePlugin = a.onCreatePlugin
