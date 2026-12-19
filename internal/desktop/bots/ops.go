@@ -277,6 +277,22 @@ func (s *Service) SaveProfile(input ProfileInput, expectedRevision int) (Item, e
 			}
 		} else {
 			sessionID = current.SessionID
+			// The workspace-move rewrite of the plugin's update flow
+			// (profile-ops.js:667-670): the caller mints the replacement
+			// identity and passes it explicitly; the rewrite is atomic with
+			// the profile write and collision-checked like a creation.
+			if trimmed := strings.TrimSpace(input.SessionID); trimmed != "" && trimmed != current.SessionID {
+				if len(trimmed) > MaxSessionID {
+					return fmt.Errorf("session id must be at most %d characters", MaxSessionID)
+				}
+				for _, otherID := range s.itemOrder {
+					other := s.items[otherID]
+					if other != nil && other.SessionID == trimmed {
+						return fmt.Errorf("bot identity already exists")
+					}
+				}
+				sessionID = trimmed
+			}
 		}
 
 		botIDs := activeBotIDs(s)
@@ -1042,17 +1058,6 @@ func (s *Service) PutRoutine(r Routine) error {
 	})
 }
 
-// DeleteRoutine removes one routine row.
-func (s *Service) DeleteRoutine(id string) error {
-	return s.mutate(func(tx *tx) error {
-		if _, ok := s.routines[id]; !ok {
-			return wrapSentinel(ErrNotFound, "routine %s", id)
-		}
-		tx.deleteRoutine(id)
-		return nil
-	})
-}
-
 // PutTask stores one task row (data only; the A2A runtime is phase 6b).
 func (s *Service) PutTask(t Task) error {
 	return s.mutate(func(tx *tx) error {
@@ -1074,6 +1079,30 @@ func (s *Service) AppendAudit(entry AuditEntry) error {
 			entry.At = s.nowMs()
 		}
 		tx.appendAudit(entry)
+		return nil
+	})
+}
+
+// CreateSectionWithID preserves the caller-chosen identity the contacts wire
+// contract uses to correlate outcomes; the same uniqueness rules apply.
+func (s *Service) CreateSectionWithID(id, name string) error {
+	return s.mutate(func(tx *tx) error {
+		trimmed, err := clampString(name, MaxName, "name", true)
+		if err != nil {
+			return err
+		}
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return fmt.Errorf("section id must not be empty")
+		}
+		if err := s.sectionNameAvailable(trimmed, ""); err != nil {
+			return err
+		}
+		if _, exists := s.sections[id]; exists {
+			return fmt.Errorf("section identity already exists")
+		}
+		at := s.nowMs()
+		tx.putSection(Section{ID: id, Name: trimmed, CreatedAt: at, UpdatedAt: at})
 		return nil
 	})
 }
