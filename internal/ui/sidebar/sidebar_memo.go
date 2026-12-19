@@ -82,6 +82,7 @@ func sidebarPanelsMemoVersion(m *Model) uint64 {
 func sidebarTeammatesMemoVersion(m *Model) uint64 {
 	h := sidebarHashThemeAndChrome(sidebarFNVOffset64, m)
 	h = sidebarHashBool(h, m.OnOpenTeammate != nil)
+	h = sidebarHashBool(h, m.OnCreateTeammate != nil)
 	h = sidebarHashU64(h, uint64(len(m.Teammates)))
 	for i := range m.Teammates {
 		tm := &m.Teammates[i]

@@ -608,3 +608,16 @@ func (s *mainState) openCaptainItem(win *mygo.Window, botID, uid string) {
 		win.Update(func() {})
 	}
 }
+
+// teammateCreateEntry returns the sidebar create-bot entry only when the bots
+// surface has a live owner; the nil result keeps the section hidden exactly as
+// before, so plugin-mode users with dshbot off see no change.
+func (s *mainState) teammateCreateEntry(asstSvc *assistantctl.Service) func() {
+	s.mu.Lock()
+	cfgStore := s.cfgStore
+	s.mu.Unlock()
+	if !captainSurfaceAvailable(asstSvc, cfgStore) {
+		return nil
+	}
+	return s.openBotCreatePanel
+}

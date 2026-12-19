@@ -5906,11 +5906,10 @@ func mainView(c *ui.Context) {
 						SidebarPlugins:   state.sidebarPluginEntries(i18n.Locale()),
 						SidebarTeammates: state.buildCaptainTeammates(asstSvc),
 						OnOpenTeammate: func(tm sidebar.Teammate) {
-							if tm.SessionID != "" {
-								sessions.Select(tm.SessionID)
-							}
 							state.openCaptainPane(win, tm.BotID)
+							asstSvc.OpenDshbotFromSidebar(tm.BotID)
 						},
+						OnCreateTeammate: state.teammateCreateEntry(asstSvc),
 						OnOpenSidebarPlugin: func(id string) {
 							state.openInstalledPluginViewWithLabel(id, state.sidebarPluginLabel(id))
 						},

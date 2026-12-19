@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"whaleisle/internal/config"
 	"whaleisle/internal/desktop/bots"
 	"whaleisle/internal/desktop/captain"
 	"whaleisle/internal/desktop/pluginrpc"
@@ -357,4 +358,17 @@ func (s *Service) DecideRoomPlanForItem(itemUID string, approve bool, reason str
 // client otherwise.
 func (s *Service) BotBackend(ep harness.Endpoint) pluginrpc.DshbotBackend {
 	return s.botBackend(ep)
+}
+
+// dshbotSurfaceEnabled reports whether the bots surface has a live owner. The
+// native backend's presence supersedes the dead plugin-era dshbotEnabled flag
+// (config.go documents it as scheduled for retirement): a migrated user with
+// the flag off still owns the catalog in-process, and every gate keyed on the
+// flag alone hides the surface anyway — the same seam captainSurfaceAvailable
+// already fixed for the cmd layer. In plugin mode the flag remains the gate.
+func (s *Service) dshbotSurfaceEnabled(cfgStore *config.Store) bool {
+	if s != nil && s.NativeBotsBackend() != nil {
+		return true
+	}
+	return cfgStore != nil && cfgStore.Get().DshbotEnabled
 }

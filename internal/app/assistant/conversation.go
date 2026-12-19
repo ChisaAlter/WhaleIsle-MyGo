@@ -41,7 +41,7 @@ func (s *Service) ConversationCurrent(ep harness.Endpoint, client *dsh.Client, g
 	}
 	cfg := cfgStore.Get()
 	if mode == assiststore.ModeDshbot {
-		return cfg.DshbotEnabled
+		return s.dshbotSurfaceEnabled(cfgStore)
 	}
 	return cfg.WhaleAssistantEnabled
 }
@@ -301,4 +301,23 @@ func (s *Service) openConversationIntent(ep harness.Endpoint, mode assiststore.M
 			}
 		})
 	}()
+}
+
+// OpenDshbotFromSidebar opens one roster bot's canonical conversation through
+// the ensure path: DshbotOpen recreates a missing or deleted Host session
+// instead of surfacing a dead history error, which is what a bare
+// sessions.Select of the roster's cached session id produces. This is the
+// sidebar counterpart of the panel roster open flow.
+func (s *Service) OpenDshbotFromSidebar(botID string) {
+	if s == nil {
+		return
+	}
+	host := s.safeHost()
+	host.RevealMainConversation()
+	ep, bootState, _ := host.BootEndpoint()
+	if bootState != harness.Ready {
+		host.NotifyUser(host.Window(), hostNotReadyToast())
+		return
+	}
+	s.openConversationIntent(ep, assiststore.ModeDshbot, botID, "", true)
 }

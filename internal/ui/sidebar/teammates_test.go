@@ -60,3 +60,37 @@ func TestSidebarTeammatesEnglishLabel(t *testing.T) {
 		t.Fatal("expected english teammates heading")
 	}
 }
+
+func TestSidebarTeammatesCreateEntryVisibleWithoutRows(t *testing.T) {
+	created := 0
+	m := Model{
+		OnCreateTeammate: func() { created++ },
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		View(c, m)
+	}, 320, 720)
+	if _, ok := tt.Find("大肥鱼队友"); !ok {
+		t.Fatal("expected section visible with create entry even without rows")
+	}
+	if err := tt.Click("创建助手"); err != nil {
+		t.Fatalf("click create entry: %v", err)
+	}
+	if created != 1 {
+		t.Fatalf("expected create callback once, got %d", created)
+	}
+}
+
+func TestSidebarTeammatesCreateEntryHiddenWhenUnwired(t *testing.T) {
+	m := Model{
+		Teammates: []Teammate{{BotID: "bot-a", SessionID: "sess-a", Name: "审查鱼"}},
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		View(c, m)
+	}, 320, 720)
+	if _, ok := tt.Find("大肥鱼队友"); !ok {
+		t.Fatal("expected section with rows")
+	}
+	if _, ok := tt.Find("创建助手"); ok {
+		t.Fatal("expected no create entry when OnCreateTeammate is nil")
+	}
+}
