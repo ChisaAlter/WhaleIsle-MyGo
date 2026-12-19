@@ -28,12 +28,11 @@ func (s *Service) BuildPanelModel(opts PanelBuildOptions) (dshbotstore.PanelMode
 	win := host.Window()
 
 	whaleOn := true
-	dshbotOn := false
-	if cfgStore := host.Config(); cfgStore != nil {
-		cfg := cfgStore.Get()
-		whaleOn = cfg.WhaleAssistantEnabled
-		dshbotOn = cfg.DshbotEnabled
+	cfgStore := host.Config()
+	if cfgStore != nil {
+		whaleOn = cfgStore.Get().WhaleAssistantEnabled
 	}
+	dshbotOn := s.dshbotSurfaceEnabled(cfgStore)
 	whaleVendor, dshbotVendor := s.CachedVendors()
 	asst := s.EnsureAssistantStore()
 	asst.Attach(func() {

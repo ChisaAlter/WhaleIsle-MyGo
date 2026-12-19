@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/app/workbench"
 	"whaleisle/internal/harness"
+	assiststore "whaleisle/internal/store/assistant"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/frame"
 	"whaleisle/internal/ui/sidebar"
@@ -176,11 +177,13 @@ func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m *frame.Mod
 	// shell (the inner frame skips its sidebar when ExternalNavigation is set).
 	m.SidebarTeammates = s.buildCaptainTeammates(s.assistantService())
 	m.OnOpenTeammate = func(tm sidebar.Teammate) {
-		if tm.SessionID != "" && sessions != nil {
-			sessions.Select(tm.SessionID)
-		}
 		s.openCaptainPane(win, tm.BotID)
+		// The bare roster session id may be stale or never created (imported
+		// catalogs, deleted Host sessions); the canonical open path revalidates
+		// and recreates it instead of stranding the user on a history error.
+		s.assistantService().OpenDshbotFromSidebar(tm.BotID)
 	}
+	m.OnCreateTeammate = s.teammateCreateEntry(s.assistantService())
 	m.OnOpenSidebarPlugin = func(id string) { s.openInstalledPluginViewWithLabel(id, s.sidebarPluginLabel(id)) }
 	if m.OnCreatePluginDraft == nil && sessions != nil {
 		m.OnCreatePluginDraft = func(region string) { s.startCreatorPluginDraft(win, sessions, region) }
@@ -287,4 +290,14 @@ func (s *mainState) consumeNavigationFile(m frame.Model) {
 	if same && m.OnOpenDeliverable != nil && m.Store.SelectedSessionID() == request.sessionID {
 		m.OnOpenDeliverable(request.path)
 	}
+}
+
+// openBotCreatePanel lands the user on the assistant panel in dshbot mode,
+// where the bot creation card lives. This is the ＋ entry on the sidebar
+// 大肥鱼队友 section — without it native mode has no creation path at all.
+func (s *mainState) openBotCreatePanel() {
+	if asst := s.assistantService().EnsureAssistantStore(); asst != nil {
+		asst.SetMode(assiststore.ModeDshbot)
+	}
+	s.navigateMainRoute(routeAssistant)
 }

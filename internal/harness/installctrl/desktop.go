@@ -174,6 +174,19 @@ func (s *Server) handleBots(w http.ResponseWriter, r *http.Request) {
 	s.handleSessionAction(w, r, s.opts.Desktop.Bots, "bots")
 }
 
+// sessionlessBridgeAction mirrors bots.SessionlessAction (the domain owner)
+// without importing the desktop layer into the harness: the bots bridge
+// polls these outside any bot session, so the envelope admits them without a
+// session id. Bot-scoped actions with an empty session still fail closed
+// downstream, where the principal derivation refuses them.
+func sessionlessBridgeAction(action string) bool {
+	switch action {
+	case "catalog", "plan/next", "plan/settle", "drain/pending", "routine/trigger":
+		return true
+	}
+	return false
+}
+
 // handleSessionAction decodes the shared bridge envelope and forwards to the
 // session-scoped callback. The session id is a required envelope field the
 // overlay takes from the calling agent object; the payload carries no
@@ -202,7 +215,7 @@ func (s *Server) handleSessionAction(w http.ResponseWriter, r *http.Request, fn 
 		return
 	}
 	sessionID := strings.TrimSpace(rawString(body["sessionId"]))
-	if sessionID == "" {
+	if sessionID == "" && !sessionlessBridgeAction(action) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": name + " session id is required"})
 		return
 	}

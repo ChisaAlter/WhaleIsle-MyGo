@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"whaleisle/internal/config"
 	"whaleisle/internal/desktop/bots"
 	"whaleisle/internal/desktop/captain"
 	"whaleisle/internal/desktop/pluginrpc"
@@ -179,7 +180,7 @@ func (s *Service) DispatchBotsFromHost(ctx context.Context, action, sessionID st
 		}
 		return nil, errors.New(loadErr)
 	}
-	if action == "catalog" || action == "drain/pending" || action == "routine/trigger" || action == "plan/next" || action == "plan/settle" {
+	if bots.SessionlessAction(action) {
 		// Sessionless bridge cache feed and drain-poll listing; see
 		// Backend.DispatchBridged for the scope rationale.
 		return backend.DispatchBridged(ctx, action, "", payload)
@@ -357,4 +358,17 @@ func (s *Service) DecideRoomPlanForItem(itemUID string, approve bool, reason str
 // client otherwise.
 func (s *Service) BotBackend(ep harness.Endpoint) pluginrpc.DshbotBackend {
 	return s.botBackend(ep)
+}
+
+// dshbotSurfaceEnabled reports whether the bots surface has a live owner. The
+// native backend's presence supersedes the dead plugin-era dshbotEnabled flag
+// (config.go documents it as scheduled for retirement): a migrated user with
+// the flag off still owns the catalog in-process, and every gate keyed on the
+// flag alone hides the surface anyway — the same seam captainSurfaceAvailable
+// already fixed for the cmd layer. In plugin mode the flag remains the gate.
+func (s *Service) dshbotSurfaceEnabled(cfgStore *config.Store) bool {
+	if s != nil && s.NativeBotsBackend() != nil {
+		return true
+	}
+	return cfgStore != nil && cfgStore.Get().DshbotEnabled
 }

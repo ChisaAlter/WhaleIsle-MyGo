@@ -30,7 +30,7 @@ func (s *Service) DshbotCurrent(ep harness.Endpoint, client *dsh.Client) bool {
 	cfgStore := host.Config()
 	ready := bootState == harness.Ready &&
 		bootEp.Origin == ep.Origin && bootEp.Cookie == ep.Cookie
-	enabled := cfgStore != nil && cfgStore.Get().DshbotEnabled
+	enabled := s.dshbotSurfaceEnabled(cfgStore)
 	return ready && enabled
 }
 

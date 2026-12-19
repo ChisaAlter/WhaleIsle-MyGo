@@ -45,13 +45,13 @@ const output = {
 const okOut = detail => ({ ok: true, detail });
 const errOut = detail => ({ ok: false, detail });
 
-// The Host compiles parameters from a bare property-map DSL — no object
-// wrapper, and no scalar constraint keywords (maxLength/minimum/maxItems/
-// pattern...), which only description text may carry; every constraint is
-// enforced again Go-side. The definitions below keep the documented object
-// shape for readability and are normalized here once, at the single makeTool
-// chokepoint. Verified against the rc5 runtime compiler
-// (parameterSchemaSpecToJsonSchema rejects both forms otherwise).
+// Parameter schemas use the bare property-map authoring DSL — no scalar
+// constraint keywords (maxLength/minimum/maxItems/pattern...), which only
+// description text may carry; every constraint is enforced again Go-side.
+// The definitions below keep the documented object shape for readability and
+// are normalized here once, at the single makeTool chokepoint, then wrapped
+// into the object-rooted JSON Schema the model-facing projection expects —
+// the runtime stores definitions verbatim and never compiles the map itself.
 const UNSUPPORTED_PARAM_KEYS = new Set([
   'maxLength', 'minLength', 'maxItems', 'minItems', 'minimum', 'maximum', 'pattern', 'format',
 ]);
@@ -86,12 +86,66 @@ function paramSpec(spec) {
   return out;
 }
 
+// compileParameterNode/compileParameters mirror the twin helpers in
+// mygo-bots.mjs — the overlays ship as separate plugin bundles and cannot
+// share an import. The runtime does NOT convert parameter property-maps:
+// defineTool performs that conversion at authoring time and tools.register
+// stores definitions verbatim, so a bare map reaches the provider as an
+// invalid schema and model arguments arrive empty. The conversion hoists
+// property-level `required: true` into the parent object's required array
+// and wraps the map in the object root the model-facing projection expects.
+function compileParameterNode(node) {
+  if (typeof node !== 'object' || node === null || Array.isArray(node)) return node;
+  const out = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'required' && value === true) continue;
+    if (key === 'properties' && value && typeof value === 'object' && !Array.isArray(value)) {
+      const props = {};
+      const lifted = [];
+      for (const [pname, pschema] of Object.entries(value)) {
+        if (pschema && typeof pschema === 'object' && !Array.isArray(pschema) && pschema.required === true) lifted.push(pname);
+        props[pname] = compileParameterNode(pschema);
+      }
+      out.properties = props;
+      const inherited = Array.isArray(node.required) ? node.required : [];
+      const merged = [...new Set([...inherited, ...lifted])];
+      if (merged.length) out.required = merged;
+      continue;
+    }
+    if (key === 'items' && value && typeof value === 'object') {
+      out.items = compileParameterNode(value);
+      continue;
+    }
+    if ((key === 'oneOf' || key === 'anyOf') && Array.isArray(value)) {
+      out[key] = value.map(compileParameterNode);
+      continue;
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
+function compileParameters(parameters) {
+  if (typeof parameters !== 'object' || parameters === null || Array.isArray(parameters)) return parameters;
+  const properties = {};
+  const required = [];
+  for (const [pname, pschema] of Object.entries(parameters)) {
+    if (pschema && typeof pschema === 'object' && !Array.isArray(pschema) && pschema.required === true) required.push(pname);
+    properties[pname] = compileParameterNode(pschema);
+  }
+  return {
+    type: 'object',
+    properties,
+    ...(required.length ? { required } : {}),
+  };
+}
+
 function makeTool(toolName, description, parameters, action, shape) {
   return {
     name: toolName,
     description,
     timeoutMs: 20000,
-    parameters: paramSpec(parameters),
+    parameters: compileParameters(paramSpec(parameters)),
     output,
     presentCall: () => ({ card: 'generic', title: toolName, kind: 'other', content: [] }),
     async execute(args, exec) {

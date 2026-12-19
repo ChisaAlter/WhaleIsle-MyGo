@@ -145,7 +145,7 @@ func (s *Service) GroupMembers(sessionID string) (bool, []session.GroupMember) {
 	ep, bootState, _ := host.BootEndpoint()
 	ready := bootState == harness.Ready
 	cfg := host.Config()
-	if roster == nil || cfg == nil || !cfg.Get().DshbotEnabled || !ready || sessionID == "" {
+	if roster == nil || !s.dshbotSurfaceEnabled(cfg) || !ready || sessionID == "" {
 		return false, nil
 	}
 	snap := roster.Snapshot().Value
@@ -258,7 +258,7 @@ func (s *Service) refreshGroupRuntime(ep harness.Endpoint, roomID, sessionID str
 		}
 		bootEp, bootState, _ := host.BootEndpoint()
 		cfg := host.Config()
-		valid := host.Sessions() == sessions && bootState == harness.Ready && bootEp == ep && cfg != nil && cfg.Get().DshbotEnabled
+		valid := host.Sessions() == sessions && bootState == harness.Ready && bootEp == ep && s.dshbotSurfaceEnabled(cfg)
 		if !valid {
 			return false
 		}

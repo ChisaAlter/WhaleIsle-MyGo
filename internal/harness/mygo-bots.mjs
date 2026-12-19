@@ -50,10 +50,10 @@ const sessionIdOf = (agent) => agent?.session?.id ?? agent?.id;
 // required arrays, no misplaced scalar keywords. The runtime validates the
 // output schema BEFORE any spec conversion (packages/core/tools/lib/index.js
 // register: assertSupportedJsonSchema(output.schema)), so even the original
-// plugin's own output shapes reject on rc5; parameter property-maps are
-// unaffected because the runtime converts those itself. Twin of the helper
-// in captain-tools.mjs — the two overlays ship as separate plugin bundles
-// and cannot share an import.
+// plugin's own output shapes reject on rc5. Parameter property-maps are NOT
+// converted by the runtime either — compileParameters below covers that
+// boundary. Twin of the helper in captain-tools.mjs — the two overlays ship
+// as separate plugin bundles and cannot share an import.
 export function strictOutputSchema(schema) {
   if (typeof schema !== 'object' || schema === null || Array.isArray(schema)) return schema;
   const out = {};
@@ -92,15 +92,72 @@ export function strictOutputSchema(schema) {
   return out;
 }
 
-// registerToolStrict normalizes the output schema at the one boundary the
-// Host validates, so every tool definition in this overlay can keep the
-// plugin's authoring shape without crashing registration in a real Host.
+// compileParameterNode rewrites one author-shaped schema node into the
+// enforced JSON Schema subset, hoisting property-level `required: true` into
+// the parent object's required array — the same conversion
+// parameterSchemaSpecToJsonSchema performs inside defineTool.
+function compileParameterNode(node) {
+  if (typeof node !== 'object' || node === null || Array.isArray(node)) return node;
+  const out = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'required' && value === true) continue;
+    if (key === 'properties' && value && typeof value === 'object' && !Array.isArray(value)) {
+      const props = {};
+      const lifted = [];
+      for (const [pname, pschema] of Object.entries(value)) {
+        if (pschema && typeof pschema === 'object' && !Array.isArray(pschema) && pschema.required === true) lifted.push(pname);
+        props[pname] = compileParameterNode(pschema);
+      }
+      out.properties = props;
+      const inherited = Array.isArray(node.required) ? node.required : [];
+      const merged = [...new Set([...inherited, ...lifted])];
+      if (merged.length) out.required = merged;
+      continue;
+    }
+    if (key === 'items' && value && typeof value === 'object') {
+      out.items = compileParameterNode(value);
+      continue;
+    }
+    if ((key === 'oneOf' || key === 'anyOf') && Array.isArray(value)) {
+      out[key] = value.map(compileParameterNode);
+      continue;
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
+// compileParameters converts the per-property parameter map the plugin
+// authoring style uses into the object-rooted JSON Schema the model-facing
+// projection expects. The runtime does NOT convert parameter maps itself —
+// defineTool performs the conversion at authoring time and tools.register
+// stores definitions verbatim, so a raw property map reaches the provider
+// as an invalid schema and the model's arguments arrive as empty objects
+// (observed in the session log: remember/memory called with "{}").
+export function compileParameters(parameters) {
+  if (typeof parameters !== 'object' || parameters === null || Array.isArray(parameters)) return parameters;
+  const properties = {};
+  const required = [];
+  for (const [pname, pschema] of Object.entries(parameters)) {
+    if (pschema && typeof pschema === 'object' && !Array.isArray(pschema) && pschema.required === true) required.push(pname);
+    properties[pname] = compileParameterNode(pschema);
+  }
+  return {
+    type: 'object',
+    properties,
+    ...(required.length ? { required } : {}),
+  };
+}
+
+// registerToolStrict normalizes both schema boundaries the Host consumes
+// verbatim: the output schema it validates at register time and the
+// parameter schema it projects to the model unchanged.
 export function registerToolStrict(tools, definition, when) {
   const output = definition?.output;
   const strict = output && typeof output === 'object'
     ? { ...output, schema: strictOutputSchema(output.schema) }
     : output;
-  return tools.register({ ...definition, output: strict }, when);
+  return tools.register({ ...definition, output: strict, parameters: compileParameters(definition?.parameters) }, when);
 }
 
 // Revision-keyed catalog cache plus per-bot section pieces. Refresh is

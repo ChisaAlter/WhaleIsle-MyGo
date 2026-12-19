@@ -254,3 +254,33 @@ func TestSyncNativeRosterPopulatesFromNativeCatalog(t *testing.T) {
 		t.Fatalf("plugin-mode roster must stay untouched, got %+v", rows)
 	}
 }
+
+func TestDshbotSurfaceEnabledNativeBackendSupersedesDeadFlag(t *testing.T) {
+	cfgStore, err := config.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfgStore.Update(func(cfg *config.Config) { cfg.DshbotEnabled = false }); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(HostDeps{})
+	t.Cleanup(svc.SuspendAll)
+	// Plugin-mode semantics preserved: no backend, flag off means disabled.
+	if svc.dshbotSurfaceEnabled(cfgStore) {
+		t.Fatal("expected disabled without backend and flag off")
+	}
+	if err := cfgStore.Update(func(cfg *config.Config) { cfg.DshbotEnabled = true }); err != nil {
+		t.Fatal(err)
+	}
+	if !svc.dshbotSurfaceEnabled(cfgStore) {
+		t.Fatal("expected enabled with flag on in plugin mode")
+	}
+	// Native backend presence supersedes the dead flag either way.
+	attachNative(t, svc)
+	if err := cfgStore.Update(func(cfg *config.Config) { cfg.DshbotEnabled = false }); err != nil {
+		t.Fatal(err)
+	}
+	if !svc.dshbotSurfaceEnabled(cfgStore) {
+		t.Fatal("expected enabled with native backend even when the dead flag is off")
+	}
+}

@@ -391,6 +391,7 @@ type Model struct {
 	// SidebarTeammates is the dshbot roster bot section fed by the captain
 	// glue; OnOpenTeammate opens the bot conversation and focuses the pane.
 	SidebarTeammates                 []sidebar.Teammate
+	OnCreateTeammate                 func()
 	OnOpenTeammate                   func(sidebar.Teammate)
 	OnOpenSidebarPlugin              func(string)
 	OnCreatePluginDraft              func(region string)
@@ -957,6 +958,7 @@ func navigationViewPtr(c *ui.Context, m *Model, snap *session.ViewState) {
 	sb.PluginEntries = m.SidebarPlugins
 	sb.Teammates = m.SidebarTeammates
 	sb.OnOpenTeammate = m.OnOpenTeammate
+	sb.OnCreateTeammate = m.OnCreateTeammate
 	sb.OnOpenPlugin = m.OnOpenSidebarPlugin
 	if m.OnCreatePluginDraft != nil {
 		sb.OnCreatePlugin = a.onCreatePlugin

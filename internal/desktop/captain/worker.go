@@ -126,7 +126,7 @@ func (h WorkerHost) Run(ctx context.Context, in WorkerTurn) (WorkerOutcome, erro
 	// interrupted execution, per the observe-only rule.
 	if !promptNeeded && !observed.done {
 		var list api.SessionListValue
-		if err := h.Client.Call(ctx, "session/list", map[string]any{"request": api.SessionListRequest{}}, &list); err != nil {
+		if err := h.Client.Call(ctx, "session/list", map[string]any{"_request": api.SessionListRequest{}}, &list); err != nil {
 			return WorkerOutcome{}, err
 		}
 		running := false
