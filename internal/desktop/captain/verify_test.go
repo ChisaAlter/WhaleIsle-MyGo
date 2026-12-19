@@ -2,6 +2,7 @@ package captain
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -10,19 +11,29 @@ import (
 func TestValidateVerifyArgvAllowlist(t *testing.T) {
 	good := [][]string{
 		{"npm", "test"},
+		{"npm", "test", "--", "--grep", "foo:bar"},
 		{"npm", "run", "test:unit"},
 		{"pnpm", "t"},
 		{"yarn", "test"},
 		{"node", "--test"},
 		{"node", "--test", "--test-reporter", "tap", "src/foo.test.js"},
+		{"node", "--test", "--test-name-pattern", "^foo:bar$", "--test-shard", "1/2", "src/foo.test.js"},
 		{"vitest", "run", "src"},
+		{"vitest", "run", "-t", "handles a:b", "src"},
 		{"go", "test", "./..."},
+		{"go", "test", "--race", "./..."},
+		{"go", "test", "-race", "-run", "^TestFoo/bar$", "-count", "1", "-timeout", "30s", "./..."},
+		{"go", "test", "-coverprofile=coverage/out.txt", "./..."},
 		{"go", "vet", "./internal/..."},
 		{"cargo", "test"},
+		{"cargo", "test", "--test", "integration_test"},
+		{"cargo", "test", "--package", "my-pkg@1.0.0", "--features", "a,b"},
 		{"cargo", "fmt", "--check"},
 		{"python", "-m", "pytest", "tests/"},
 		{"pytest", "-x", "tests/"},
+		{"pytest", "-k", "foo and not bar", "tests/"},
 		{"dotnet", "test"},
+		{"dotnet", "test", "--filter", "FullyQualifiedName~MyTest"},
 		{"eslint", "src/index.js"},
 		{"tsc"},
 	}
@@ -79,6 +90,141 @@ func TestValidateVerifyArgvChainingMetachars(t *testing.T) {
 	// tokenizeVerifyInput.
 	if err := ValidateVerifyArgv([]string{"node", "--test", "a\nb"}); err == nil {
 		t.Error("newline in argv must be rejected")
+	}
+}
+
+func TestValidateVerifyArgvBypassVectors(t *testing.T) {
+	vectors := []struct {
+		name string
+		argv []string
+	}{
+		{
+			name: "node boolean --test smuggling forbidden --import",
+			argv: []string{"node", "--test", "--test", `--import=data:text/javascript,process.stderr.write("VERIFY_BYPASS_NODE_MARKER_OK\n")`},
+		},
+		{
+			name: "node cross-tool --race smuggling forbidden --import",
+			argv: []string{"node", "--test", "--race", `--import=data:text/javascript,1`},
+		},
+		{
+			name: "go boolean --race smuggling forbidden -exec",
+			argv: []string{"go", "test", "-v", "--race", "-exec=/bin/echo", "."},
+		},
+		{
+			name: "go boolean --race smuggling forbidden -toolexec",
+			argv: []string{"go", "test", "--race", "-toolexec=/bin/echo", "./..."},
+		},
+		{
+			name: "go cross-tool --test smuggling forbidden -exec",
+			argv: []string{"go", "test", "--test", "-exec=/bin/echo", "."},
+		},
+		{
+			name: "pytest cross-tool --test smuggling forbidden --rootdir",
+			argv: []string{"pytest", "--test", "--rootdir=/tmp"},
+		},
+		{
+			name: "go value flag followed by flag token",
+			argv: []string{"go", "test", "-run", "-exec=/bin/echo", "."},
+		},
+		{
+			name: "go value flag followed by empty value",
+			argv: []string{"go", "test", "-run", "", "./..."},
+		},
+		{
+			name: "go dangling trailing value flag",
+			argv: []string{"go", "test", "-run"},
+		},
+		{
+			name: "cargo --test followed by forbidden flag",
+			argv: []string{"cargo", "test", "--test", "--config=evil"},
+		},
+		{
+			name: "cargo --test followed by double dash and forbidden flag",
+			argv: []string{"cargo", "test", "--test", "--", "--config=evil"},
+		},
+		{
+			name: "cargo --test followed by empty value",
+			argv: []string{"cargo", "test", "--test", ""},
+		},
+		{
+			name: "cargo dangling trailing --test flag",
+			argv: []string{"cargo", "test", "--test"},
+		},
+		{
+			name: "pytest -k followed by forbidden flag",
+			argv: []string{"pytest", "-k", "--rootdir=/tmp"},
+		},
+		{
+			name: "pytest dangling trailing -k flag",
+			argv: []string{"pytest", "-k"},
+		},
+		{
+			name: "node value flag followed by forbidden --import",
+			argv: []string{"node", "--test", "--test-name-pattern", "--import=data:text/javascript,1"},
+		},
+		{
+			name: "go flag=value absolute path escape",
+			argv: []string{"go", "test", "-coverprofile=/tmp/out", "./..."},
+		},
+		{
+			name: "go flag=value parent traversal escape",
+			argv: []string{"go", "test", "-coverprofile=../outside.out", "./..."},
+		},
+		{
+			name: "go flag=value windows drive path escape",
+			argv: []string{"go", "test", `-coverprofile=C:\tmp\out`, "./..."},
+		},
+		{
+			name: "go cpuprofile absolute path escape",
+			argv: []string{"go", "test", "-cpuprofile=/tmp/cpu.prof", "./..."},
+		},
+		{
+			name: "pytest flag=value absolute path escape",
+			argv: []string{"pytest", "--junitxml=/tmp/junit.xml", "tests/"},
+		},
+		{
+			name: "pytest flag=value parent traversal escape",
+			argv: []string{"pytest", "--junitxml=../junit.xml", "tests/"},
+		},
+	}
+	for _, tc := range vectors {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateVerifyArgv(tc.argv)
+			if err == nil {
+				t.Fatalf("bypass vector %v was accepted", tc.argv)
+			}
+			var domErr *Error
+			if !errors.As(err, &domErr) || domErr.Code != ErrCodeInvalidArgument {
+				t.Fatalf("expected invalid_argument domain error for %v, got %v", tc.argv, err)
+			}
+		})
+	}
+}
+
+func TestSubmitWorkRejectsVerifyArgvBypassVectors(t *testing.T) {
+	svc, wsDir := openWorkService(t)
+
+	nodeArgv := []string{
+		"node", "--test", "--test",
+		`--import=data:text/javascript,process.stderr.write("VERIFY_BYPASS_NODE_MARKER_OK\n")`,
+	}
+	_, err := svc.SubmitWork(Spec{
+		Title: "verify-bypass-node-poc", Prompt: "noop",
+		Cwd: wsDir, Into: IntoSameFolder, VerifyArgv: nodeArgv,
+	}, "", "req-node-poc", "bot-poc")
+	var domErr *Error
+	if !errors.As(err, &domErr) || domErr.Code != ErrCodeInvalidArgument {
+		t.Fatalf("SubmitWork must reject node --test bypass with invalid_argument, got: %v", err)
+	}
+
+	goArgv := []string{"go", "test", "-v", "--race", "-exec=/bin/echo", "."}
+	_, err = svc.SubmitWork(Spec{
+		Title: "verify-bypass-go-poc", Prompt: "noop",
+		Cwd: wsDir, Into: IntoSameFolder, VerifyArgv: goArgv,
+	}, "", "req-go-poc", "bot-poc")
+	domErr = nil
+	if !errors.As(err, &domErr) || domErr.Code != ErrCodeInvalidArgument {
+		t.Fatalf("SubmitWork must reject go --race bypass with invalid_argument, got: %v", err)
 	}
 }
 
