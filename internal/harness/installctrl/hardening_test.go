@@ -1,7 +1,10 @@
 package installctrl
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -416,5 +419,206 @@ func TestConcurrentInstallAndRemoveSerializePerProfileDir(t *testing.T) {
 
 	if max := maxInFlight.Load(); max > 1 {
 		t.Fatalf("same profile operations overlapped: maxInFlight=%d", max)
+	}
+}
+
+func TestDesktopEndpointsBoundedJSONDecoding(t *testing.T) {
+	var (
+		proactiveCalls atomic.Int64
+		proactiveBytes atomic.Int64
+		captainCalls   atomic.Int64
+		captainBytes   atomic.Int64
+		botsCalls      atomic.Int64
+		botsBytes      atomic.Int64
+		confirmCalls   atomic.Int64
+		confirmBytes   atomic.Int64
+	)
+
+	srv := New(Options{Desktop: DesktopOps{
+		Proactive: func(_ context.Context, _ string, payload json.RawMessage) (any, error) {
+			proactiveCalls.Add(1)
+			proactiveBytes.Add(int64(len(payload)))
+			return map[string]any{"ok": true}, nil
+		},
+		Captain: func(_ context.Context, _, _ string, payload json.RawMessage) (any, error) {
+			captainCalls.Add(1)
+			captainBytes.Add(int64(len(payload)))
+			return map[string]any{"ok": true}, nil
+		},
+		Bots: func(_ context.Context, _, _ string, payload json.RawMessage) (any, error) {
+			botsCalls.Add(1)
+			botsBytes.Add(int64(len(payload)))
+			return map[string]any{"ok": true}, nil
+		},
+		Confirm: func(_ context.Context, ask ConfirmRequest) (any, error) {
+			confirmCalls.Add(1)
+			confirmBytes.Add(int64(len(ask.Details)))
+			return map[string]any{"ok": true}, nil
+		},
+	}})
+	if err := srv.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Stop()
+
+	post := func(t *testing.T, path string, body []byte) (int, map[string]any) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, srv.URL()+path, bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+srv.Token())
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var out map[string]any
+		if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+			t.Fatalf("decode response for %s (status=%d): %v", path, res.StatusCode, err)
+		}
+		return res.StatusCode, out
+	}
+
+	const largeActionBytes = 180 * 1024
+	const oversized20MiB = 20 * 1024 * 1024
+
+	cases := []struct {
+		name            string
+		path            string
+		calls           *atomic.Int64
+		bytes           *atomic.Int64
+		validBody       []byte
+		largeValidBody  []byte
+		justOverBody    []byte
+		oversized20Body []byte
+		trailingBody    []byte
+		checkNullObject bool
+	}{
+		{
+			name:            "proactive",
+			path:            "/desktop/proactive",
+			calls:           &proactiveCalls,
+			bytes:           &proactiveBytes,
+			validBody:       []byte(`{"action":"verify/probe","payload":{"content":"ok"}}`),
+			largeValidBody:  []byte(`{"action":"verify/probe","payload":{"content":"` + strings.Repeat("A", largeActionBytes) + `"}}`),
+			justOverBody:    []byte(`{"action":"verify/probe","payload":{"content":"` + strings.Repeat("A", maxDesktopActionBodyBytes) + `"}}`),
+			oversized20Body: []byte(`{"action":"verify/probe","payload":{"content":"` + strings.Repeat("A", oversized20MiB) + `"}}`),
+			trailingBody:    []byte(`{"action":"verify/probe","payload":{}} {"extra":true}`),
+			checkNullObject: true,
+		},
+		{
+			name:            "captain",
+			path:            "/desktop/captain",
+			calls:           &captainCalls,
+			bytes:           &captainBytes,
+			validBody:       []byte(`{"action":"verify/probe","sessionId":"sess-1","payload":{"content":"ok"}}`),
+			largeValidBody:  []byte(`{"action":"verify/probe","sessionId":"sess-1","payload":{"content":"` + strings.Repeat("A", largeActionBytes) + `"}}`),
+			justOverBody:    []byte(`{"action":"verify/probe","sessionId":"sess-1","payload":{"content":"` + strings.Repeat("A", maxDesktopActionBodyBytes) + `"}}`),
+			oversized20Body: []byte(`{"action":"verify/probe","sessionId":"sess-1","payload":{"content":"` + strings.Repeat("A", oversized20MiB) + `"}}`),
+			trailingBody:    []byte(`{"action":"verify/probe","sessionId":"sess-1","payload":{}} {"extra":true}`),
+			checkNullObject: true,
+		},
+		{
+			name:            "bots",
+			path:            "/desktop/bots",
+			calls:           &botsCalls,
+			bytes:           &botsBytes,
+			validBody:       []byte(`{"action":"verify/probe","sessionId":"sess-1","payload":{"content":"ok"}}`),
+			largeValidBody:  []byte(`{"action":"verify/probe","sessionId":"sess-1","payload":{"content":"` + strings.Repeat("A", largeActionBytes) + `"}}`),
+			justOverBody:    []byte(`{"action":"verify/probe","sessionId":"sess-1","payload":{"content":"` + strings.Repeat("A", maxDesktopActionBodyBytes) + `"}}`),
+			oversized20Body: []byte(`{"action":"verify/probe","sessionId":"sess-1","payload":{"content":"` + strings.Repeat("A", oversized20MiB) + `"}}`),
+			trailingBody:    []byte(`{"action":"verify/probe","sessionId":"sess-1","payload":{}} {"extra":true}`),
+			checkNullObject: true,
+		},
+		{
+			name:            "confirm",
+			path:            "/desktop/confirm",
+			calls:           &confirmCalls,
+			bytes:           &confirmBytes,
+			validBody:       []byte(`{"tool":"verify_probe","action":"check","effect":"inert","summary":"size-check","details":"ok"}`),
+			justOverBody:    []byte(`{"tool":"verify_probe","action":"check","effect":"inert","summary":"size-check","details":"` + strings.Repeat("A", maxConfirmBodyBytes) + `"}`),
+			oversized20Body: []byte(`{"tool":"verify_probe","action":"check","effect":"inert","summary":"size-check","details":"` + strings.Repeat("A", oversized20MiB) + `"}`),
+			trailingBody:    []byte(`{"tool":"verify_probe","action":"check","effect":"inert","summary":"size-check","details":"ok"} {"extra":true}`),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.calls.Store(0)
+			tc.bytes.Store(0)
+
+			// 1. Small valid payload -> 200 and callback invoked.
+			status, out := post(t, tc.path, tc.validBody)
+			if status != http.StatusOK || out["ok"] != true {
+				t.Fatalf("valid request: status=%d out=%#v, want 200 ok=true", status, out)
+			}
+			if tc.calls.Load() != 1 {
+				t.Fatalf("valid request: calls=%d want 1", tc.calls.Load())
+			}
+
+			// 2. Legitimate ~180 KiB payload on action endpoints -> 200 and not truncated.
+			if tc.largeValidBody != nil {
+				status, out = post(t, tc.path, tc.largeValidBody)
+				if status != http.StatusOK || out["ok"] != true {
+					t.Fatalf("large valid request: status=%d out=%#v, want 200 ok=true", status, out)
+				}
+				if tc.calls.Load() != 2 {
+					t.Fatalf("large valid request: calls=%d want 2", tc.calls.Load())
+				}
+			}
+
+			// Reset counters before testing rejection paths.
+			tc.calls.Store(0)
+			tc.bytes.Store(0)
+
+			// 3. Just over endpoint limit -> 413 with ok=false and 0 callback invocations.
+			status, out = post(t, tc.path, tc.justOverBody)
+			if status != http.StatusRequestEntityTooLarge {
+				t.Fatalf("just-over-limit request: status=%d want %d (out=%#v)", status, http.StatusRequestEntityTooLarge, out)
+			}
+			if out["ok"] != false || out["error"] != "request too large" {
+				t.Fatalf("just-over-limit request: out=%#v want ok=false error=%q", out, "request too large")
+			}
+			if tc.calls.Load() != 0 || tc.bytes.Load() != 0 {
+				t.Fatalf("just-over-limit request invoked callback: calls=%d bytes=%d", tc.calls.Load(), tc.bytes.Load())
+			}
+
+			// 4. 20 MiB inert JSON payload -> 413 with ok=false and 0 callback invocations.
+			status, out = post(t, tc.path, tc.oversized20Body)
+			if status != http.StatusRequestEntityTooLarge {
+				t.Fatalf("20 MiB request: status=%d want %d (out=%#v)", status, http.StatusRequestEntityTooLarge, out)
+			}
+			if out["ok"] != false || out["error"] != "request too large" {
+				t.Fatalf("20 MiB request: out=%#v want ok=false error=%q", out, "request too large")
+			}
+			if tc.calls.Load() != 0 || tc.bytes.Load() != 0 {
+				t.Fatalf("20 MiB request invoked callback: calls=%d bytes=%d", tc.calls.Load(), tc.bytes.Load())
+			}
+
+			// 5. Trailing JSON value -> 400 with ok=false and 0 callback invocations.
+			status, out = post(t, tc.path, tc.trailingBody)
+			if status != http.StatusBadRequest {
+				t.Fatalf("trailing JSON request: status=%d want %d (out=%#v)", status, http.StatusBadRequest, out)
+			}
+			if out["ok"] != false {
+				t.Fatalf("trailing JSON request: out=%#v want ok=false", out)
+			}
+			if tc.calls.Load() != 0 || tc.bytes.Load() != 0 {
+				t.Fatalf("trailing JSON request invoked callback: calls=%d bytes=%d", tc.calls.Load(), tc.bytes.Load())
+			}
+
+			// 6. Null JSON body on action endpoints -> 400 with ok=false and 0 callback invocations.
+			if tc.checkNullObject {
+				status, out = post(t, tc.path, []byte(`null`))
+				if status != http.StatusBadRequest || out["ok"] != false {
+					t.Fatalf("null JSON request: status=%d out=%#v, want 400 ok=false", status, out)
+				}
+				if tc.calls.Load() != 0 || tc.bytes.Load() != 0 {
+					t.Fatalf("null JSON request invoked callback: calls=%d bytes=%d", tc.calls.Load(), tc.bytes.Load())
+				}
+			}
+		})
 	}
 }
