@@ -37,7 +37,7 @@ var carrierScan = []struct {
 	{"../diffsurface", regexp.MustCompile(`\.Status|ScanError|CompareError|GenerationError|RepositoryStatusError|errMsg|BranchStatus|SetDetails`)},
 	{"../theme", regexp.MustCompile(`\.Status = `)},
 	{"../frame", regexp.MustCompile(`NavigationError|closeError|JSONError|\.message = |fail\(`)},
-	{"../projects", regexp.MustCompile(`NavigationError|Description:`)},
+	{"../projects", regexp.MustCompile(`NavigationError|Description:|Error:|Notice:|\.Error\s*=|\.Notice\s*=|MaterialBodies`)},
 	{"../im", regexp.MustCompile(`copyError|\.err = `)},
 	{"../schedule", regexp.MustCompile(`\.status = `)},
 	{"../assistant", regexp.MustCompile(`return err\.Error|ReviewText`)},
@@ -1560,6 +1560,26 @@ func TestCarrierScannerCatchesRawErrors(t *testing.T) {
 	}
 	if hits := scanRawCarrierViolations("../welcome", "model.go", []byte("return Model{Note: err.Error()}\n"), welcomePat); len(hits) != 1 {
 		t.Fatalf("expected ../welcome carrierScan to catch Model{Note: err.Error()}, got %v", hits)
+	}
+	var projectsPat *regexp.Regexp
+	for _, entry := range carrierScan {
+		if entry.dir == "../projects" {
+			projectsPat = entry.carrier
+			break
+		}
+	}
+	if projectsPat == nil {
+		t.Fatal("missing ../projects entry in carrierScan")
+	}
+	legacyBad := []byte(strings.Join([]string{
+		"m := LegacyModel{Error: err.Error()}",
+		"m = LegacyModel{Notice: err.Error()}",
+		"m.Error = err.Error()",
+		"m.Notice = err.Error()",
+		"st.MaterialBodies[key] = err.Error()",
+	}, "\n") + "\n")
+	if hits := scanRawCarrierViolations("../projects", "legacy.go", legacyBad, projectsPat); len(hits) != 5 {
+		t.Fatalf("expected ../projects carrierScan to catch all 5 LegacyView raw error injections, got %d: %v", len(hits), hits)
 	}
 	ok := []byte("ui.Text(c, \"ok\"); log.Print(err.Error())\ncoss.Alert(c, \"ok\", \"\", coss.AlertOptions{}); log.Print(err.Error())\nLabel(err.Error()) // verbatim-diagnostics\n")
 	if hits := scanRawCarrierViolations("../demo", "demo.go", ok, pat); len(hits) != 0 {

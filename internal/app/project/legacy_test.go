@@ -3,6 +3,7 @@ package projectctl
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +12,9 @@ import (
 
 	"whaleisle/internal/desktop/captain"
 	"whaleisle/internal/desktop/pluginrpc"
+	"whaleisle/internal/errcopy"
 	"whaleisle/internal/projectlegacy"
+	"whaleisle/internal/ui/i18n"
 )
 
 // fakeMemoryBackend implements only the two memory endpoints the migration
@@ -20,10 +23,14 @@ type fakeMemoryBackend struct {
 	pluginrpc.DshbotBackend
 	text     string
 	revision string
+	readErr  error
 	replaced []pluginrpc.DshbotMemoryCommand
 }
 
 func (f *fakeMemoryBackend) DshbotMemory(ctx context.Context, botID string) (pluginrpc.DshbotMemoryResult, error) {
+	if f.readErr != nil {
+		return pluginrpc.DshbotMemoryResult{}, f.readErr
+	}
 	return pluginrpc.DshbotMemoryResult{
 		Bot:    pluginrpc.DshbotMemoryTrack{Text: f.text, Revision: f.revision},
 		Limits: pluginrpc.DshbotMemoryLimits{Bot: 8000},
@@ -222,4 +229,75 @@ func TestLegacyAsyncActionsFireOnChange(t *testing.T) {
 		ctl.OnChange = func() { ch <- struct{}{} }
 		waitChange(t, ch, func() { ctl.ImportMemoryAsync("p1", "bot-1") })
 	})
+}
+
+func TestLegacyControllerErrorsAndNoticesAreLocalized(t *testing.T) {
+	oldLocale := i18n.Locale()
+	t.Cleanup(func() { i18n.SetLocale(oldLocale) })
+
+	// 1. Corrupt catalog Load() must surface localized errcopy copy, never raw JSON syntax error.
+	i18n.SetLocale(i18n.LocaleZH)
+	corruptHome := t.TempDir()
+	storages := filepath.Join(corruptHome, "storages")
+	if err := os.MkdirAll(storages, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(storages, "whale_project_local.json"), []byte("{not-json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	corruptCtl := NewLegacyController(func() string { return corruptHome }, nil, nil, nil)
+	corruptCtl.Load()
+	loadErr := corruptCtl.Data().Error
+	if loadErr == "" {
+		t.Fatal("expected localized load error for corrupt catalog")
+	}
+	if strings.Contains(loadErr, "invalid character") {
+		t.Fatalf("corrupt catalog load leaked raw JSON error: %q", loadErr)
+	}
+
+	// 2. Missing material read must surface localized errcopy copy, never raw OS path/error.
+	ctl, _, backend, _ := newTestLegacyController(t)
+	missingBody := ctl.ReadMaterial("p1", "does-not-exist.md")
+	if missingBody == "" {
+		t.Fatal("expected localized error text for missing material")
+	}
+	if strings.Contains(missingBody, "no such file") || strings.Contains(missingBody, "does-not-exist.md") {
+		t.Fatalf("ReadMaterial leaked raw OS error: %q", missingBody)
+	}
+
+	// 3. Memory backend failure must surface errcopy.Sentence(err), not raw transport text.
+	rawErr := errors.New("rpc dial tcp 127.0.0.1:9999: connection refused")
+	backend.readErr = rawErr
+	ctl.ImportMemory("p1", "bot-1")
+	memErr := ctl.Data().Error
+	if memErr != errcopy.Sentence(rawErr) {
+		t.Fatalf("ImportMemory error = %q, want %q", memErr, errcopy.Sentence(rawErr))
+	}
+	if strings.Contains(memErr, "127.0.0.1:9999") || strings.Contains(memErr, "connection refused") {
+		t.Fatalf("ImportMemory leaked raw error: %q", memErr)
+	}
+	backend.readErr = nil
+
+	// 4. Status notices and unavailable errors follow the active i18n locale.
+	i18n.SetLocale(i18n.LocaleEN)
+	ctl.ImportRequest("p1", "missing-req", "bot-1")
+	if got, want := ctl.Data().Error, i18n.T(i18n.KeyProjectLegacyImportUnavailable); got != want {
+		t.Fatalf("EN unavailable error = %q, want %q", got, want)
+	}
+	ctl.ImportRequest("p1", "r1", "bot-1")
+	if got := ctl.Data().Notice; !strings.HasPrefix(got, "Converted to work item #") {
+		t.Fatalf("EN import notice = %q, want prefix %q", got, "Converted to work item #")
+	}
+	ctl.ImportAll("p1", "bot-1")
+	if got := ctl.Data().Notice; !strings.HasPrefix(got, "Imported ") {
+		t.Fatalf("EN import-all notice = %q, want prefix %q", got, "Imported ")
+	}
+	ctl.ImportMemory("p1", "bot-1")
+	if got := ctl.Data().Notice; !strings.HasPrefix(got, "Migrated ") {
+		t.Fatalf("EN memory notice = %q, want prefix %q", got, "Migrated ")
+	}
+	ctl.ImportMemory("p1", "bot-1")
+	if got, want := ctl.Data().Notice, i18n.T(i18n.KeyProjectLegacyMemoryAlreadyMigrated); got != want {
+		t.Fatalf("EN repeat memory notice = %q, want %q", got, want)
+	}
 }

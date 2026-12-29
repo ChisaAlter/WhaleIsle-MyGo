@@ -2,13 +2,17 @@ package projectctl
 
 import (
 	"context"
+	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
 
 	"whaleisle/internal/desktop/captain"
 	"whaleisle/internal/desktop/pluginrpc"
+	"whaleisle/internal/errcopy"
 	"whaleisle/internal/projectlegacy"
+	"whaleisle/internal/ui/i18n"
 )
 
 // LegacyController owns the read-only legacy-project section: snapshot
@@ -88,7 +92,8 @@ func (c *LegacyController) Load() {
 	defer c.mu.Unlock()
 	c.loaded = true
 	if err != nil {
-		c.loadErr = err.Error() // detail-ok: catalog corruption detail is the user-facing explanation
+		log.Printf("[project] legacy catalog load: %v", err)
+		c.loadErr = errcopy.Sentence(err)
 		c.snapshot = projectlegacy.Snapshot{}
 		return
 	}
@@ -174,21 +179,10 @@ func (c *LegacyController) ReadMaterial(projectID, name string) string {
 	}
 	body, err := projectlegacy.ReadMaterial(project.StorageRoot, name)
 	if err != nil {
-		return err.Error() // detail-ok: read failure shown in the material view body
+		log.Printf("[project] legacy material %s/%s: %v", projectID, name, err)
+		return errcopy.Sentence(err)
 	}
 	return body
-}
-
-func itoa(v int) string {
-	if v == 0 {
-		return "0"
-	}
-	digits := []byte{}
-	for v > 0 {
-		digits = append([]byte{byte('0' + v%10)}, digits...)
-		v /= 10
-	}
-	return string(digits)
 }
 
 func (c *LegacyController) botsSafe() []LegacyBotTarget {
@@ -247,20 +241,21 @@ func (c *LegacyController) ImportRequest(projectID, requestID, botID string) {
 	project := c.findProject(projectID)
 	request := c.findRequest(projectID, requestID)
 	if service == nil || project == nil || request == nil {
-		c.finish("", "legacy import unavailable")
+		c.finish("", i18n.T(i18n.KeyProjectLegacyImportUnavailable))
 		return
 	}
 	c.setBusy(true)
 	result, err := projectlegacy.ImportRequest(service, *project, *request, botID, false)
 	if err != nil {
-		c.finish("", err.Error())
+		log.Printf("[project] legacy import request %s/%s: %v", projectID, requestID, err)
+		c.finish("", errcopy.Sentence(err))
 		return
 	}
 	if result.Existing {
-		c.finish("已是工作条目 #"+itoa(result.ItemNumber), "")
+		c.finish(fmt.Sprintf(i18n.T(i18n.KeyProjectLegacyAlreadyWorkItem), result.ItemNumber), "")
 		return
 	}
-	c.finish("已转为工作条目 #"+itoa(result.ItemNumber), "")
+	c.finish(fmt.Sprintf(i18n.T(i18n.KeyProjectLegacyConvertedWorkItem), result.ItemNumber), "")
 }
 
 // ImportAll imports every open request of one project.
@@ -268,7 +263,7 @@ func (c *LegacyController) ImportAll(projectID, botID string) {
 	service := c.Captain()
 	project := c.findProject(projectID)
 	if service == nil || project == nil {
-		c.finish("", "legacy import unavailable")
+		c.finish("", i18n.T(i18n.KeyProjectLegacyImportUnavailable))
 		return
 	}
 	c.mu.Lock()
@@ -289,7 +284,7 @@ func (c *LegacyController) ImportAll(projectID, botID string) {
 			skipped++
 		}
 	}
-	c.finish("已导入 "+itoa(imported)+" 条，跳过 "+itoa(skipped)+" 条", "")
+	c.finish(fmt.Sprintf(i18n.T(i18n.KeyProjectLegacyImportAllSummary), imported, skipped), "")
 }
 
 // ImportMemory migrates the project's memory materials into the bot's notes.
@@ -297,7 +292,7 @@ func (c *LegacyController) ImportMemory(projectID, botID string) {
 	backend := c.MemoryBackend()
 	project := c.findProject(projectID)
 	if backend == nil || project == nil {
-		c.finish("", "legacy memory migration unavailable")
+		c.finish("", i18n.T(i18n.KeyProjectLegacyMemoryMigrationUnavailable))
 		return
 	}
 	sessionID := ""
@@ -311,17 +306,18 @@ func (c *LegacyController) ImportMemory(projectID, botID string) {
 	c.setBusy(true)
 	report, err := projectlegacy.ImportProjectMemory(store, botID, *project, materials, 8000)
 	if err != nil {
-		c.finish("", err.Error())
+		log.Printf("[project] legacy import memory %s: %v", projectID, err)
+		c.finish("", errcopy.Sentence(err))
 		return
 	}
 	c.mu.Lock()
 	c.memoryImported[projectID] = true
 	c.mu.Unlock()
 	if report.AlreadyPresent {
-		c.finish("记忆已迁移过", "")
+		c.finish(i18n.T(i18n.KeyProjectLegacyMemoryAlreadyMigrated), "")
 		return
 	}
-	c.finish("已迁移 "+itoa(report.LinesAdded)+" 行记忆", "")
+	c.finish(fmt.Sprintf(i18n.T(i18n.KeyProjectLegacyMemoryMigratedLines), report.LinesAdded), "")
 }
 
 // backendMemoryStore adapts the active dshbot backend (native or plugin) to

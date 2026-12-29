@@ -3,6 +3,7 @@ package assistantctl
 import (
 	"context"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"whaleisle/internal/desktop/botnotify"
 	"whaleisle/internal/desktop/pluginrpc"
 	"whaleisle/internal/dsh"
+	"whaleisle/internal/errcopy"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/state"
 	assiststore "whaleisle/internal/store/assistant"
@@ -174,11 +176,12 @@ func (s *Service) ObserveBotNotifications(rendered bool) {
 				return
 			}
 			if err != nil {
+				log.Printf("[assistant] bot notification poll: %v", err)
 				run.mu.Lock()
 				run.contactActivity = nil
 				run.mu.Unlock()
 				run.closeAllNotices()
-				s.botNotificationStatus(err.Error())
+				s.botNotificationStatus(errcopy.Sentence(err))
 				return
 			}
 			supportedBase := host.SystemNotificationsSupported()
