@@ -89,7 +89,7 @@ func TestNativeAgentNavigationFixture(t *testing.T) {
 				catalog = []any{}
 			}
 			rpcOK(w, body["rpcId"], map[string]any{"values": map[string]any{"subagentCatalog": catalog}})
-		case strings.HasSuffix(r.URL.Path, "/session/page"):
+		case strings.HasSuffix(r.URL.Path, "/session/events"):
 			pages.Add(1)
 			expected := map[string]any{"kind": "subagent", "parentSessionId": "root", "childSessionId": "child/one", "mode": "continuable"}
 			if !reflect.DeepEqual(req["address"], expected) || req["throughSeq"] != float64(50) || req["beforeSeq"] != float64(30) {

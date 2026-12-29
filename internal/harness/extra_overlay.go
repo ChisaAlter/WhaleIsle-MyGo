@@ -1,6 +1,7 @@
 package harness
 
 import (
+	_ "embed"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -173,6 +174,16 @@ func writeSessionSearchOverlay(o PrepareOptions) (string, error) {
 		"",
 	}, "\n")
 	return writeRawOverlay(o.ProfileDir, "session-search", sessionSearchOverlayFile, contents)
+}
+
+//go:embed native-http.mjs
+var nativeHTTPModule string
+
+func writeOwnerModule(profileDir, overlayDir, contents string) (string, error) {
+	if _, err := writeRawOverlay(profileDir, overlayDir, "native-http.mjs", nativeHTTPModule); err != nil {
+		return "", err
+	}
+	return writeRawOverlay(profileDir, overlayDir, "index.mjs", contents)
 }
 
 func writeRawOverlay(profileDir, overlayDir, filename, contents string) (string, error) {

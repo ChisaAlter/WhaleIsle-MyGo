@@ -40,8 +40,10 @@ function fixtureEvent(type) {
   const registered = {jobId: 'fixture-job', owner: 'runtime-compat-fixture', kind: 'fixture', label: 'fixture', startedAt: 0};
   const data = type === 'job/registered' ? registered
     : type === 'job/settled' ? {...registered, finishedAt: 1, status: 'completed', cause: 'producer', producerReported: true}
-    : type === 'working-directory/change' ? {cwd: 'C:/runtime-compat-fixture'}
-    : type === 'team/mode' ? {mode: 'active'}
+    : type === 'working-directory/change' || type === 'workspace-root/change' ? {cwd: 'C:/runtime-compat-fixture'}
+    : type === 'team/mode' ? {enabled: true}
+    : type === 'team/task' ? {version: 2, teamId: 'fixture-team', task: {id: 'fixture-task', revision: 1, subject: 'Fixture', description: '', status: 'pending', blockedBy: [], writeScopes: []}}
+    : type === 'action-cards/decision' ? {cardId: 'fixture-card', action: 'accept', phase: 'settled'}
     : type === 'subagent/catalog' ? {version: 3, childId: 'fixture-child', childCreatedAt: 1, mode: 'continuable', label: 'Fixture child', name: 'fixture-child'}
     : type === 'assistant/attempt' ? {turn: 1, step: 1, stream: []}
     : {};
@@ -234,6 +236,66 @@ async function inventoryVendor(vendor) {
   return {root, directories, files, links};
 }
 
+const whaleEntry = 'dsh-whale/lib/index.js';
+const whaleWorker = 'dsh-whale/lib/task-worker.js';
+export function patchWhaleAdmission(source) {
+  const before = 'const rejection = ctx.connection.requestRejection(req);';
+  const after = `const admission = ctx.connection.admit(req);
+        const rejection = admission.rejection ?? (admission.peer?.principal?.kind === 'owner' ? undefined : 403);`.replaceAll('\n', source.includes('\r\n') ? '\r\n' : '\n');
+  if (!source.includes(before) && source.split(after).length === 2) return source;
+  if (source.split(before).length !== 2 || source.includes(after)) throw Error('Whale RPC admission contract changed');
+  return source.replace(before, after);
+}
+
+export function patchWhaleTaskWorker(source) {
+  const code = source.replaceAll('\r\n', '\n');
+  const edits = [
+    ["{ id: 'tool-executor-native', name: '@deepseek-ai/dsh-tool-executor-native' }",
+      "{ id: 'tool-registry-native', name: '@deepseek-ai/dsh-tool-registry-native', config: { allow: [...names] } }"],
+    [`const inherited = agentCtx.tools.schemas().map(tool => tool.name);
+        if (inherited.length) agentCtx.tools.restrict({ deny: inherited.filter(name => !names.has(name) && name !== 'run_code') });`,
+      `agentCtx.tools.restrict({ allow: [] });
+        agent.model.select(task.model);`],
+    ['if (exec.agent?.id !== execution.sessionId) return;',
+      "if (exec.agent !== agent || agent.id !== execution.sessionId) return '后台资料任务不允许这个工具。';"],
+    ['return { ...config, ...task.model, maxTokens: taskLimits.maxOutputTokens };',
+      'return { ...config, maxTokens: taskLimits.maxOutputTokens };'],
+  ];
+  const once = text => code.split(text).length === 2;
+  if (!once("const names = new Set(['task_read_input', 'task_search_inputs', 'task_report']);") ||
+      !once('agentCtx.tools.guard(exec => {') || !once('if (!names.has(exec.name))')) {
+    throw Error('Whale task worker tool policy changed');
+  }
+  if (edits.every(([before, after]) => !code.includes(before) && once(after))) return source;
+  if (!edits.every(([before, after]) => once(before) && !code.includes(after))) throw Error('Whale task worker contract changed');
+  const patched = edits.reduce((text, [before, after]) => text.replace(before, after), code);
+  return source.includes('\r\n') ? patched.replaceAll('\n', '\r\n') : patched;
+}
+
+export function patchTaskControlPeer(source) {
+  const handlers = ['gatedRoute(req, res)', 'gatedFallback(req, res)', 'gatedUpgrade(req, socket, head)'];
+  for (const signature of handlers) {
+    if (source.split(`function ${signature}`).length !== 2) throw Error(`Unexpected task-control handler: ${signature}`);
+    source = source.replace(signature, signature.slice(0, -1) + ', ...rest)');
+  }
+  if (source.split('handler(req, res)').length !== 7 || source.split('handler(req, socket, head)').length !== 3) {
+    throw Error('Unexpected task-control route forwarding');
+  }
+  return source.replaceAll('handler(req, res)', 'handler(req, res, ...rest)')
+    .replaceAll('handler(req, socket, head)', 'handler(req, socket, head, ...rest)');
+}
+
+export function patchUsageTimer(source) {
+  if (source.split('"timer",').length !== 2) throw Error('Unexpected usage-panel timer dependency');
+  return source.replace('"timer",', '"std:timer",');
+}
+
+export function patchWhaleCatalog(source) {
+  const previous = 'this.ctx.sessionController.modelCatalog()';
+  if (source.split(previous).length !== 2) throw Error('Unexpected Whale task model catalog');
+  return source.replace(previous, "this.ctx.get('modelController').catalog()");
+}
+
 /** Copy an explicitly selected complete vendor graph into an absent directory. */
 export async function stageSessionRuntime(resources, destination, opts = {}) {
   const source = await fs.realpath(path.resolve(resources));
@@ -269,6 +331,21 @@ export async function stageSessionRuntime(resources, destination, opts = {}) {
   await normalizePackagedCliManifest(path.join(targetVendor, 'deepseek-harness'));
   const safetyPatch = await applySessionRuntimeReadiness(targetVendor, graph.root, metadata.cliVersion);
   const staged = await inspectSessionRuntime(path.join(targetVendor, 'deepseek-harness'));
+  if (staged.cliVersion === '0.4.1-alpha.1') {
+    for (const [relative, patch] of [
+      [whaleEntry, patchWhaleAdmission], [whaleWorker, patchWhaleTaskWorker],
+      ['dsh-whale/lib/task-service.js', patchWhaleCatalog],
+      ['dsh-task-control/lib/wrap.js', patchTaskControlPeer],
+      ['dsh-usage-panel/lib/index.js', patchUsageTimer],
+    ]) {
+      if (!graph.files.includes(path.join(relative.split('/')[0], 'package.json'))) continue;
+      if (!graph.files.includes(path.normalize(relative))) throw Error(`Plugin entry must be a regular staged file: ${relative}`);
+      const entry = await fileInside(targetVendor, relative);
+      const output = patch(await fs.readFile(entry, 'utf8'));
+      await fs.writeFile(entry, output);
+      staged.artifacts[relative] = await sha(entry);
+    }
+  }
   for (const relative of [...Object.values(artifactPaths).map(value => 'deepseek-harness/' + value), 'harness-upstream.json']) {
     if (staged.artifacts[relative] !== metadata.artifacts[relative]) throw new Error(`Staged runtime artifact changed: ${relative}`);
   }

@@ -1314,13 +1314,14 @@ func runComposerFlowQA() error {
 					BindingID: fmt.Sprintf("%p\x00%s", qaClient, snap3.SelectedID), SessionID: snap3.SelectedID, WorkspaceRoot: snap3.SelectedCwd,
 					Tabs: &state.fileTabs,
 					ReadTextPageContext: func(ctx context.Context, rel string, offset int64) (workspacefs.TextPage, error) {
-						return workspacefs.ReadRemoteTextPage(ctx, qaClient, snap3.SelectedID, rel, offset)
+						return workspacefs.ReadRemoteTextPage(ctx, qaClient, snap3.SelectedID, session.HostWorkspacePath(snap3.SelectedCwd, rel), offset)
 					},
 					ReadRemoteContext: func(ctx context.Context, rel string) (string, error) {
-						return workspacefs.ReadRemoteText(ctx, qaClient, rel, workspacefs.DefaultMaxReadBytes)
+						page, err := workspacefs.ReadRemoteTextPage(ctx, qaClient, snap3.SelectedID, session.HostWorkspacePath(snap3.SelectedCwd, rel), 0)
+						return page.Text, err
 					},
 					StatRemoteContext: func(ctx context.Context, rel string) string {
-						return workspacePreviewStat(ctx, qaClient, snap3.SelectedID, rel)
+						return workspacePreviewStat(ctx, qaClient, snap3.SelectedID, snap3.SelectedCwd, rel)
 					},
 				}
 				state.mu.Lock()

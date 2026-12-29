@@ -30,7 +30,8 @@ func TestScopedDirectoryRootUsesSessionRelativeDot(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				if r.URL.Path != "/api/workspaceFiles/list" || env.Payload.Args["path"] != tc.want {
+				location, _ := env.Payload.Args["location"].(map[string]any)
+				if r.URL.Path != "/api/workspaceFiles/list" || len(location) != 1 || location["path"] != tc.want || env.Payload.Args["path"] != nil {
 					t.Errorf("wrong directory request: %s %#v", r.URL.Path, env.Payload.Args)
 				}
 				value, present := env.Payload.Args["workspaceFileScopeId"]

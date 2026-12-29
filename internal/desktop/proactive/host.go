@@ -108,7 +108,7 @@ func (h Host) Run(ctx context.Context, task Task, progress func(string) error) (
 		}
 		max := float64(500)
 		var page api.SessionEventsPage
-		if err := h.Client.Call(ctx, "session/page", map[string]any{"request": api.SessionPageRequest{Address: address, ThroughSeq: &snapshot.Cursor, BeforeSeq: &first.Seq, MaxMessages: &max}}, &page); err != nil {
+		if err := h.Client.Call(ctx, "session/events", map[string]any{"request": api.SessionPageRequest{Address: address, ThroughSeq: &snapshot.Cursor, BeforeSeq: &first.Seq, MaxMessages: &max}}, &page); err != nil {
 			return RunResult{}, err
 		}
 		older := []json.RawMessage{}

@@ -183,7 +183,7 @@ func exerciseProactive(ctx context.Context, client *dsh.Client, model *modelFixt
 		return err
 	}
 	max := float64(500)
-	if err := client.Call(ctx, "session/page", map[string]any{"request": api.SessionPageRequest{Address: address, ThroughSeq: &projection.AsOfSeq, MaxMessages: &max}}, &page); err != nil {
+	if err := client.Call(ctx, "session/events", map[string]any{"request": api.SessionPageRequest{Address: address, ThroughSeq: &projection.AsOfSeq, MaxMessages: &max}}, &page); err != nil {
 		return err
 	}
 	count := map[string]int{}

@@ -10,7 +10,7 @@ test('physical NSIS include preserves closed cyclic graph without expanding alia
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'runtime-nsis-'));
  const realRoot=fs.realpathSync(root);
  try {
-  const stage=path.join(root,'stage'),vendor=path.join(stage,'runtime/vendor');
+  const stage=path.join(realRoot,'stage'),vendor=path.join(stage,'runtime/vendor');
   for(const name of ['one','two']){fs.mkdirSync(path.join(vendor,name,'node_modules'),{recursive:true});fs.writeFileSync(path.join(vendor,name,'index.js'),'// '+name);}
   fs.symlinkSync(path.join(vendor,'two'),path.join(vendor,'one/node_modules/two'),process.platform==='win32'?'junction':'dir');
   fs.symlinkSync(path.join(vendor,'one'),path.join(vendor,'two/node_modules/one'),process.platform==='win32'?'junction':'dir');
@@ -26,7 +26,7 @@ test('physical NSIS include preserves closed cyclic graph without expanding alia
    assert.match(text,/!insertmacro WI_SetPayloadOutPath "\$INSTDIR\\runtime\\vendor\\one"/);
    assert.doesNotMatch(text,/^SetOutPath /m);
   assert.doesNotMatch(text,/File \/r/);
-  const copy=path.join(root,'copy');cloneGraph(vendor,copy);assert.equal(fs.realpathSync(path.join(copy,'one/node_modules/two')),path.join(copy,'two'));
+  const copy=path.join(realRoot,'copy');cloneGraph(vendor,copy);assert.equal(fs.realpathSync(path.join(copy,'one/node_modules/two')),path.join(copy,'two'));
   fs.writeFileSync(path.join(copy,'extra.js'),'// untracked');assert.throws(()=>verifyGraph(copy,manifest,{exclude:['runtime-graph.json']}),/Untracked/);
  } finally {
   assert.equal(path.dirname(path.resolve(root)),path.resolve(os.tmpdir()));

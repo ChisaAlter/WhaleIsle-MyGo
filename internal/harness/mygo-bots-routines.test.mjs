@@ -100,6 +100,7 @@ test('webhook forwards to Go with the plugin status mapping', async () => {
     registerRoutineBridge(ctx, cache);
     assert.equal(registrations.length, 1);
     assert.equal(registrations[0].path, '/dshbot-hook');
+    assert.equal(registrations[0].auth, 'anonymous');
     const handler = registrations[0].handler;
 
     // Correct shape: POST with token → 202 passthrough, routineId forwarded.

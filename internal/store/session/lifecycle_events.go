@@ -410,6 +410,7 @@ func (s *Store) invalidateFollowLocked() {
 	s.promptBusyToken++
 	s.resetModelSelectionLocked()
 	s.permissionProjection = permissionProjectionState{}
+	s.pluginProposals = pluginProposalProjection{}
 	s.setPermissionsErrLocked(nil)
 	s.historyBranchBusy = false
 	if s.followCancel != nil {

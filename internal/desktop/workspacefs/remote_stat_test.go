@@ -30,7 +30,8 @@ func TestStatRemoteScopedUsesCapturedScope(t *testing.T) {
 					t.Errorf("wrong Remote request: %s %s %+v", r.Method, r.URL.Path, env)
 				}
 				args := env.Payload.Args
-				if len(args) != 2 || args["workspaceFileScopeId"] != scope || args["path"] != "same.txt" {
+				location, _ := args["location"].(map[string]any)
+				if len(args) != 2 || args["workspaceFileScopeId"] != scope || len(location) != 1 || location["path"] != "same.txt" {
 					t.Errorf("missing or wrong captured scope/path: %#v", args)
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"type": "server-response", "rpcId": env.RPCID, "result": map[string]any{"ok": true, "value": map[string]any{"absolutePath": "owned/same.txt", "version": scope, "bytes": 12}}})
@@ -81,7 +82,8 @@ func TestStatRemotePreservesLegacyUnscopedContract(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&env); err != nil {
 			t.Error(err)
 		}
-		if len(env.Payload.Args) != 1 || env.Payload.Args["path"] != "legacy.txt" {
+		location, _ := env.Payload.Args["location"].(map[string]any)
+		if len(env.Payload.Args) != 1 || len(location) != 1 || location["path"] != "legacy.txt" {
 			t.Errorf("legacy contract changed: %#v", env.Payload.Args)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"type": "server-response", "rpcId": env.RPCID, "result": map[string]any{"ok": true, "value": map[string]any{"version": "legacy"}}})

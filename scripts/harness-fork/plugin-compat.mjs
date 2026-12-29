@@ -25,6 +25,10 @@ import path from 'node:path';
 
 export const CARRIED_COMPATIBILITY = [
   {
+    plugin: 'dsh-acp-agents',
+    requirements: ['@deepseek-ai/dsh-tools'],
+  },
+  {
     plugin: 'dsh-whale',
     requirements: [
       '@deepseek-ai/dsh-agent',

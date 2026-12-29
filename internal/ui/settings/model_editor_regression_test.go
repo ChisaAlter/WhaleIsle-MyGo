@@ -77,7 +77,7 @@ func TestModelsCatalogFailureIsInThePage(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		result := map[string]any{"ok": true, "value": map[string]any{"writable": true, "namespaces": []map[string]any{{"ns": "llm-deepseek", "revision": 1, "schema": schema, "value": map[string]any{}}}}}
 		switch req["method"] {
-		case "session/modelCatalog":
+		case "models/catalog":
 			catalogReads.Add(1)
 			result = map[string]any{"ok": false, "error": map[string]any{"message": "DeepSeek: Invalid URL"}}
 		case "llm/listConfigurableProviders", "llm/listProviders":

@@ -11,24 +11,29 @@ export function registerKnownToolCallback(callback,source){
   if(typeof callback==='function'&&source)callbacks.set(callback,source);
 }
 
-export function installRuntimeProvenance(proto){
-  const register=proto.register,dispatch=proto.dispatchScheduledExecution,body=proto.dispatchToolBody;
-  proto.register=function(definition){
+export function installRuntimeProvenance(proto,pipeline=proto){
+  const method=pipeline===proto?'dispatchScheduledExecution':'dispatch';
+  const register=proto.register,dispatch=pipeline[method],body=pipeline.dispatchToolBody;
+  const lookup=pipeline===proto?(runtime,exec)=>runtime.get(exec.name,exec.agent):(runtime,exec)=>runtime.resolveExecution(exec);
+  if(typeof register!=='function'||typeof dispatch!=='function'||typeof body!=='function'||
+      (pipeline!==proto&&typeof pipeline.resolveExecution!=='function'))throw Error('Unsupported Harness tool dispatch pipeline');
+  proto.register=function(definition,...options){
     const callback=this.ctx?.fiber?.runtime?.callback;
-    const undo=register.call(this,definition);
+    const undo=register.call(this,definition,...options);
     origins.set(definition,{callback,source:callbacks.get(callback)??'plugin:unclassified'});
     return undo;
   };
-  proto.dispatchScheduledExecution=async function(exec){
+  pipeline[method]=async function(exec){
     if(!gate?.binding(exec.agent))return dispatch.call(this,exec);
-    const definition=this.get(exec.name,exec.agent);
+    const definition=lookup(this,exec);
     const identity={definition,name:exec.name,args:JSON.stringify(exec.arguments)};
     try{
+      if(!definition||(pipeline!==proto&&definition!==exec.definition))throw Error('Tool definition changed before task approval');
       return await gate.execute(exec,async()=>{
-        if(this.get(exec.name,exec.agent)!==definition)throw Error('Tool definition changed during task approval');
+        if(lookup(this,exec)!==definition)throw Error('Tool definition changed during task approval');
         authorized.set(exec,identity);
         try{return await dispatch.call(this,exec);}finally{authorized.delete(exec);}
-      });
+      }, origins.get(definition)?.source??'plugin:unclassified');
     }catch(error){
       // A denied ACP proxy must also reject the waiting external permission;
       // otherwise the Host would finish its tool while ACP stayed blocked.
@@ -37,9 +42,9 @@ export function installRuntimeProvenance(proto){
       return {kind:'post-result',result:{content:[{type:'text',text:message}],isError:true,error:{message}}};
     }
   };
-  proto.dispatchToolBody=function(exec){
+  pipeline.dispatchToolBody=function(exec){
     const identity=authorized.get(exec);
-    if(identity&&(identity.definition!==this.get(exec.name,exec.agent)||identity.name!==exec.name||identity.args!==JSON.stringify(exec.arguments)))throw Error('Tool identity or arguments changed after task approval');
+    if(identity&&(identity.definition!==lookup(this,exec)||identity.name!==exec.name||identity.args!==JSON.stringify(exec.arguments)))throw Error('Tool identity or arguments changed after task approval');
     return body.call(this,exec);
   };
 }
@@ -70,10 +75,12 @@ if(root){
     registerKnownToolCallback(knownMods[i].apply,targets[i][1]);
   }
   if(acpMod)registerKnownToolCallback(acpMod.apply,'desktop:acp');
-  installRuntimeProvenance(toolRuntimeMod.ToolRuntime.prototype);
+  const tools=toolRuntimeMod.ToolRuntime.prototype;
+  const pipeline=typeof tools.dispatchScheduledExecution==='function'?tools:
+    (await load(path.join(root,'packages/core/tools/lib/pipeline.js'))).ToolExecutionPipeline.prototype;
+  installRuntimeProvenance(tools,pipeline);
 }
 
-export function toolSource(tools,exec){return origins.get(tools.get(exec.name,exec.agent))?.source??'plugin:unclassified';}
 export function installDispatchGate(value){gate=value;return()=>{if(gate===value)gate=undefined;};}
 const api=Object.freeze({
   binding:agent=>gate?.binding(agent),

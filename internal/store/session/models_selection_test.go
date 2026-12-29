@@ -181,7 +181,7 @@ func TestModelProjectionUnknownMissingAndRetainedSelection(t *testing.T) {
 func TestModelRefreshDoesNotOverwriteSessionSelection(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, _ := modelTestRequest(r)
-		if r.URL.Path != "/api/session/modelCatalog" {
+		if r.URL.Path != "/api/models/catalog" {
 			t.Errorf("unexpected method %s", r.URL.Path)
 		}
 		modelTestReply(w, id, modelTestCatalog())

@@ -117,6 +117,7 @@ func (s *mainState) readWorkspaceDocument(ctx context.Context, source browserpre
 		return result
 	}
 	sid, root, path := source.SessionID, source.Workspace, source.Path
+	fullPath := session.HostWorkspacePath(root, path)
 	var reader mediapreview.Caller
 	var sourceValid func() bool
 	var sourceErr error
@@ -179,7 +180,7 @@ func (s *mainState) readWorkspaceDocument(ctx context.Context, source browserpre
 		s.setOfficePreviewMessage(sessions, sid, path, i18n.T(i18n.KeyCmdOfficePreparing))
 		// The Host supplies complete multipart PDF bytes. Its conversion path and
 		// the new PDF capability remain private to this live occurrence.
-		office, result.Err = sessions.RenderOfficePDFBytesForSession(ctx, sid, path)
+		office, result.Err = sessions.RenderOfficePDFBytesForSession(ctx, sid, fullPath)
 		if result.Err == nil && valid() {
 			result.PDF, result.Err = pdfpreview.OpenBytes(officePreviewName(path), office.Data, valid)
 		} else if result.Err == nil {
@@ -190,7 +191,7 @@ func (s *mainState) readWorkspaceDocument(ctx context.Context, source browserpre
 		if sourceErr == nil {
 			readCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 			var data []byte
-			data, result.Err = mediapreview.ReadSnapshot(readCtx, reader, sid, path, pdfpreview.MaxBytes, valid)
+			data, result.Err = mediapreview.ReadSnapshot(readCtx, reader, sid, fullPath, pdfpreview.MaxBytes, valid)
 			cancel()
 			if result.Err == nil {
 				result.PDF, result.Err = pdfpreview.OpenBytes(path, data, valid)
@@ -201,7 +202,7 @@ func (s *mainState) readWorkspaceDocument(ctx context.Context, source browserpre
 	case browserpreviewui.DocumentImage:
 		if sourceErr == nil {
 			readCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-			data, err := mediapreview.ReadSnapshot(readCtx, reader, sid, path, int(imagepreview.MaxBytes), valid)
+			data, err := mediapreview.ReadSnapshot(readCtx, reader, sid, fullPath, int(imagepreview.MaxBytes), valid)
 			cancel()
 			result.Err = err
 			if err == nil {
@@ -214,7 +215,7 @@ func (s *mainState) readWorkspaceDocument(ctx context.Context, source browserpre
 		sessions.SetLastAction(i18n.T(i18n.KeyCmdHTMLPreparing))
 		if sourceErr == nil {
 			readCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-			result.HTML, result.Err = htmldocument.OpenRemote(readCtx, reader, sid, path, valid)
+			result.HTML, result.Err = htmldocument.OpenRemote(readCtx, reader, sid, fullPath, valid)
 			cancel()
 		} else {
 			result.HTML, result.Err = htmldocument.OpenWorkspace(root, path, valid)

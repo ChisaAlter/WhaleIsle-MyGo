@@ -136,7 +136,7 @@ func (s *mainState) refreshFileOpenWith(win *mygo.Window, o fileOpenWithOwner, f
 		o.root,
 		o.path,
 		func() bool { return s.fileOpenWithCurrent(o) && target.NavigationCurrent() },
-		func(apps api.WorkspacePathApplicationsResult, err error) {
+		func(apps api.ApplicationsResult, err error) {
 			publish := func() {
 				if !s.fileOpenWithCurrent(o) || !target.NavigationCurrent() {
 					return
@@ -209,7 +209,7 @@ func (s *mainState) workspaceImageReader(sessions *session.Store, client *dsh.Cl
 		if limit <= 0 || limit > int64(^uint(0)>>1) {
 			return nil, fmt.Errorf("invalid image byte limit")
 		}
-		return mediapreview.ReadSnapshot(ctx, reader, sid, path, int(limit), current)
+		return mediapreview.ReadSnapshot(ctx, reader, sid, session.HostWorkspacePath(root, path), int(limit), current)
 	}
 }
 

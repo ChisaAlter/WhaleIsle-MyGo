@@ -250,7 +250,7 @@ func (s *Store) readSubmissionHistory(sessionID string, w *submissionWatch, snap
 		}
 		var page api.SessionEventsPage
 		req := api.SessionPageRequest{Address: sessionAddressJSON(sessionID), ThroughSeq: snap.Cursor, BeforeSeq: &before}
-		if err := w.client.Call(w.ctx, "session/page", map[string]any{"request": req}, &page); err != nil {
+		if err := w.client.Call(w.ctx, "session/events", map[string]any{"request": req}, &page); err != nil {
 			return err
 		}
 		for _, rec := range page.Records {

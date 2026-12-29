@@ -33,9 +33,8 @@ func plainRecommendationText(s string) string {
 
 // Only the live primary transcript can request catalog metadata; generic
 // tool views, assistant prose, inspection and child history do not get a callback.
-func pluginRecommendationView(c *ui.Context, m Model, msg session.Message) {
-	card, ok := session.OfficialPluginProposal(msg.Tool)
-	if !ok || m.HistoryStore == nil || m.GroupRoom || !m.Snapshot.HistoryReady || !m.Snapshot.ClientReady {
+func pluginRecommendationView(c *ui.Context, m Model, msg session.Message, card session.PluginProposal) {
+	if m.HistoryStore == nil || m.GroupRoom || !m.Snapshot.HistoryReady || !m.Snapshot.ClientReady {
 		return
 	}
 	view := m.Snapshot

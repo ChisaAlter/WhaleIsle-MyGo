@@ -28,6 +28,15 @@ func (s *Store) AgentMediaPreviewSource(token uint64, address AgentSessionAddres
 	}
 	return &captured, valid, nil
 }
+func (s *Store) agentWorkspacePathLocked(address AgentSessionAddress, path string) string {
+	for _, item := range s.items {
+		if item.SessionID == address.ChildSessionID {
+			return HostWorkspacePath(item.Cwd, path)
+		}
+	}
+	return path
+}
+
 func (s *Store) SetAgentResourceStatus(token uint64, address AgentSessionAddress, path string, busy bool, err error) {
 	s.mu.Lock()
 	if s.agentResourceCurrentLocked(token, address) {
@@ -66,11 +75,12 @@ func (s *Store) ReadAgentWorkbook(ctx context.Context, token uint64, address Age
 		s.mu.Unlock()
 		return
 	}
+	full := s.agentWorkspacePathLocked(address, path)
 	s.mu.Unlock()
 	s.SetAgentResourceStatus(token, address, path, true, nil)
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	data, err := mediapreview.ReadSnapshot(ctx, reader, address.ChildSessionID, path, 16<<20, valid)
+	data, err := mediapreview.ReadSnapshot(ctx, reader, address.ChildSessionID, full, 16<<20, valid)
 	var page *workspacefs.XLSXPage
 	if err == nil {
 		page, err = workspacefs.ReadNamedWorkbookBytesPage(ctx, path, data, request)

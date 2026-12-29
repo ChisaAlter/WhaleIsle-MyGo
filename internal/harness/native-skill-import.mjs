@@ -5,6 +5,7 @@ import { join, dirname } from 'node:path';
 import { parseSkillMarkdown, renderSkillInvocationMarkdown } from '__MYGO_SKILL_FRONTMATTER__';
 import { resolveDshHome } from '__MYGO_HOME_PATHS__';
 import { FileSystemSkillProvider } from '__MYGO_SKILL_PROVIDER__';
+import { ownerRejection } from './native-http.mjs';
 
 export const name = 'mygo-skill-import';
 export const inject = ['webServer', 'connection', 'skills'];
@@ -107,8 +108,8 @@ async function publish(ctx, home, input) {
 export function apply(ctx) {
   ctx.effect(()=>ctx.webServer.register({
     kind:'prefix',path:'/api/mygoSkills',
-    async handler(req,res){
-      const rejection=ctx.connection.requestRejection(req);
+    async handler(req,res,peer){
+      const rejection=ownerRejection(ctx.connection,req,peer);
       if(rejection!==undefined){res.writeHead(rejection);res.end('rejected');return;}
       const method=new URL(req.url??'/','http://dsh.internal').pathname.slice('/api/'.length);
       if(req.method!=='POST'||!['mygoSkills/capabilities','mygoSkills/import','mygoSkills/status'].includes(method)){res.writeHead(404);res.end();return;}

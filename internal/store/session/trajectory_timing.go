@@ -104,7 +104,7 @@ func isToolTimingEventType(typ string) bool {
 }
 
 // These boundaries are not chat messages. Retain them separately so follow and
-// session/page can hydrate timing without changing chat/paging/edit identities.
+// session/events can hydrate timing without changing chat/paging/edit identities.
 func (s *Store) captureTrajectoryBoundaryLocked(raw json.RawMessage) bool {
 	return s.captureTrajectoryBoundaryWithSeqLocked(raw, 0)
 }

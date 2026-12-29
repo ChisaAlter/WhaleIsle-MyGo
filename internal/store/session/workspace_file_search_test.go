@@ -32,8 +32,9 @@ func TestWorkspaceFileSearchReceiptFencesHostAndPersistsOnlyItsWorkspace(t *test
 				RPCID   string `json:"rpcId"`
 				Payload struct {
 					Args struct {
-						Scope   string          `json:"workspaceFileScopeId"`
-						Request json.RawMessage `json:"request"`
+						Scope    string                `json:"workspaceFileScopeId"`
+						Location struct{ Path string } `json:"location"`
+						Request  json.RawMessage       `json:"request"`
 					}
 				}
 			}
@@ -41,7 +42,7 @@ func TestWorkspaceFileSearchReceiptFencesHostAndPersistsOnlyItsWorkspace(t *test
 				return nil, err
 			}
 			requests++
-			if req.Payload.Args.Scope != "alpha" || !strings.Contains(string(req.Payload.Args.Request), `"respectGitignore":true`) {
+			if req.Payload.Args.Scope != "alpha" || req.Payload.Args.Location.Path != "/one" || !strings.Contains(string(req.Payload.Args.Request), `"respectGitignore":true`) {
 				t.Errorf("wrong scope/search input: %+v", req.Payload.Args)
 			}
 			answer := `{"type":"server-response","rpcId":` + string(mustSearchFixtureJSON(req.RPCID)) + `,"result":{"ok":true,"value":{"matches":[{"path":"note.txt","type":"file"}],"truncated":false,"incomplete":false}}}`

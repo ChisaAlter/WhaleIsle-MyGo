@@ -20,8 +20,8 @@ type permissionRiskOperation struct {
 	catalogRevision uint64
 }
 
-func permissionNeedsConfirmation(value string) bool {
-	return value == PermissionFullAccess || value == PermissionAutoReview
+func (opt PermissionOption) needsConfirmation() bool {
+	return opt.RequiresConfirmation || opt.Value == PermissionFullAccess || opt.Value == PermissionAutoReview
 }
 func (s *Store) resetPermissionRiskLocked() {
 	s.invalidateViewLocked()

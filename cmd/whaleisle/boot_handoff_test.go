@@ -202,9 +202,9 @@ func (h *bootHandoffFakeHost) serveHTTP(t *testing.T) *httptest.Server {
 					},
 				}},
 			}
-		case "session/initializeDefaultModel":
+		case "models/initializeDefaultModel":
 			value = map[string]any{}
-		case "session/modelCatalog":
+		case "models/catalog":
 			select {
 			case h.modelCatalogStarted <- struct{}{}:
 			default:
@@ -680,7 +680,7 @@ func TestColdHandoffWaitsForModelCatalogBeforeReveal(t *testing.T) {
 	select {
 	case <-host.modelCatalogStarted:
 	case <-time.After(2 * time.Second):
-		t.Fatal("session/modelCatalog did not start during cold handoff")
+		t.Fatal("models/catalog did not start during cold handoff")
 	}
 	waitBootCondition(t, "resumed history ready", func() bool {
 		snap := sessions.Snapshot()
@@ -691,7 +691,7 @@ func TestColdHandoffWaitsForModelCatalogBeforeReveal(t *testing.T) {
 		t.Fatalf("handoff fired while model catalog was still in flight: coldLoading=%v painted=%v", s.coldLoading, workbenchPainted)
 	}
 	if sessions.ModelCatalogSettled() {
-		t.Fatal("ModelCatalogSettled() reported true while session/modelCatalog was blocked")
+		t.Fatal("ModelCatalogSettled() reported true while models/catalog was blocked")
 	}
 
 	releaseCatalog()
@@ -874,9 +874,9 @@ func (h *criticalPathFakeHost) serveHTTP(t *testing.T) *httptest.Server {
 			value = []map[string]any{}
 		case "credentials/describeRecords":
 			value = []map[string]any{}
-		case "session/initializeDefaultModel":
+		case "models/initializeDefaultModel":
 			value = map[string]any{}
-		case "session/modelCatalog":
+		case "models/catalog":
 			value = map[string]any{
 				"default": map[string]any{"provider": "deepseek-official", "model": "deepseek-vl"},
 				"groups": []map[string]any{{
@@ -987,8 +987,8 @@ func TestStartupCriticalPathBlocksPreWorkbenchRPCsAndDedupsTierB(t *testing.T) {
 		"settings/describe",
 		"authorization/list",
 		"llm/listConfigurableProviders",
-		"session/initializeDefaultModel",
-		"session/modelCatalog",
+		"models/initializeDefaultModel",
+		"models/catalog",
 		"skillInventory/list",
 		"permissionPresets/catalog",
 	} {
@@ -1008,8 +1008,8 @@ func TestStartupCriticalPathBlocksPreWorkbenchRPCsAndDedupsTierB(t *testing.T) {
 			host.count("settings/describe") >= 1 &&
 			host.count("authorization/list") >= 1 &&
 			host.count("llm/listConfigurableProviders") >= 1 &&
-			host.count("session/initializeDefaultModel") >= 1 &&
-			host.count("session/modelCatalog") >= 1 &&
+			host.count("models/initializeDefaultModel") >= 1 &&
+			host.count("models/catalog") >= 1 &&
 			host.count("skillInventory/list") >= 1 &&
 			host.count("permissionPresets/catalog") >= 1 &&
 			len(s.settings.VisionSnapshot().Routes) == 1 &&
@@ -1018,8 +1018,8 @@ func TestStartupCriticalPathBlocksPreWorkbenchRPCsAndDedupsTierB(t *testing.T) {
 
 	// Let any trailing Tier B stagger tick settle before asserting dedupe counts.
 	time.Sleep(80 * time.Millisecond)
-	if got := host.count("session/modelCatalog"); got != 1 {
-		t.Fatalf("session/modelCatalog called %d times during startup, want 1", got)
+	if got := host.count("models/catalog"); got != 1 {
+		t.Fatalf("models/catalog called %d times during startup, want 1", got)
 	}
 	if got := host.count("skillInventory/list"); got != 1 {
 		t.Fatalf("skillInventory/list called %d times during startup, want 1", got)

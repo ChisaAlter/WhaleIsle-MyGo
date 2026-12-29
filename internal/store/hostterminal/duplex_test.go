@@ -50,6 +50,29 @@ func TestControlWaitsForProviderAckOnPhysicalStream(t *testing.T) {
 	}
 }
 
+func TestOnlyUserWritesClaimTerminalControl(t *testing.T) {
+	s, r := prepare(t)
+	defer s.bind(nil, nil, false, nil)
+	a := attach(t, s, r, 0)
+	if _, err := a.Write([]byte("\x1b[0n")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.WriteUserInput([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var writes []map[string]any
+	for _, call := range r.calls {
+		if call.method == "input/write" {
+			writes = append(writes, call.args)
+		}
+	}
+	if len(writes) != 2 || writes[0]["typed"] != nil || writes[1]["typed"] != true || writes[1]["sequence"] != float64(2) {
+		t.Fatalf("unexpected typed writes: %v", writes)
+	}
+}
+
 func TestControlRefusalKeepsOutputWithoutReplayingInput(t *testing.T) {
 	for _, reason := range []string{"read-only", "not-running"} {
 		t.Run(reason, func(t *testing.T) {

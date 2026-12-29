@@ -208,6 +208,10 @@ func TestSidebarCatalogExistingControlRouteSnapshotAndCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait(func(v ViewState) bool { status, ok := v.SidebarSubagentActivity["p"]; return ok && !status.Known })
+	if err := wsjson.Write(ctx, stream.conn, dsh.ServerFrame{Type: dsh.FrameItem, StreamID: stream.id, Value: json.RawMessage(`{"type":"projection","sessionId":"p","seq":5,"changes":[{"key":"permissions","val":{"currentValue":"workspace-write"}},{"key":"subagentCatalog","val":[]}]}`)}); err != nil {
+		t.Fatal(err)
+	}
+	wait(func(v ViewState) bool { return v.SidebarSubagentActivity["p"].Known })
 	cancel()
 	wait(func(v ViewState) bool { return v.SidebarSubagentActivity == nil })
 	if opens.Load() != 1 || unexpected.Load() != 0 {

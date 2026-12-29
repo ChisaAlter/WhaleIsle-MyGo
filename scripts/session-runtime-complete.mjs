@@ -49,7 +49,7 @@ export async function stageCompleteRuntime(resources, destination, desktopSource
 export async function stageInstalledRuntime(resources, destination, legacyVendor) {
   for (const input of [resources, legacyVendor]) fs.realpathSync(input);
   const sourceHost = read(path.join(resources, 'vendor/deepseek-harness/package.json'));
-  if (!sourceHost.version.startsWith('0.2.2-rc.')) throw Error('Expected installed 0.2.2-rc resources');
+  if (!sourceHost.version.startsWith('0.2.2-rc.') && sourceHost.version !== '0.4.1-alpha.1') throw Error('Expected supported installed desktop resources');
   const host = await stageSessionRuntime(resources, destination);
   const dshbot = await carryDshbot(legacyVendor, destination);
   return {runtimeRoot: path.resolve(destination), host: host.cliVersion, dshbot};

@@ -25,6 +25,40 @@ func parseTestData(t *testing.T, pkg string) *parsedFile {
 	return mustParse(t, string(src))
 }
 
+func TestParseStrictObjectAndJson(t *testing.T) {
+	src := `import { z } from 'zod'
+const _req$schema = z.strictObject({ id: z.string(), payload: z.json().optional() })
+const _res$schema = z.strictObject({ ok: z.boolean() })
+export const TYPERT_REMOTE = createTypertRemoteInfo({
+  package: '@test/strict-pkg',
+  methods: {
+    'demo/run': {
+      parameters: [{ name: 'request', wire: 'request', source: 'json', codec: { schema: _req$schema, typeSymbol: '@test/strict-pkg#DemoRunRequest' } }],
+      result: { mode: 'strict', codec: { schema: _res$schema, typeSymbol: '@test/strict-pkg#DemoRunResult' } },
+    },
+  },
+}, z)
+`
+	pf := mustParse(t, src)
+	if len(pf.file.Descriptors) != 1 {
+		t.Fatalf("descriptors = %d, want 1", len(pf.file.Descriptors))
+	}
+	req := pf.schemas["_req$schema"]
+	if req == nil || req.Kind != "object" || len(req.Fields) != 2 {
+		t.Fatalf("req schema = %+v, want object with 2 fields", req)
+	}
+	if req.Fields[0].Name != "id" || req.Fields[0].Schema.Kind != "string" {
+		t.Fatalf("field 0 = %+v", req.Fields[0])
+	}
+	if req.Fields[1].Name != "payload" || req.Fields[1].Schema.Kind != "unsupported" || !req.Fields[1].Schema.Optional {
+		t.Fatalf("field 1 = %+v", req.Fields[1])
+	}
+	res := pf.schemas["_res$schema"]
+	if res == nil || res.Kind != "object" || len(res.Fields) != 1 || res.Fields[0].Schema.Kind != "boolean" {
+		t.Fatalf("res schema = %+v", res)
+	}
+}
+
 func TestTokenizeSkipsCommentsStringsAndRegex(t *testing.T) {
 	src := "// comment\n/* block */ const a = 'x' + \"/y\" + `tpl ${z}`;\nvar re = /ab[c]x/gi;"
 	toks, err := tokenize(src)

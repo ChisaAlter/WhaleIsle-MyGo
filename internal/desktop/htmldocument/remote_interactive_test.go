@@ -22,7 +22,11 @@ func (h *htmlHostFixture) Call(ctx context.Context, method string, args any, out
 	if a["workspaceFileScopeId"] != "owner" {
 		return fmt.Errorf("wrong source authority")
 	}
-	path := a["path"].(string)
+	location, _ := a["location"].(map[string]string)
+	if len(location) != 1 || a["path"] != nil {
+		return fmt.Errorf("missing workspace location")
+	}
+	path := location["path"]
 	h.paths = append(h.paths, path)
 	value, ok := h.files[path]
 	if !ok {
@@ -65,5 +69,28 @@ func TestHostHTMLInteractiveSnapshotSurvivesReadContext(t *testing.T) {
 	live = false
 	if _, _, err = doc.InteractiveSnapshot(context.Background()); err == nil {
 		t.Fatal("revoked Host source still usable")
+	}
+}
+
+func TestRemoteDocumentKeepsAbsoluteHostRootOutsideResourceGraph(t *testing.T) {
+	for _, root := range []string{"C:/owned/", "/owned/"} {
+		host := &htmlHostFixture{files: map[string]string{
+			root + "page.html": `<script src="page.js"></script><script src="../escape.js"></script>`,
+			root + "page.js":   "window.originalScript=true",
+		}}
+		doc, err := OpenRemote(context.Background(), host, "owner", root+"page.html", func() bool { return true })
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(doc.Close)
+		prepared, _, err := doc.InteractiveSnapshot(context.Background())
+		if err != nil || !strings.Contains(prepared, base64.StdEncoding.EncodeToString([]byte(host.files[root+"page.js"]))) {
+			t.Fatalf("failed to load sibling script %q: %s, %v", root, prepared, err)
+		}
+		for _, path := range host.paths {
+			if path != root+"page.html" && path != root+"page.js" {
+				t.Fatalf("unexpected dependency read: %q", path)
+			}
+		}
 	}
 }

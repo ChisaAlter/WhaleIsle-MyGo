@@ -19,6 +19,11 @@ func TestRenderOfficePDF(t *testing.T) {
 			rpcOK(w, body["rpcId"], map[string]any{})
 			return
 		}
+		args := body["payload"].(map[string]any)["args"].(map[string]any)
+		location, _ := args["location"].(map[string]any)
+		if args["workspaceFileScopeId"] != "sess-1" || location["path"] != `C:\tmp\doc.docx` {
+			t.Errorf("wrong Office location: %v", args)
+		}
 		rpcOK(w, body["rpcId"], map[string]any{
 			"missingFonts": []string{},
 			"generation":   "g1",
@@ -34,6 +39,7 @@ func TestRenderOfficePDF(t *testing.T) {
 	st := New()
 	st.Attach(&dsh.Client{Endpoint: dsh.Endpoint{Origin: srv.URL}}, nil)
 	st.Select("sess-1")
+	st.SetWorkspaceCwd(`C:\tmp`)
 	abs, err := st.RenderOfficePDF(context.Background(), "doc.docx")
 	if err != nil {
 		t.Fatal(err)

@@ -153,6 +153,50 @@ func TestPrepareACPRequiresCompleteT3Package(t *testing.T) {
 	}
 }
 
+func TestPrepareAgentRuntimeWithWebBundleRows(t *testing.T) {
+	vendor, profile := t.TempDir(), t.TempDir()
+	write := func(name, content string) {
+		file := filepath.Join(vendor, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"dsh-task-control", "dsh-platform-session", "dsh-usage-panel", "dsh-im", "dsh-acp", "dsh-engineering-policy"} {
+		write(name+"/package.json", `{"name":"`+name+`"}`)
+	}
+	for _, file := range []string{"index.js", "presets.js", "agent-runtime.js", "acp-session.js", "acp-turn.js", "acp-session-handlers.js", "agent-auth.js", "llm-adapter.js", "mcp-server.js", "vendor/agent-runtime.cjs"} {
+		write("dsh-acp/lib/"+file, "// fixture")
+	}
+	write("dsh-acp/client/client.js", "// fixture")
+	write("deepseek-harness/packages/bundle/web-app/cordis.patch.yml", "- insert:\n    - id: dsh-engineering-policy\n    - id: workspace-dependencies\n    - id: skill-office\n")
+	opts := PrepareOptions{VendorDir: vendor, ProfileDir: profile, RemoteSet: true}
+	if _, err := Prepare(opts); err == nil || !strings.Contains(err.Error(), "mcp-bridge.cjs") {
+		t.Fatalf("incomplete agent runtime: %v", err)
+	}
+	write("dsh-acp/lib/vendor/mcp-bridge.cjs", "// fixture")
+	patches, err := Prepare(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Join(patches, "\n")
+	if !strings.Contains(body, "desktop-acp.patch.yml") || strings.Contains(body, "desktop-engineering-policy.patch.yml") {
+		t.Fatalf("unexpected patches: %v", patches)
+	}
+	for _, name := range []string{"dsh-engineering-policy", "dsh-acp-agents"} {
+		if _, err := os.Stat(filepath.Join(profile, "node_modules", name, "package.json")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"workspace-dependencies", "skill-office"} {
+		if !baseBundleDeclaredIDs(opts)[id] {
+			t.Fatalf("Office overlay would duplicate %s", id)
+		}
+	}
+}
+
 // The DeepSeek application API row arrives through --patch, gated on the flag
 // launch.go sets, and the profile junction resolves the package it names.
 func TestPrepareMountsDeepSeekToolsBehindItsFlag(t *testing.T) {

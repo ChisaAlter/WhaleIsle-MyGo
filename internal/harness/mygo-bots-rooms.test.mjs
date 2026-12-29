@@ -253,6 +253,44 @@ test('waitForMemberTurnEnd resolves on a newer turn/end and times out otherwise'
   }
 });
 
+test('native room members use the Host root symbol and retain scoped denials on resume', async () => {
+  class HostContext {
+    static root = Symbol('root');
+    get root() { throw Error('cannot get property "root" without inject'); }
+  }
+  const listeners = new Map();
+  const denied = ['ask_participant', 'delegate_to_agent'];
+  const model = { provider: 'p', model: 'member', reasoningEffort: 'high' };
+  const ctx = new HostContext();
+  ctx[HostContext.root] = { on(name, listener) { listeners.set(name, listener); return () => listeners.delete(name); } };
+  ctx.get = name => name === 'sessionPersistence' ? { stat: async id => id === 'member' ? { header: { cwd: '/owned' } } : undefined } : undefined;
+  ctx.sessionController = { setPresentation: async () => {} };
+  ctx.agents = {
+    get: () => undefined,
+    create: () => assert.fail('must not replace a persisted member'),
+    async resume({resumeSessionId,agentOptions,setup}) {
+      assert.equal(resumeSessionId,'member');
+      assert.deepEqual(agentOptions,model);
+      let restricted;
+      setup({ tools: { restrict: filter => { restricted=filter; } }, systemPrompt: { section() {} } });
+      assert.deepEqual(restricted,{deny:denied});
+      return {agent:{
+        session: { snapshotEvents: () => [] },
+        followup() {
+          assert.ok(listeners.has('approval/request'));
+          const notify = listeners.get('session/event');
+          notify({id:'other'}, {type:'turn/end', data:{turn:9}});
+          notify({id:'member'}, {type:'turn/end', data:{turn:2}});
+        },
+        whenIdle: async () => {},
+      }};
+    },
+  };
+  const result = await runMemberTurn(ctx, { memberSessionId:'member', cwd:'/owned', deniedTools:denied, model, prompt:'hi' }, {});
+  assert.equal(result.turn,2);
+  assert.equal(listeners.size,0);
+});
+
 test('runMemberTurn creates the member session and posts the protocol prompt', async () => {
   const created = [];
   const followups = [];

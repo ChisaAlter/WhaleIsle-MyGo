@@ -23,12 +23,12 @@ func TestPermissionRiskGateBeforeAnyCommand(t *testing.T) {
 					} `json:"payload"`
 				}
 				_ = json.NewDecoder(r.Body).Decode(&body)
-				if strings.HasSuffix(r.URL.Path, "/commands/execute") {
+				if strings.HasSuffix(r.URL.Path, "/permissionPresets/set") {
 					commands.Add(1)
-					if string(body.Payload.Args["agentId"]) != `"A"` || string(body.Payload.Args["line"]) != `"/permission `+value+`"` {
+					if len(body.Payload.Args) != 1 || string(body.Payload.Args["request"]) != `{"sessionId":"A","preset":"`+value+`"}` {
 						t.Errorf("wrong target: %v", body.Payload.Args)
 					}
-					rpcOK(w, body.RPCID, map[string]any{"result": map[string]any{"kind": "success"}})
+					rpcOK(w, body.RPCID, map[string]any{"currentValue": value})
 				} else if strings.HasSuffix(r.URL.Path, "/session/projections") {
 					rpcOK(w, body.RPCID, map[string]any{"asOfSeq": 2, "values": map[string]any{"permissions": map[string]any{"currentValue": value}}})
 				} else {

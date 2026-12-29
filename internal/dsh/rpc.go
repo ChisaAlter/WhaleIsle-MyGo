@@ -134,7 +134,7 @@ func (c *Client) callPayload(ctx context.Context, method string, payload any, ou
 		// This existing method returns a complete multipart PDF, not byte ranges.
 		// Match the 32 MiB PDF preview cap plus multipart metadata overhead.
 		limit = 33 << 20
-	} else if method == "session/list" || method == "session/projections" || method == "session/page" {
+	} else if method == "session/list" || method == "session/projections" || method == "session/events" {
 		limit = 128 << 20
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))

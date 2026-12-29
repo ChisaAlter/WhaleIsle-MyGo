@@ -9,10 +9,11 @@ import {Readable} from 'node:stream';
 test('MCP import rejects a competing identity under the real Host file lock', async () => {
   const work=await fs.mkdtemp(path.join(os.tmpdir(),'mygo-mcp-import-'));
   try {
-    const base=path.resolve('runtime-rc4/vendor/deepseek-harness/packages/mcp/mcp-servers-file/lib/types');
+    const base=path.resolve(process.env.WHALEISLE_TEST_RUNTIME ?? 'runtime-rc4','vendor/deepseek-harness/packages/mcp/mcp-servers-file/lib/types');
     const {McpServersFile}=await import(pathToFileURL(path.join(base,'service.js')).href);
     const {parseDocument}=await import(pathToFileURL(path.join(base,'document.js')).href);
     let source=await fs.readFile(new URL('./native-mcp-import.mjs',import.meta.url),'utf8');
+    source=source.replace("'./native-http.mjs'",JSON.stringify(new URL('./native-http.mjs',import.meta.url).href));
     source=source.replace("'__MYGO_MCP_DOCUMENT__'",JSON.stringify(pathToFileURL(path.join(base,'document.js')).href));
     const module=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
     const filename=path.join(work,'mcp-servers.yaml');

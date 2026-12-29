@@ -179,14 +179,14 @@ func TestWaitableHistoryFileHandoffReturnsItsOwnErrorAndFencesOwner(t *testing.T
 				}
 				_ = json.NewDecoder(r.Body).Decode(&request)
 				var value any = true
-				if strings.HasSuffix(r.URL.Path, "canOpenWorkspacePath") {
+				if strings.HasSuffix(r.URL.Path, "/desktopFiles/canOpen") {
 					if mode == "owner-retired" {
 						s.mu.Lock()
 						s.followGeneration++
 						s.mu.Unlock()
 					}
 				} else {
-					if r.URL.Path != "/api/session/openWorkspacePath" || request.Payload.Args.Request.Path != `C:\workspace\dir/file.txt` {
+					if r.URL.Path != "/api/desktopFiles/open" || request.Payload.Args.Request.Path != `C:\workspace\dir/file.txt` {
 						t.Errorf("wrong file handoff: %s %+v", r.URL, request.Payload.Args.Request)
 					}
 					value = map[string]any{"opened": mode == "accepted"}

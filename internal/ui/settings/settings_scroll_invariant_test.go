@@ -49,7 +49,7 @@ func providerGalleryStore(t *testing.T) *store.Store {
 		switch req["method"] {
 		case "llm/listConfigurableProviders":
 			value = directory
-		case "llm/listProviders", "session/modelCatalog":
+		case "llm/listProviders", "models/catalog":
 			value = []any{}
 		case "credentials/describe":
 			value = map[string]any{}

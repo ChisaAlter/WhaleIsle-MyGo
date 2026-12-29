@@ -9,6 +9,30 @@ import (
 	"testing"
 )
 
+func TestSessionListAndPageOwnSharedTypes(t *testing.T) {
+	p := mustParse(t, `import { z } from 'zod'
+const _page$schema = z.strictObject({ records: z.array(z.strictObject({ seq: z.number() })) })
+const _baseline$schema = z.strictObject({ session: z.strictObject({ sessionId: z.string() }), page: z.strictObject({ records: z.array(z.strictObject({ seq: z.number() })) }) })
+const _list$schema = z.strictObject({ items: z.array(z.strictObject({ sessionId: z.string() })) })
+export const TYPERT_REMOTE = createTypertRemoteInfo({
+  package: '@test/sessions',
+  methods: {
+    'session/ensureBlank': { parameters: [], result: { mode: 'strict', create: _baseline$schema, typeSymbol: '@test/sessions#SessionEnsureBlankValue' } },
+    'session/events': { parameters: [], result: { mode: 'strict', create: _page$schema, typeSymbol: '@test/sessions#SessionEventsPage' } },
+    'session/list': { parameters: [], result: { mode: 'strict', create: _list$schema, typeSymbol: '@test/sessions#SessionListValue' } },
+  },
+}, z)`)
+	src, err := renderPackageFile(&genPackage{parsed: p, tf: p.file, prefix: "Sessions"}, newGoTypeer(), "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"SessionListValueItemsItem", "SessionEventsPageRecordsItem"} {
+		if !strings.Contains(string(src), "type "+name+" struct") {
+			t.Fatalf("missing named wire type %s in %s", name, src)
+		}
+	}
+}
+
 // TestEmitMatchesToolchainEndpoints cross-checks the parsed testdata
 // descriptors against .toolchain/endpoints.json (the build-time cross-check
 // reference) for the packages covered by testdata.

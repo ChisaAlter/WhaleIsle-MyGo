@@ -63,7 +63,7 @@ func TestAddressedPlanResourceFixture(t *testing.T) {
 				}
 			}
 		}
-		if !strings.HasSuffix(r.URL.Path, "/session/page") {
+		if !strings.HasSuffix(r.URL.Path, "/session/events") {
 			t.Errorf("unexpected RPC %s", r.URL.Path)
 			http.Error(w, "unexpected", 500)
 			return

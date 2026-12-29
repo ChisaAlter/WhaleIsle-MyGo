@@ -68,7 +68,7 @@ func (s *Store) bumpHistoryThroughSeq(seq float64) {
 	}
 }
 
-// LoadEarlierHistory fetches the next older page via session/page and prepends
+// LoadEarlierHistory fetches the next older page via session/events and prepends
 // into the active transcript without disturbing live follow streaming.
 func (s *Store) LoadEarlierHistory(ctx context.Context) {
 	if s == nil {
@@ -125,7 +125,7 @@ func (s *Store) runHistoryPage(ctx context.Context, client *dsh.Client, sessionI
 		TurnWindow:  &api.SessionPageRequestTurnWindow{MinMessages: 50, MinTurns: 2},
 	}
 	var out api.SessionEventsPage
-	err := client.Call(ctx, "session/page", map[string]any{"request": req}, &out)
+	err := client.Call(ctx, "session/events", map[string]any{"request": req}, &out)
 	if err == nil {
 		err = validateHistoryPage(out.Records, through, before)
 	}
@@ -144,7 +144,7 @@ func (s *Store) runHistoryPage(ctx context.Context, client *dsh.Client, sessionI
 	}
 	if err != nil {
 		s.setHistoryPageErrLocked(err)
-		s.lastAction = "session/page: " + s.historyPageFault.SentenceText()
+		s.lastAction = "session/events: " + s.historyPageFault.SentenceText()
 		s.mu.Unlock()
 		s.fire()
 		return

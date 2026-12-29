@@ -162,7 +162,7 @@ func syntheticOfficePayload(t *testing.T) (PrepareOptions, string) {
 		{"packages/skill/skill-office", "dsh-skill-office"},
 		{"packages/document/office-kit", "dsh-office-kit"},
 	} {
-		write(harness, spec.dir+"/package.json", []byte(`{"name":"@deepseek-ai/`+spec.name+`","version":"0.2.2-rc.5"}`))
+		write(harness, spec.dir+"/package.json", []byte(`{"name":"@deepseek-ai/`+spec.name+`","version":"0.4.1-alpha.1"}`))
 		write(harness, spec.dir+"/lib/index.js", []byte("// inert fixture\n"))
 	}
 	write(harness, "packages/bundle/base/cordis.patch.yml", []byte("- insert:\n    - id: skill-office\n"))
@@ -281,7 +281,7 @@ func buildSyntheticOfficePayloadCrossPlatform(t testing.TB, userDataDir string) 
 		{"packages/skill/skill-office", "dsh-skill-office"},
 		{"packages/document/office-kit", "dsh-office-kit"},
 	} {
-		write(harness, spec.dir+"/package.json", []byte(`{"name":"@deepseek-ai/`+spec.name+`","version":"0.2.2-rc.5"}`))
+		write(harness, spec.dir+"/package.json", []byte(`{"name":"@deepseek-ai/`+spec.name+`","version":"0.4.1-alpha.1"}`))
 		write(harness, spec.dir+"/lib/index.js", []byte("// inert fixture\n"))
 	}
 	write(harness, "packages/bundle/base/cordis.patch.yml", []byte("- insert:\n    - id: skill-office\n"))

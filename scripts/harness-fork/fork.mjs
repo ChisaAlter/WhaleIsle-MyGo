@@ -142,7 +142,7 @@ function materializeLinks({repo, links, symlinks, log}) {
 export function configureScratchRepo(repo) {
   for (const [key, value] of [
     ['core.autocrlf', 'false'], ['core.symlinks', 'true'], ['commit.gpgsign', 'false'],
-    ['gc.auto', '0'], ['fetch.recurseSubmodules', 'false'],
+    ['gc.auto', '0'], ['fetch.recurseSubmodules', 'false'], ['core.longpaths', 'true'],
   ]) git(['config', key, value], {cwd: repo});
   for (const [key, value] of [['user.name', 'harness-fork'], ['user.email', 'harness-fork@invalid']]) {
     if (!stdout(git(['config', '--get', key], {cwd: repo, allow: true}))) git(['config', key, value], {cwd: repo});
@@ -231,7 +231,21 @@ async function importCarry({work, repo, pin, proxy, noProxy, fetch, log}) {
 }
 
 /** A merge with the fork's side winning every conflict: the baseline a resolution patch is a delta from. */
-export function baselineMerge({repo, ours, theirs}) {
+export function baselineMerge({repo, ours, theirs, carryPackages}) {
+  if (carryPackages) {
+    const {index, env} = scratchIndex(repo);
+    try {
+      git(['read-tree', theirs], {cwd: repo, env});
+      for (const name of carryPackages) {
+        if (!/^[a-z0-9-]+\/[a-z0-9-]+$/.test(name)) throw new Error(`Invalid carry package: ${name}`);
+        const dir = `packages/${name}`;
+        git(['read-tree', `--prefix=${dir}/`, `${ours}:${dir}`], {cwd: repo, env});
+      }
+      return stdout(git(['write-tree'], {cwd: repo, env}));
+    } finally {
+      fs.rmSync(index, {force: true});
+    }
+  }
   try {
     return stdout(git(['merge-tree', '--write-tree', '-X', 'ours', ours, theirs], {cwd: repo})).split('\n')[0].trim();
   } catch (error) {
@@ -257,7 +271,7 @@ function replayBump({repo, pin, bump, head}) {
   const ref = `refs/harness/bump/${bump.ref}`;
   const existing = revParse(repo, ref);
   if (existing && treeOf(repo, existing) === bump.tree) return existing;
-  const baseline = baselineMerge({repo, ours: head, theirs: tagCommit});
+  const baseline = baselineMerge({repo, ours: head, theirs: tagCommit, carryPackages: bump.carryPackages});
   const tree = applyBaseline({repo, tree: baseline, patch: path.resolve(directory, bump.resolution)});
   if (bump.tree && tree !== bump.tree) {
     throw new Error(`Applying ${bump.resolution} to the ${bump.ref} merge produced ${tree}, the pin records ${bump.tree}. The recorded resolution no longer applies cleanly; re-record it with: node scripts/harness-fork/fork.mjs record ${bump.ref}`);
@@ -314,7 +328,8 @@ export async function bump(ref, {work = defaultWork, proxy, noProxy = false, log
   const {repo} = ensureWork(work);
   const current = revParse(repo, 'refs/heads/mygo');
   if (!current) await materialize({work, proxy, noProxy, log});
-  const tagCommit = await importUpstreamTag({work, repo, pin: loadPin(), entry: tagEntry(loadPin(), ref), proxy, noProxy});
+  const updatedPin = loadPin();
+  const tagCommit = await importUpstreamTag({work, repo, pin: updatedPin, entry: tagEntry(updatedPin, ref), proxy, noProxy, fetch: download, log});
   git(['checkout', '-f', 'mygo'], {cwd: repo});
   const merge = git(['merge', '--no-ff', '--no-commit', tagCommit], {cwd: repo, allow: true});
   const conflicted = stdout(git(['diff', '--name-only', '--diff-filter=U'], {cwd: repo}))
@@ -346,15 +361,16 @@ export function record(ref, {why, work = defaultWork, log = () => {}} = {}) {
   const parents = stdout(git(['rev-list', '--parents', '-n', '1', head], {cwd: repo})).split(' ').slice(1);
   if (parents.length !== 2) throw new Error('record expects the merge commit of one bump; HEAD is not a merge.');
   const [ours, theirs] = parents;
-  const baseline = baselineMerge({repo, ours, theirs});
+  const carryPackages = pin.bumps.find(bump => bump.ref === ref)?.carryPackages;
+  const baseline = baselineMerge({repo, ours, theirs, carryPackages});
   const patchFile = path.join(directory, 'resolution', `${ref}.patch`);
   fs.mkdirSync(path.dirname(patchFile), {recursive: true});
-  const diff = git(['diff', '--binary', '--full-index', baseline, head], {cwd: repo});
+  const diff = git(['-c', 'diff.suppressBlankEmpty=true', 'diff', '--binary', '--full-index', baseline, head], {cwd: repo});
   fs.writeFileSync(patchFile, diff.stdout);
   const tree = treeOf(repo, head);
   const replayed = applyBaseline({repo, tree: baseline, patch: patchFile});
   if (replayed !== tree) throw new Error(`The recorded patch does not reproduce ${head.slice(0, 10)}: replay gave ${replayed}, the merge is ${tree}. Nothing was pinned.`);
-  const entry = {ref, resolution: path.relative(directory, patchFile).split(path.sep).join('/'), tree, why};
+  const entry = {ref, resolution: path.relative(directory, patchFile).split(path.sep).join('/'), tree, why, carryPackages};
   pin.bumps = [...pin.bumps.filter(bump => bump.ref !== ref), entry];
   writePin(pin);
   log(`recorded ${entry.resolution}: ${diff.stdout.split('\n').filter(line => line.startsWith('diff --git')).length} file(s), tree ${tree.slice(0, 10)}`);

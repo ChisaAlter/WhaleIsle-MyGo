@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {applyAcpCompatibility,drainAcpTurnEvents,cancelAcpTurns,constrainAcpTaskPolicy,verifyAcp} from './session-runtime-acp.mjs';
@@ -74,6 +75,142 @@ test('Host abort forwards cancel once and retains ownership until the ACP prompt
   const pending=connection.pendingCancellation;
   finish();await pending;
   assert.equal(connection.activeTurn,null);assert.equal(connection.pendingCancellation,null);
+});
+
+test('split ACP runtime drains events, joins native cancellation and uses the authorized Host execution',async t=>{
+  const parent=fs.realpathSync(os.tmpdir());
+  const root=fs.mkdtempSync(path.join(parent,'mygo-acp-split-'));
+  const sym=Symbol.for('whaleisle.nativeTaskTools');
+  assert.equal(globalThis[sym],undefined);
+  t.after(()=>{
+    delete globalThis[sym];
+    assert.equal(path.dirname(fs.realpathSync(root)),parent);
+    assert.ok(path.basename(root).startsWith('mygo-acp-split-'));
+    fs.rmSync(root,{recursive:true,force:true});
+  });
+  const lib=path.join(root,'lib');
+  fs.mkdirSync(lib);
+  const write=(file,source)=>fs.writeFileSync(path.join(lib,file),source.replaceAll('\n','\r\n'));
+  write('agent-auth.js','export const id = agent => `dsh:${agent.id}`;');
+  write('acp-turn.js',`export class Turn {
+  abort() {
+      this.connection.api?.cancel?.().catch(() => {});
+    this.promptDone = true;
+  }
+  start(api) {
+    this.promptPromise = api.prompt()
+      .then((result) => {
+        if (this.promptDone) return;
+        this.promptDone = true;
+      });
+    return this.promptPromise;
+  }
+}`);
+  write('acp-session.js',`const createDeferred = () => Promise.withResolvers();
+export const id = agent => \`dsh:\${agent.id}\`;
+export async function permission(entry, permission) {
+    const turn = this.activeTurn;
+    if (this.requestApproval) {
+      return this.requestApproval({ entry, turn, connection: this }, permission);
+    }
+    const decision = createDeferred();
+    entry.pendingPermission = { ...permission, resolve: decision.resolve };
+    entry.onPermissionArrived?.();
+    return decision.promise;
+}`);
+  write('acp-session-handlers.js',`export function handlers(conn) {
+  const autoAllow = conn.agentConfig.permissionPolicy === 'auto-allow';
+  return {
+    handleWriteTextFile: async (request) => {
+      return true;
+    },
+    async elicit(disposition) {
+        if (disposition === 'allow') return { action: 'accept', content: {} };
+    },
+    async approve(disposition,params) {
+  if (disposition === 'allow') return autoAllowedOutcome(params);
+    }
+  };
+}
+export async function handleCreateTerminal(conn, request, terminals, runtimePolicy, providers, toPromise) {
+  return true;
+}`);
+  write('llm-adapter.js',`export async function sync(conn,callOptions){
+        await conn.syncModelAndEffort(callOptions.model, callOptions.reasoningEffort, callOptions.signal);
+}
+export function execute(exec,tracked){
+    const { entry, turn } = tracked;
+    while (true) {
+        if (exec.signal?.aborted) {
+          return;
+        }
+        if (entry.status === 'completed' || entry.status === 'failed' || turn.promptDone) {
+          break;
+        }
+        return;
+    }
+}`);
+  write('index.js',`export const inject = ['llm', 'connection', 'webServer'];
+  const manager = createAcpAgentsManager(ctx, config);
+    const toolsSvc = safeGetService(scope, 'tools');
+    const ask = !readOnly && (task?.runtimeMode === 'approval-required' || hostPolicy !== 'never');`);
+  const files=fs.readdirSync(lib).map(file=>'lib/'+file);
+  const compat=applyAcpCompatibility(root);
+  assert.equal(compat.changes.length,2);
+  assert.equal(drainAcpTurnEvents(root).changes.length,1);
+  assert.equal(cancelAcpTurns(root).changes.length,2);
+  assert.equal(constrainAcpTaskPolicy(root).changes.length,4);
+  for(const patch of [applyAcpCompatibility,drainAcpTurnEvents,cancelAcpTurns,constrainAcpTaskPolicy]){
+    assert.deepEqual(patch(root).changes,[]);
+  }
+  const pkg={name:'dsh-acp-agents',version:'0.5.0',type:'module'};
+  fs.writeFileSync(path.join(root,'package.json'),JSON.stringify(pkg));
+  fs.writeFileSync(path.join(root,'mygo-acp-source.json'),JSON.stringify({package:pkg.name,version:pkg.version,files}));
+  assert.equal(verifyAcp(root).version,pkg.version);
+  const load=name=>import(pathToFileURL(path.join(lib,name)).href);
+  const {Turn}=await load('acp-turn.js');
+  const {sync,execute}=await load('llm-adapter.js');
+  const {permission}=await load('acp-session.js');
+  const {handlers,handleCreateTerminal}=await load('acp-session-handlers.js');
+  const turn=new Turn(),drain=Promise.withResolvers();
+  let cancelled=0,synced=false;
+  const api={prompt:async()=>({}),drainEvents:()=>drain.promise,cancel:async()=>{cancelled++;}};
+  turn.connection={activeTurn:turn,api,syncModelAndEffort:async()=>{synced=true;}};
+  turn.start(api);
+  await Promise.resolve();
+  assert.ok(!turn.promptDone);
+  turn.abort();
+  const next=sync(turn.connection,{});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(cancelled,1);
+  assert.equal(synced,false);
+  drain.resolve();
+  await next;
+  assert.equal(synced,true);
+  const agent={},authorized={agent};
+  globalThis[sym]={binding:value=>value===agent,consumeAuthorization:exec=>exec===authorized};
+  const queue=[];
+  const conn={hostAgent:agent,activeTurn:{hostAgent:agent,queue},agentConfig:{permissionPolicy:'auto-allow'},requestApproval:()=>true};
+  const entry={},tracked={entry,turn:conn.activeTurn,dshAgent:agent};
+  const decision=permission.call(conn,entry,{});
+  assert.deepEqual(queue,[{type:'tool-call',entry}]);
+  assert.ok(entry.pendingPermission);
+  execute(authorized,tracked);
+  assert.equal(await decision,true);
+  const repeat=permission.call(conn,entry,{});
+  assert.equal(queue.length,1);
+  execute({agent},tracked);
+  assert.equal(await repeat,false);
+  assert.equal(await permission.call(conn,{taskRejected:true},{}),false);
+  await assert.rejects(handlers(conn).handleWriteTextFile(),/Task-governed/);
+  await assert.rejects(handleCreateTerminal(conn),/Task-governed/);
+  assert.equal(await handlers(conn).elicit('allow'),undefined);
+  assert.equal(await handlers(conn).approve('allow'),undefined);
+  conn.hostAgent=conn.activeTurn.hostAgent={};
+  assert.equal(await permission.call(conn,{},{}),true);
+  assert.equal(await handlers(conn).handleWriteTextFile(),true);
+  write('acp-session-handlers.js','');
+  assert.throws(()=>verifyAcp(root),/ACP runtime integration missing/);
 });
 
 test('Native task turns suppress ACP auto-allow, gate client mutations and settle external permissions once',async()=>{

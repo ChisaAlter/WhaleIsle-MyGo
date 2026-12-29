@@ -105,7 +105,7 @@ func (c Client) EarlierProcess(ctx context.Context, p Project, d WorkDetail, cur
 	}
 	api := dsh.Client{Endpoint: dsh.Endpoint{Origin: c.Origin, Cookie: c.Cookie}, HTTP: c.HTTP}
 	var page ProcessSnapshot
-	err = api.Call(ctx, "session/page", map[string]any{"request": map[string]any{"address": address, "throughSeq": current.Cursor, "beforeSeq": before, "maxMessages": 30}}, &page)
+	err = api.Call(ctx, "session/events", map[string]any{"request": map[string]any{"address": address, "throughSeq": current.Cursor, "beforeSeq": before, "maxMessages": 30}}, &page)
 	page.Type = "snapshot"
 	page.Cursor = current.Cursor
 	return page, err

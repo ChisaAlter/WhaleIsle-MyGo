@@ -124,11 +124,19 @@ func (s *Store) readControlWatch(ctx context.Context, client *dsh.Client, mux *d
 		}
 		pace.Reset()
 		var head struct {
-			Type  string          `json:"type"`
-			Key   string          `json:"key"`
-			Value json.RawMessage `json:"value"`
+			Type      string          `json:"type"`
+			SessionID string          `json:"sessionId"`
+			Seq       *float64        `json:"seq"`
+			Key       string          `json:"key"`
+			Value     json.RawMessage `json:"value"`
+			Changes   []struct {
+				Key string          `json:"key"`
+				Val json.RawMessage `json:"val"`
+			} `json:"changes"`
 		}
-		_ = json.Unmarshal(raw, &head)
+		if json.Unmarshal(raw, &head) != nil {
+			continue
+		}
 		note := strings.TrimSpace(head.Type)
 		if note == "" {
 			note = truncateRunes(string(raw), 80)
@@ -153,7 +161,22 @@ func (s *Store) readControlWatch(ctx context.Context, client *dsh.Client, mux *d
 		case "baseline":
 			s.applyControlBaselineMapLocked(catalogOwner, raw, baselineProjections, baselineOK)
 		case "projection":
-			s.applyControlProjectionKeyLocked(catalogOwner, head.Key, raw)
+			if head.Changes == nil {
+				s.applyControlProjectionKeyLocked(catalogOwner, head.Key, raw)
+			} else if head.SessionID != "" && head.Seq != nil {
+				for _, change := range head.Changes {
+					if change.Key == "" || len(change.Val) == 0 {
+						continue
+					}
+					frame, err := json.Marshal(map[string]any{
+						"type": head.Type, "sessionId": head.SessionID, "seq": *head.Seq,
+						"key": change.Key, "value": change.Val,
+					})
+					if err == nil {
+						s.applyControlProjectionKeyLocked(catalogOwner, change.Key, frame)
+					}
+				}
+			}
 		default:
 			s.applySidebarCatalogControlLocked(catalogOwner, raw)
 			s.applySubagentCatalogControlLocked(raw)
@@ -182,6 +205,15 @@ func (s *Store) readControlWatch(ctx context.Context, client *dsh.Client, mux *d
 
 func (s *Store) applyControlProjectionKeyLocked(catalogOwner sidebarCatalogOwner, key string, raw json.RawMessage) {
 	switch key {
+	case "actionCards":
+		var frame struct {
+			SessionID string
+			Seq       *float64
+			Value     json.RawMessage
+		}
+		if json.Unmarshal(raw, &frame) == nil && frame.SessionID == s.selectedID && frame.Seq != nil {
+			s.applyPluginProposalsLocked(frame.Value, *frame.Seq)
+		}
 	case "subagentCatalog":
 		s.applySidebarCatalogControlLocked(catalogOwner, raw)
 		s.applySubagentCatalogControlLocked(raw)
@@ -298,6 +330,7 @@ func (s *Store) applyControlBaselineMapLocked(catalogOwner sidebarCatalogOwner, 
 		if hasSeq && s.selectedID != "" && id == s.selectedID {
 			s.applyQueueValuesLocked(p.Values, seq)
 			s.applyPermissionValuesLocked(p.Values, seq)
+			s.applyPluginProposalValuesLocked(p.Values, seq)
 			s.applyModelValuesLocked(p.Values, seq)
 			s.applyContextValuesLocked(p.Values, seq)
 			s.applyPlanModeValuesLocked(p.Values, seq)

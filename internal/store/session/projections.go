@@ -119,6 +119,7 @@ func (s *Store) refreshProjectionsForOwner(ctx context.Context, owner *workspace
 		s.applyQueueValuesLocked(out.Values, out.AsOfSeq)
 		s.applyQuestionValuesLocked(out.Values, out.AsOfSeq)
 		s.applyPermissionValuesLocked(out.Values, out.AsOfSeq)
+		s.applyPluginProposalValuesLocked(out.Values, out.AsOfSeq)
 		s.applyModelValuesLocked(out.Values, out.AsOfSeq)
 		s.applyContextValuesLocked(out.Values, out.AsOfSeq)
 		s.applyPlanModeValuesLocked(out.Values, out.AsOfSeq)

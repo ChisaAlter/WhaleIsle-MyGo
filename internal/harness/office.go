@@ -30,7 +30,7 @@ const (
 	officeReceiptFile     = "office-payload.json"
 	officeHashDomain      = "whaleisle-office-payload-v1\x00"
 	officeTreeMetaDomain  = "whaleisle-office-tree-meta-v1\x00"
-	officeHostVersion     = "0.2.2-rc.5"
+	officeHostVersion     = "0.4.1-alpha.1"
 	envOfficeVerifyStrict = "WHALEISLE_OFFICE_VERIFY_STRICT"
 
 	officeTreeMaxEntries     = 150_000
@@ -122,7 +122,7 @@ func officeUnder(base, candidate string) (string, error) {
 	return resolved, nil
 }
 
-// Office plugins come from the already verified rc.5 graph, not from the
+// Office plugins come from the already verified Host graph, not from the
 // primary payload's path, a user profile, cwd, or Node search path.
 func verifyOfficeHost(harnessRoot, wantKit string) (string, error) {
 	if !filepath.IsAbs(harnessRoot) {

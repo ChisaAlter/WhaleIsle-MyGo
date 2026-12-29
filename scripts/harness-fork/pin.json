@@ -13,6 +13,11 @@
         "ref": "dsh-v0.2.2-rc.5",
         "sha": "9c2670d3bce5275e0d1610272958121af87787bb",
         "tree": "6ec0fcdcaf38bdf8ffa6675e30b036dc104a1ece"
+      },
+      {
+        "ref": "dsh-v0.4.1-alpha.1",
+        "sha": "c66d0951286d8351e85186dc50d660ae2703ba4c",
+        "tree": "17e480c5a581a5b3e9db128aa25b2b700b8875f0"
       }
     ]
   },
@@ -55,6 +60,37 @@
       "resolution": "resolution/dsh-v0.2.2-rc.5.patch",
       "why": "Keep 本体's client UI (slot catalog and its occupants) over upstream's rewritten slot API; take upstream's version bump, generated module graph and additive dependency rows; regenerate pnpm-lock.yaml; two adapter seams the build found (EmptyWorkspaceOwnerProps.onPickNoDirectory relaxed to optional, WorkspacePickerInput re-exported) so upstream's new deepseek-chat-import package compiles against 本体's contract.",
       "tree": "fff2c21f826a44b6ed307df19ba66669ad7f544f"
+    },
+    {
+      "ref": "dsh-v0.4.1-alpha.1",
+      "resolution": "resolution/dsh-v0.4.1-alpha.1.patch",
+      "tree": "dfb130ac091e0233ba7d566d4de7be95bb8bc682",
+      "why": "Rebase on the new Host, official sidebar and native team implementation. Retain the desktop packages without mounting superseded browser slots or the experimental team twice. Port session history, edit and presentation RPCs, Project policy, MCP, skill inventory, visual replies, model metadata and plugin recovery to the new contracts.",
+      "carryPackages": [
+        "client/ui-agents-panel",
+        "client/ui-codex-sidebar",
+        "client/ui-diff",
+        "client/ui-files",
+        "client/ui-git",
+        "client/ui-message-edit",
+        "client/ui-preview",
+        "client/ui-settings-market",
+        "client/ui-settings-mcp",
+        "client/ui-settings-remote",
+        "client/ui-settings-skills",
+        "client/ui-surfaces",
+        "client/ui-titlebar",
+        "client/ui-user-terminal",
+        "client/ui-visual-replies",
+        "experimental/agent-team",
+        "experimental/agent-team-profile",
+        "experimental/client-ui-agent-team",
+        "experimental/tool-agent-team",
+        "host/mcp-servers",
+        "host/skill-inventory",
+        "llm/llm-vision-fallback",
+        "mcp/mcp-servers-file"
+      ]
     }
   ]
 }

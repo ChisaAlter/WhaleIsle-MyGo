@@ -8,10 +8,12 @@ import (
 	"whaleisle/internal/dsh/api"
 )
 
-func resolveHistoryReferencePath(cwd, path string) string {
-	absolute := strings.HasPrefix(path, "/") || strings.HasPrefix(path, `\\`) || len(path) >= 3 && ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) && path[1] == ':' && (path[2] == '/' || path[2] == '\\')
-	if absolute || cwd == "" {
+func HostWorkspacePath(cwd, path string) string {
+	if isHostAbsolutePath(path) || cwd == "" {
 		return path
+	}
+	if path == "" || path == "." {
+		return cwd
 	}
 	separator := "/"
 	if (strings.HasPrefix(cwd, `\\`) || len(cwd) >= 2 && cwd[1] == ':') && strings.Contains(cwd, `\`) {
@@ -31,7 +33,7 @@ func (s *Store) OpenHistoryReferenceOnHost(ctx context.Context, scope TurnFileSc
 	}
 	client, endpoint := s.client, s.client.Endpoint
 	captured := *client
-	path = resolveHistoryReferencePath(s.cwd, path)
+	path = HostWorkspacePath(s.cwd, path)
 	s.mu.Unlock()
 	current := func() bool {
 		s.mu.Lock()
@@ -44,8 +46,8 @@ func (s *Store) OpenHistoryReferenceOnHost(ctx context.Context, scope TurnFileSc
 	if !current() {
 		return fmt.Errorf("reference owner is no longer active")
 	}
-	var available api.CanOpenWorkspacePathResult
-	if err := captured.Call(ctx, "session/canOpenWorkspacePath", map[string]any{}, &available); err != nil {
+	var available api.CanOpenResult
+	if err := captured.Call(ctx, "desktopFiles/canOpen", map[string]any{}, &available); err != nil {
 		return err
 	}
 	if !current() {
@@ -54,8 +56,8 @@ func (s *Store) OpenHistoryReferenceOnHost(ctx context.Context, scope TurnFileSc
 	if !available {
 		return fmt.Errorf("workspace path open unavailable")
 	}
-	var result api.SessionOpenWorkspacePathValue
-	if err := captured.Call(ctx, "session/openWorkspacePath", map[string]any{"request": api.SessionOpenWorkspacePathRequest{Path: path}}, &result); err != nil {
+	var result api.DesktopFileOpenValue
+	if err := captured.Call(ctx, "desktopFiles/open", map[string]any{"request": api.DesktopFileOpenRequest{Path: path}}, &result); err != nil {
 		return err
 	}
 	if !current() {

@@ -3,6 +3,7 @@ package interaction
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,6 +13,74 @@ import (
 	"github.com/coder/websocket/wsjson"
 	"whaleisle/internal/dsh"
 )
+
+func TestBlockingQuestionExpiryAndHoldBelongToHost(t *testing.T) {
+	held := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/userQuestions/holdTimeout" {
+			var req struct {
+				RPCID   string
+				Payload struct{ Args map[string]string }
+			}
+			if json.NewDecoder(r.Body).Decode(&req) != nil || req.Payload.Args["agentId"] != "A" || req.Payload.Args["id"] != "deadline" {
+				t.Errorf("wrong hold target: %v", req.Payload.Args)
+			}
+			held <- struct{}{}
+			fmt.Fprintf(w, `{"type":"server-response","rpcId":%q,"result":{"ok":true,"value":true}}`, req.RPCID)
+			return
+		}
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		var frame dsh.ClientFrame
+		if wsjson.Read(r.Context(), conn, &frame) != nil {
+			return
+		}
+		var payload struct{ Args map[string]string }
+		if frame.Endpoint != "userQuestions/watchTimeout" || json.Unmarshal(frame.Payload, &payload) != nil || payload.Args["agentId"] != "A" || payload.Args["id"] != "deadline" {
+			t.Errorf("wrong observer: %s %s", frame.Endpoint, frame.Payload)
+			return
+		}
+		_ = wsjson.Write(r.Context(), conn, dsh.ServerFrame{Type: dsh.FrameItem, StreamID: frame.StreamID, Value: json.RawMessage(`{"remainingMs":0}`)})
+		_ = wsjson.Read(r.Context(), conn, &frame)
+	}))
+	defer server.Close()
+	client := &dsh.Client{Endpoint: dsh.Endpoint{Origin: server.URL}}
+	mux := &dsh.Mux{Endpoint: client.Endpoint}
+	defer mux.Close()
+	s := New()
+	s.AttachClient(client, mux)
+	defer s.OnCancel(dsh.EventsCancel{EventID: "event"})
+	done := make(chan *dsh.EventResultOutcome, 1)
+	go func() {
+		out, _ := s.HandleWaterfall(dsh.EventsWaterfall{
+			Event: EventUserQuestions, EventID: "event", AgentID: "A",
+			Request: json.RawMessage(`{"timeout":{"id":"deadline"},"questions":[{"id":"q","question":"Explain"}]}`),
+		})
+		done <- out
+	}()
+	awaitQuestionFixture(t, func() bool { return s.QuestionCards()["event"].Wait != nil })
+	s.SetQuestionCustom("event", "q", "answer")
+	select {
+	case <-held:
+	case out := <-done:
+		t.Fatalf("settled a Host deadline locally: %+v", out)
+	case <-time.After(2 * time.Second):
+		t.Fatal("editing did not hold the Host timeout")
+	}
+	awaitQuestionFixture(t, func() bool { return s.QuestionCards()["event"].Wait == nil })
+	s.ResolveQuestions("event")
+	select {
+	case out := <-done:
+		if out == nil || out.Kind != "result" {
+			t.Fatalf("answer lost after hold: %+v", out)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("held request stopped accepting answers")
+	}
+}
 
 // Editing before a claim opens must hold it, including a zero-remaining opening.
 // The old unconditional attachWait timer incorrectly returns ASK_TIMED_OUT.

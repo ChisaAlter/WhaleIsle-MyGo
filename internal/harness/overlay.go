@@ -3,6 +3,7 @@ package harness
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,6 +118,14 @@ func builtinPlugins() []DesktopPlugin {
 			ModuleLink:  "dsh-deepseek-tools",
 			GateEnv:     "DSHD_DEEPSEEK_TOOLS_ENABLED",
 		},
+		{
+			VendorName:  "dsh-engineering-policy",
+			Package:     "dsh-engineering-policy",
+			InsertID:    "dsh-engineering-policy",
+			OverlayFile: "desktop-engineering-policy.patch.yml",
+			OverlayDir:  "dsh-engineering-policy",
+			ModuleLink:  "dsh-engineering-policy",
+		},
 	}
 }
 
@@ -139,7 +148,7 @@ func optionalPlugins(o PrepareOptions) []DesktopPlugin {
 	if acp, ok := resolveVendorACP(o.VendorDir); ok {
 		out = append(out, acp)
 	}
-	if o.Dshbot {
+	if o.Dshbot && !o.NativeBots {
 		out = append(out, DesktopPlugin{
 			VendorName:  "dshbot",
 			Package:     "dshbot",
@@ -203,20 +212,10 @@ func Prepare(o PrepareOptions) ([]string, error) {
 		go func(idx int, p DesktopPlugin) {
 			defer wg.Done()
 			source := filepath.Join(o.VendorDir, p.VendorName)
-			switch p.VendorName {
-			case "dsh-acp":
-				for _, name := range []string{"lib/index.js", "lib/presets.js", "lib/t3-runtime.js", "lib/t3-session.js", "lib/t3-auth.js", "lib/mcp-server.js", "lib/vendor/t3.cjs", "lib/vendor/t3-mcp-bridge.cjs"} {
-					if _, err := os.Stat(filepath.Join(source, filepath.FromSlash(name))); err != nil {
-						errs[idx] = fmt.Errorf("incomplete ACP runtime: %s: %w", name, err)
-						return
-					}
-				}
-			case "dsh-acp-agents":
-				for _, name := range []string{"lib/index.js", "lib/presets.js", "lib/acp-driver.js", "lib/auth-manager.js"} {
-					if _, err := os.Stat(filepath.Join(source, filepath.FromSlash(name))); err != nil {
-						errs[idx] = fmt.Errorf("incomplete ACP runtime: %s: %w", name, err)
-						return
-					}
+			if p.ModuleLink == "dsh-acp-agents" {
+				if err := validateVendorACP(source); err != nil {
+					errs[idx] = err
+					return
 				}
 			}
 			if _, err := os.Stat(filepath.Join(source, "package.json")); err != nil {
@@ -268,6 +267,30 @@ func Prepare(o PrepareOptions) ([]string, error) {
 		return nil, err
 	}
 	return append(patches, extra...), nil
+}
+
+func validateVendorACP(source string) error {
+	required := []string{"lib/index.js", "lib/presets.js"}
+	if _, err := os.Stat(filepath.Join(source, "lib", "acp-session.js")); err == nil {
+		required = append(required, "lib/agent-runtime.js", "lib/acp-session.js", "lib/acp-turn.js", "lib/acp-session-handlers.js",
+			"lib/agent-auth.js", "lib/llm-adapter.js", "lib/mcp-server.js", "lib/vendor/agent-runtime.cjs", "lib/vendor/mcp-bridge.cjs", "client/client.js")
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("inspect ACP runtime: %w", err)
+	} else if filepath.Base(source) == "dsh-acp-agents" {
+		required = append(required, "lib/acp-driver.js", "lib/auth-manager.js")
+	} else {
+		required = append(required, "lib/t3-runtime.js", "lib/t3-session.js", "lib/t3-auth.js", "lib/mcp-server.js", "lib/vendor/t3.cjs", "lib/vendor/t3-mcp-bridge.cjs")
+	}
+	for _, name := range required {
+		info, err := os.Stat(filepath.Join(source, filepath.FromSlash(name)))
+		if err != nil {
+			return fmt.Errorf("incomplete ACP runtime: %s: %w", name, err)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("incomplete ACP runtime: %s is not a regular file", name)
+		}
+	}
+	return nil
 }
 
 func writeInsertOverlay(profileDir string, p DesktopPlugin) (string, error) {
@@ -365,7 +388,14 @@ func baseBundleDeclaredIDs(o PrepareOptions) map[string]bool {
 	if harnessRoot == "" {
 		return nil
 	}
-	patchPath := filepath.Clean(filepath.Join(harnessRoot, "packages", "bundle", "base", "cordis.patch.yml"))
+	ids := make(map[string]bool)
+	for _, bundle := range []string{"base", "web-app"} {
+		maps.Copy(ids, bundleInsertIDs(filepath.Join(harnessRoot, "packages", "bundle", bundle, "cordis.patch.yml")))
+	}
+	return ids
+}
+
+func bundleInsertIDs(patchPath string) map[string]bool {
 	info, err := os.Stat(patchPath)
 	if err != nil {
 		return nil

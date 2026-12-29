@@ -41,7 +41,7 @@ func searchEntityProviderStore(t *testing.T) *store.Store {
 				{"id": "openai"},
 				{"id": "deepseek-account"},
 			}}
-		case "session/modelCatalog":
+		case "models/catalog":
 			result = map[string]any{"ok": true, "value": map[string]any{"providers": []any{}}}
 		}
 		rec := httptest.NewRecorder()

@@ -13,7 +13,7 @@ import (
 )
 
 // Capture the same Host and selection epoch as the frame's other file readers.
-func remoteWorkbookReader(sessions *session.Store, expected *dsh.Client, sid string) func(context.Context, string, workspacefs.XLSXPageRequest) (*workspacefs.XLSXPage, error) {
+func remoteWorkbookReader(sessions *session.Store, expected *dsh.Client, sid, root string) func(context.Context, string, workspacefs.XLSXPageRequest) (*workspacefs.XLSXPage, error) {
 	if sessions == nil || expected == nil {
 		return nil
 	}
@@ -25,7 +25,7 @@ func remoteWorkbookReader(sessions *session.Store, expected *dsh.Client, sid str
 		if ext := strings.ToLower(filepath.Ext(path)); ext != ".xlsx" && ext != ".xls" && ext != ".csv" && ext != ".tsv" {
 			return nil, errors.New(i18n.T(i18n.KeyCmdWorkbookReaderFormats))
 		}
-		data, err := mediapreview.ReadSnapshot(ctx, reader, sid, path, 16<<20, valid)
+		data, err := mediapreview.ReadSnapshot(ctx, reader, sid, session.HostWorkspacePath(root, path), 16<<20, valid)
 		if err != nil {
 			return nil, err
 		}

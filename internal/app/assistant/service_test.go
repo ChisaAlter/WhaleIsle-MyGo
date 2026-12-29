@@ -213,7 +213,7 @@ func TestWhaleSettingsModelAndNavLabelWithMockHost(t *testing.T) {
 			writeRPCResponse(w, req.RPCID, map[string]any{"name": "新鲸屿"})
 		case "/dsh-whale/preferences":
 			writeRPCResponse(w, req.RPCID, pluginrpc.WhalePreferences{})
-		case "/api/session/modelCatalog":
+		case "/api/models/catalog":
 			writeRPCResponse(w, req.RPCID, map[string]any{"providers": []any{}})
 		default:
 			http.Error(w, "unexpected path "+r.URL.Path, 404)

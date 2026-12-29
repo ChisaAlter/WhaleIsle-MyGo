@@ -20,7 +20,7 @@ func WatchRemoteDirectory(ctx context.Context, mux *dsh.Mux, sessionID, path str
 	if err := mux.Dial(ctx); err != nil {
 		return err
 	}
-	stream, err := mux.Open(ctx, "workspaceFiles/changes", map[string]any{"args": map[string]any{"workspaceFileScopeId": sessionID, "path": path}})
+	stream, err := mux.Open(ctx, "workspaceFiles/changes", map[string]any{"args": workspaceFileArgs(sessionID, path)})
 	if err != nil {
 		return err
 	}

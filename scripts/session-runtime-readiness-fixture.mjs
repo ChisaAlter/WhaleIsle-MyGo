@@ -18,7 +18,9 @@ assert.equal(hash(source), baseSHA256);
 const output = patchSessionReadinessSource(source, version);
 assert.equal(hash(output), outputSHA256);
 assert.equal(output.split('await requireEnabled(config, exec.signal);').length - 1, 7);
-assert.throws(() => patchSessionReadinessSource(source + '\n', version), /exact rc\.[24]/);
+assert.throws(() => patchSessionReadinessSource(source + '\n', version), {
+  message: `Session runtime readiness expected the exact ${version.replace('0.2.1-', '')} visual-reply bundle`,
+});
 
 function gate({enabled = true, env = true, fetchImpl = async () => ({ok: true, json: async () => ({available: true})})} = {}) {
   const calls = [];

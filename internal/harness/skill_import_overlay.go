@@ -25,7 +25,7 @@ func writeMCPImportOverlay(o PrepareOptions) (string, error) {
 	}
 	documentURL, _ := json.Marshal(overlayFileURL(document))
 	source := strings.ReplaceAll(nativeMCPImportModule, "'__MYGO_MCP_DOCUMENT__'", string(documentURL))
-	entry, err := writeRawOverlay(o.ProfileDir, "mygo-mcp-import", "index.mjs", source)
+	entry, err := writeOwnerModule(o.ProfileDir, "mygo-mcp-import", source)
 	if err != nil {
 		return "", err
 	}
@@ -47,7 +47,10 @@ func overlayFileURL(path string) string {
 func writeSkillImportOverlay(o PrepareOptions) (string, error) {
 	frontmatter := filepath.Join(o.HarnessRoot, "packages", "host", "skill-inventory", "lib", "types", "frontmatter.js")
 	homePaths := filepath.Join(o.HarnessRoot, "packages", "util", "home-paths", "lib", "index.js")
-	provider := filepath.Join(o.HarnessRoot, "packages", "skill", "skill-filesystem", "lib", "types", "index.js")
+	provider := filepath.Join(o.HarnessRoot, "packages", "skill", "skill-filesystem", "lib", "index.js")
+	if _, err := os.Stat(provider); os.IsNotExist(err) {
+		provider = filepath.Join(filepath.Dir(provider), "types", "index.js")
+	}
 	if o.HarnessRoot == "" {
 		return "", nil
 	}
@@ -62,7 +65,7 @@ func writeSkillImportOverlay(o PrepareOptions) (string, error) {
 	source := strings.ReplaceAll(nativeSkillImportModule, "'__MYGO_SKILL_FRONTMATTER__'", string(frontmatterURL))
 	source = strings.ReplaceAll(source, "'__MYGO_HOME_PATHS__'", string(homeURL))
 	source = strings.ReplaceAll(source, "'__MYGO_SKILL_PROVIDER__'", string(providerURL))
-	entry, err := writeRawOverlay(o.ProfileDir, "mygo-skill-import", "index.mjs", source)
+	entry, err := writeOwnerModule(o.ProfileDir, "mygo-skill-import", source)
 	if err != nil {
 		return "", err
 	}
