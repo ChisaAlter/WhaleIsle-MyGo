@@ -391,6 +391,7 @@ func (s *Service) StopWork(dispatchID string) (x *Execution, needsHostCancel boo
 // markWorkMerged / markWorkDiscarded journal the owner-action facts on the
 // execution row.
 func (s *Service) markWorkMerged(dispatchID string, info *MergedInfo) error {
+	defer s.maybeCompact()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	x, ok := s.executions[dispatchID]
@@ -419,12 +420,13 @@ func (s *Service) markWorkMerged(dispatchID string, info *MergedInfo) error {
 	}
 	s.executions[dispatchID] = &updated
 	s.storeDecisionLocked(decision)
-	s.version++
+	s.version.Add(1)
 	s.notifySubsLocked()
 	return nil
 }
 
 func (s *Service) markWorkDiscarded(dispatchID string) error {
+	defer s.maybeCompact()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	x, ok := s.executions[dispatchID]
@@ -453,7 +455,7 @@ func (s *Service) markWorkDiscarded(dispatchID string) error {
 	}
 	s.executions[dispatchID] = &updated
 	s.storeDecisionLocked(decision)
-	s.version++
+	s.version.Add(1)
 	s.notifySubsLocked()
 	return nil
 }

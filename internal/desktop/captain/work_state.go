@@ -89,6 +89,7 @@ type SSHSetupFacts struct {
 }
 
 func (s *Service) ClaimWork(dispatchID, workerSessionID, repoRoot, worktreePath string, sshSetup ...SSHSetupFacts) (*Execution, bool, error) {
+	defer s.maybeCompact()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	x, ok := s.executions[dispatchID]
@@ -123,7 +124,7 @@ func (s *Service) ClaimWork(dispatchID, workerSessionID, repoRoot, worktreePath 
 		return nil, false, err
 	}
 	s.executions[dispatchID] = &next
-	s.version++
+	s.version.Add(1)
 	s.notifySubsLocked()
 	dup := next
 	return &dup, true, nil
@@ -133,6 +134,7 @@ func (s *Service) ClaimWork(dispatchID, workerSessionID, repoRoot, worktreePath 
 // (dispatchID, attemptEpoch, expected state): a mismatch is a no-op success,
 // mirroring transitionExecutionState's guard against late callbacks.
 func (s *Service) TransitionWork(dispatchID string, epoch int, expected, next string) (*Execution, error) {
+	defer s.maybeCompact()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	x, ok := s.executions[dispatchID]
@@ -150,7 +152,7 @@ func (s *Service) TransitionWork(dispatchID string, epoch int, expected, next st
 		return nil, err
 	}
 	s.executions[dispatchID] = &updated
-	s.version++
+	s.version.Add(1)
 	s.notifySubsLocked()
 	dup := updated
 	return &dup, nil
@@ -161,6 +163,7 @@ func (s *Service) TransitionWork(dispatchID string, epoch int, expected, next st
 // (running/verifying for a finished attempt; queued for a pre-start cancel).
 // A stale settle is a no-op returning the current row.
 func (s *Service) SettleWork(dispatchID string, epoch int, expected []string, state string, receipt *Receipt) (*Execution, error) {
+	defer s.maybeCompact()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	x, ok := s.executions[dispatchID]
@@ -192,7 +195,7 @@ func (s *Service) SettleWork(dispatchID string, epoch int, expected []string, st
 		return nil, err
 	}
 	s.executions[dispatchID] = &updated
-	s.version++
+	s.version.Add(1)
 	s.notifySubsLocked()
 	dup := updated
 	return &dup, nil
@@ -206,6 +209,7 @@ func (s *Service) SettleWork(dispatchID string, epoch int, expected []string, st
 // interrupted without the owner-visible explanation. Returns the interrupted
 // rows for diagnostics.
 func (s *Service) InterruptActiveWork() []*Execution {
+	defer s.maybeCompact()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	interrupted := []*Execution{}
@@ -242,7 +246,7 @@ func (s *Service) InterruptActiveWork() []*Execution {
 		}
 		s.storeReceiptsLocked(receiptRecords)
 		s.executions[id] = &updated
-		s.version++
+		s.version.Add(1)
 		s.notifySubsLocked()
 		dup := updated
 		interrupted = append(interrupted, &dup)
@@ -254,6 +258,7 @@ func (s *Service) InterruptActiveWork() []*Execution {
 // replay keeps it until MarkCleanupDone. Crash-safe teardown mirroring
 // worktree-runner.js's DB-persisted cleanup.
 func (s *Service) JournalWorktreeCleanup(row WorktreeCleanup) error {
+	defer s.maybeCompact()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	row.Done = false
@@ -267,6 +272,7 @@ func (s *Service) JournalWorktreeCleanup(row WorktreeCleanup) error {
 
 // MarkCleanupDone retires a cleanup row after the remove succeeded.
 func (s *Service) MarkCleanupDone(dispatchID string) error {
+	defer s.maybeCompact()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	row, ok := s.cleanups[dispatchID]
@@ -319,6 +325,7 @@ func slugify(text string) string {
 // execution, conditional on the attempt epoch so a late record from a
 // previous attempt cannot overwrite a newer one. A stale record is a no-op.
 func (s *Service) RecordWorkPreset(dispatchID string, epoch int, preset, note string) {
+	defer s.maybeCompact()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	x, ok := s.executions[dispatchID]
@@ -333,6 +340,6 @@ func (s *Service) RecordWorkPreset(dispatchID string, epoch int, preset, note st
 		return
 	}
 	s.executions[dispatchID] = &updated
-	s.version++
+	s.version.Add(1)
 	s.notifySubsLocked()
 }

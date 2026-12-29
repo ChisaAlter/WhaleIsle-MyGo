@@ -59,7 +59,7 @@ func (s *Service) SettingsView() dshapi.DshbotSettingsView {
 	}
 	return dshapi.DshbotSettingsView{
 		NS:       "dsh-bot",
-		Revision: int(s.version),
+		Revision: int(s.version.Load()),
 		Value: dshapi.DshbotCatalogValue{
 			Items:    items,
 			Sections: sections,

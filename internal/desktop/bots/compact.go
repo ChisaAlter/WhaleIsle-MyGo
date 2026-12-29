@@ -3,9 +3,9 @@ package bots
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 )
 
 // compact.go rewrites the append-only journal to current snapshots once it
@@ -19,9 +19,9 @@ import (
 // end (their relative order preserved) so a newer version's data survives
 // a round-trip — the same guarantee commit gives for unknown fields.
 
-const (
+var (
 	// compactBytesThreshold triggers compaction past 4 MiB of journal.
-	compactBytesThreshold = 4 << 20
+	compactBytesThreshold int64 = 4 << 20
 	// compactRecordsThreshold triggers compaction past 20k records.
 	compactRecordsThreshold = 20_000
 )
@@ -36,12 +36,86 @@ var compactKnownTypes = map[string]bool{
 	"roomPlan":    true,
 }
 
-// compactLocked rewrites the journal; caller must hold s.mu and the write
-// must be quiescent (no other writer exists by design — the service is the
-// sole owner, and the disk-verification still fences external edits).
-func (s *Service) compactLocked() error {
+type compactSnapshot struct {
+	path           string
+	commitSeq      uint64
+	items          []Item
+	sections       []Section
+	routines       []Routine
+	tasks          []Task
+	roomRuntimes   []*RoomRuntime
+	roomPlans      []RoomPlan
+	audit          []AuditEntry
+	meta           Meta
+	imports        []ImportMarker
+	sectionOrder   []string
+	unknownRecords []json.RawMessage
+}
+
+func (s *Service) captureCompactSnapshotLocked() compactSnapshot {
+	snap := compactSnapshot{
+		path:      s.path,
+		commitSeq: s.commitSeq,
+		meta:      s.meta,
+	}
+	for _, id := range s.itemOrder {
+		if item, ok := s.items[id]; ok {
+			snap.items = append(snap.items, cloneItem(item))
+		}
+	}
+	for _, id := range s.sectionOrder {
+		if sec, ok := s.sections[id]; ok {
+			snap.sections = append(snap.sections, *sec)
+		}
+	}
+	for _, id := range s.routineOrder {
+		if routine, ok := s.routines[id]; ok {
+			snap.routines = append(snap.routines, cloneRoutine(routine))
+		}
+	}
+	for _, id := range s.taskOrder {
+		if task, ok := s.tasks[id]; ok {
+			snap.tasks = append(snap.tasks, cloneTask(task))
+		}
+	}
+	for _, roomID := range s.roomRuntimeOrder() {
+		if rt, ok := s.roomRuntimes[roomID]; ok {
+			snap.roomRuntimes = append(snap.roomRuntimes, rt.clone())
+		}
+	}
+	for _, id := range s.roomPlanOrder {
+		if p, ok := s.roomPlans[id]; ok {
+			snap.roomPlans = append(snap.roomPlans, *p)
+		}
+	}
+	if len(s.audit) > 0 {
+		snap.audit = append([]AuditEntry(nil), s.audit...)
+	}
+	if len(s.imports) > 0 {
+		keys := make([]string, 0, len(s.imports))
+		for k := range s.imports {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			snap.imports = append(snap.imports, s.imports[k])
+		}
+	}
+	if len(s.sectionOrder) > 0 {
+		snap.sectionOrder = append([]string(nil), s.sectionOrder...)
+	}
+	if len(s.unknownRecords) > 0 {
+		snap.unknownRecords = make([]json.RawMessage, len(s.unknownRecords))
+		for i, raw := range s.unknownRecords {
+			snap.unknownRecords[i] = bytes.Clone(raw)
+		}
+	}
+	return snap
+}
+
+func serializeAndWriteCompactTemp(snap compactSnapshot) (string, int, error) {
 	var next bytes.Buffer
-	records := []json.RawMessage{}
+	count := 0
 	write := func(rec record) error {
 		raw, err := json.Marshal(rec)
 		if err != nil {
@@ -49,149 +123,204 @@ func (s *Service) compactLocked() error {
 		}
 		next.Write(raw)
 		next.WriteByte('\n')
-		records = append(records, raw)
+		count++
 		return nil
 	}
-	for _, id := range s.itemOrder {
-		if item, ok := s.items[id]; ok {
-			cp := cloneItem(item)
-			if err := write(record{Type: "item", Item: &cp}); err != nil {
-				return err
-			}
+	for i := range snap.items {
+		cp := snap.items[i]
+		if err := write(record{Type: "item", Item: &cp}); err != nil {
+			return "", 0, err
 		}
 	}
-	for _, id := range s.sectionOrder {
-		if sec, ok := s.sections[id]; ok {
-			cp := *sec
-			if err := write(record{Type: "section", Section: &cp}); err != nil {
-				return err
-			}
+	for i := range snap.sections {
+		cp := snap.sections[i]
+		if err := write(record{Type: "section", Section: &cp}); err != nil {
+			return "", 0, err
 		}
 	}
-	for _, id := range s.routineOrder {
-		if routine, ok := s.routines[id]; ok {
-			cp := cloneRoutine(routine)
-			if err := write(record{Type: "routine", Routine: &cp}); err != nil {
-				return err
-			}
+	for i := range snap.routines {
+		cp := snap.routines[i]
+		if err := write(record{Type: "routine", Routine: &cp}); err != nil {
+			return "", 0, err
 		}
 	}
-	for _, id := range s.taskOrder {
-		if task, ok := s.tasks[id]; ok {
-			cp := cloneTask(task)
-			if err := write(record{Type: "task", Task: &cp}); err != nil {
-				return err
-			}
+	for i := range snap.tasks {
+		cp := snap.tasks[i]
+		if err := write(record{Type: "task", Task: &cp}); err != nil {
+			return "", 0, err
 		}
 	}
-	for _, roomID := range s.roomRuntimeOrder() {
-		if rt, ok := s.roomRuntimes[roomID]; ok {
-			cp := rt.clone()
-			if err := write(record{Type: "roomRuntime", RoomRuntime: cp}); err != nil {
-				return err
-			}
+	for _, rt := range snap.roomRuntimes {
+		if err := write(record{Type: "roomRuntime", RoomRuntime: rt}); err != nil {
+			return "", 0, err
 		}
 	}
-	for _, id := range s.roomPlanOrder {
-		if p, ok := s.roomPlans[id]; ok {
-			cp := *p
-			if err := write(record{Type: "roomPlan", RoomPlan: &cp}); err != nil {
-				return err
-			}
+	for i := range snap.roomPlans {
+		cp := snap.roomPlans[i]
+		if err := write(record{Type: "roomPlan", RoomPlan: &cp}); err != nil {
+			return "", 0, err
 		}
 	}
-	for _, entry := range s.audit {
-		cp := entry
+	for i := range snap.audit {
+		cp := snap.audit[i]
 		if err := write(record{Type: "audit.append", Audit: &cp}); err != nil {
-			return err
+			return "", 0, err
 		}
 	}
-	if s.meta != (Meta{}) {
-		meta := s.meta
+	if snap.meta != (Meta{}) {
+		meta := snap.meta
 		if err := write(record{Type: "meta", Meta: &meta}); err != nil {
-			return err
+			return "", 0, err
 		}
 	}
-	for _, marker := range s.imports {
-		cp := marker
+	for i := range snap.imports {
+		cp := snap.imports[i]
 		if err := write(record{Type: "import", Import: &cp}); err != nil {
-			return err
+			return "", 0, err
 		}
 	}
-	if len(s.sectionOrder) > 0 {
-		order := append([]string(nil), s.sectionOrder...)
-		if err := write(record{Type: "sections.order", SectionOrder: order}); err != nil {
-			return err
+	if len(snap.sectionOrder) > 0 {
+		if err := write(record{Type: "sections.order", SectionOrder: snap.sectionOrder}); err != nil {
+			return "", 0, err
 		}
 	}
-	// Unknown record types survive verbatim in their original relative order.
-	for _, raw := range s.records {
-		var probe struct {
-			Type string `json:"type"`
-		}
-		if err := json.Unmarshal(raw, &probe); err != nil {
-			continue
-		}
-		if compactKnownTypes[probe.Type] || probe.Type == "" {
-			continue
-		}
+	for _, raw := range snap.unknownRecords {
 		next.Write(raw)
 		next.WriteByte('\n')
-		records = append(records, bytes.Clone(raw))
+		count++
 	}
-	return s.replaceJournalLocked(next.Bytes(), records)
-}
 
-// replaceJournalLocked shares commit's atomic discipline: same-directory
-// temp file, fsync, disk-drift verification, rename.
-func (s *Service) replaceJournalLocked(content []byte, records []json.RawMessage) error {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
-		return err
+	dir := filepath.Dir(snap.path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", 0, err
 	}
-	f, err := os.CreateTemp(filepath.Dir(s.path), ".bots-compact-*.tmp")
+	f, err := os.CreateTemp(dir, ".bots-compact-*.tmp")
 	if err != nil {
-		return err
+		return "", 0, err
 	}
 	tmp := f.Name()
-	defer os.Remove(tmp)
-	if _, err := f.Write(content); err != nil {
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if _, err := f.Write(next.Bytes()); err != nil {
 		_ = f.Close()
-		return err
+		return "", 0, err
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()
-		return err
+		return "", 0, err
 	}
 	if err := f.Close(); err != nil {
+		return "", 0, err
+	}
+	cleanupTmp = false
+	return tmp, count, nil
+}
+
+// compactLocked rewrites the journal while the caller already holds s.mu.
+func (s *Service) compactLocked() error {
+	if err := s.verifyDiskLocked(); err != nil {
 		return err
 	}
-	current, err := os.ReadFile(s.path)
-	if err != nil && !os.IsNotExist(err) {
+	snap := s.captureCompactSnapshotLocked()
+	tmp, count, err := serializeAndWriteCompactTemp(snap)
+	if err != nil {
 		return err
 	}
-	if s.diskExists != (err == nil) || !bytes.Equal(s.disk, current) {
-		return fmt.Errorf("bots journal changed on disk; reopen it before writing")
+	defer os.Remove(tmp)
+	if err := s.verifyDiskLocked(); err != nil {
+		return err
 	}
 	if err := os.Rename(tmp, s.path); err != nil {
 		return err
 	}
-	s.disk, s.diskExists = append([]byte(nil), content...), true
-	s.records = records
+	info, err := os.Stat(s.path)
+	if err != nil {
+		return err
+	}
+	s.recordDiskStateLocked(info)
+	s.diskEndsNewline = true
+	s.recordCount = count
+	s.needsCompact.Store(false)
 	return nil
 }
 
-// maybeCompactLocked runs compaction when either threshold is exceeded.
+// compactThreePhase snapshots under s.mu, serializes and fsyncs the temp file
+// outside s.mu so readers are not stalled, then re-acquires s.mu to verify no
+// concurrent commit or external edit occurred before atomic rename.
+func (s *Service) compactThreePhase() (raced bool, err error) {
+	s.mu.Lock()
+	if err := s.verifyDiskLocked(); err != nil {
+		s.mu.Unlock()
+		return false, err
+	}
+	snap := s.captureCompactSnapshotLocked()
+	s.mu.Unlock()
+
+	tmp, count, err := serializeAndWriteCompactTemp(snap)
+	if err != nil {
+		return false, err
+	}
+	defer os.Remove(tmp)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.commitSeq != snap.commitSeq {
+		return true, nil
+	}
+	if err := s.verifyDiskLocked(); err != nil {
+		return false, err
+	}
+	if err := os.Rename(tmp, s.path); err != nil {
+		return false, err
+	}
+	info, err := os.Stat(s.path)
+	if err != nil {
+		return false, err
+	}
+	s.recordDiskStateLocked(info)
+	s.diskEndsNewline = true
+	s.recordCount = count
+	s.needsCompact.Store(false)
+	return false, nil
+}
+
+// maybeCompact runs compaction outside s.mu when either threshold is exceeded.
 // Compaction failure is non-fatal by design: the journal stays correct
 // append-only, and the next mutation retries.
-func (s *Service) maybeCompactLocked() {
-	if len(s.disk) < compactBytesThreshold && len(s.records) < compactRecordsThreshold {
+func (s *Service) maybeCompact() {
+	if !s.needsCompact.Load() {
 		return
 	}
-	_ = s.compactLocked()
+	if !s.compacting.CompareAndSwap(false, true) {
+		return
+	}
+	defer s.compacting.Store(false)
+
+	s.mu.Lock()
+	overThreshold := s.diskSize >= compactBytesThreshold || s.recordCount >= compactRecordsThreshold
+	if !overThreshold {
+		s.needsCompact.Store(false)
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+
+	_, _ = s.compactThreePhase()
 }
 
 // Compact forces one compaction pass; exported for tests and ops.
 func (s *Service) Compact() error {
+	raced, err := s.compactThreePhase()
+	if err != nil {
+		return err
+	}
+	if !raced {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.compactLocked()

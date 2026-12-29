@@ -122,6 +122,7 @@ func (s *Service) SubmitWork(spec Spec, itemUID, requestID string, botID string)
 	}
 	itemUID = strings.TrimSpace(itemUID)
 
+	defer s.maybeCompact()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -183,7 +184,7 @@ func (s *Service) SubmitWork(spec Spec, itemUID, requestID string, botID string)
 	if requestID != "" {
 		s.receipts[workReceiptKey(botID, requestID)] = *records[len(records)-1].Receipt
 	}
-	s.version++
+	s.version.Add(1)
 	s.notifySubsLocked()
 	dup := *x
 	return &dup, nil

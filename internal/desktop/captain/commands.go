@@ -72,6 +72,7 @@ func (s *Service) Apply(cmd Command, p Principal) (Result, error) {
 	if !p.valid() {
 		return Result{}, fail(ErrCodeNotOwner, "an authenticated owner or bot principal is required")
 	}
+	defer s.maybeCompact()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -141,7 +142,7 @@ func (s *Service) Apply(cmd Command, p Principal) (Result, error) {
 	for _, row := range decisionRows {
 		s.storeDecisionLocked(row)
 	}
-	s.version++
+	s.version.Add(1)
 	s.notifySubsLocked()
 	return result, nil
 }
