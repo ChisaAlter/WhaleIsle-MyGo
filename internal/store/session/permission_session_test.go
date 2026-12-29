@@ -38,16 +38,19 @@ func TestPermissionComposerUsesSessionCommandAndProjection(t *testing.T) {
 				}
 				_ = json.NewDecoder(r.Body).Decode(&body)
 				switch {
-				case strings.HasSuffix(r.URL.Path, "/commands/execute"):
+				case strings.HasSuffix(r.URL.Path, "/permissionPresets/set"):
 					commands.Add(1)
-					if string(body.Payload.Args["agentId"]) != `"A"` || string(body.Payload.Args["line"]) != `"/permission workspace-write"` || string(body.Payload.Args["submittedAttachments"]) != `[]` {
+					if len(body.Payload.Args) != 1 || string(body.Payload.Args["request"]) != `{"sessionId":"A","preset":"workspace-write"}` {
 						t.Errorf("wrong permission command: %s", body.Payload.Args)
 					}
-					kind := "success"
 					if fail {
-						kind = "error"
+						_ = json.NewEncoder(w).Encode(map[string]any{
+							"type": "server-response", "rpcId": body.RPCID,
+							"result": map[string]any{"ok": false, "error": map[string]any{"code": "REFUSED", "message": "fixture refusal"}},
+						})
+						return
 					}
-					rpcOK(w, body.RPCID, map[string]any{"result": map[string]any{"kind": kind, "text": "fixture refusal"}})
+					rpcOK(w, body.RPCID, map[string]any{"currentValue": "workspace-write"})
 				case strings.HasSuffix(r.URL.Path, "/session/projections"):
 					reads.Add(1)
 					if !strings.Contains(string(body.Payload.Args["request"]), `"sessionId":"A"`) {
@@ -111,10 +114,10 @@ func TestPermissionCommandCannotSettleIntoReplacementSession(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		if strings.HasSuffix(r.URL.Path, "/commands/execute") {
+		if strings.HasSuffix(r.URL.Path, "/permissionPresets/set") {
 			close(started)
 			<-release
-			rpcOK(w, body["rpcId"], map[string]any{"result": map[string]any{"kind": "success"}})
+			rpcOK(w, body["rpcId"], map[string]any{"currentValue": "workspace-write"})
 		} else {
 			rpcOK(w, body["rpcId"], map[string]any{"asOfSeq": 20, "values": map[string]any{"permissions": map[string]any{"currentValue": "workspace-write"}}})
 		}

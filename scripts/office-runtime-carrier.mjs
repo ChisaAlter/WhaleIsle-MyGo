@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 
 export const officeReceiptFile = 'office-payload.json';
-const hostVersion = '0.2.2-rc.5';
+const {version:hostVersion} = JSON.parse(fs.readFileSync(new URL('./runtime-pin.json',import.meta.url),'utf8'));
 const hex = /^[a-f0-9]{64}$/;
 const version = /^\d+\.\d+\.\d+(?:[+-][0-9A-Za-z.-]+)?$/;
 const hash = b => createHash('sha256').update(b).digest('hex');

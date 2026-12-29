@@ -94,3 +94,54 @@ func TestPrepareOverlayInstallsDirectoryUpdateWithoutBreakingUnpatchableProject(
 		t.Fatal("unpatchable service.js was partially rewritten")
 	}
 }
+
+func TestProjectOverlayDoesNotDuplicateWebTeam(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node unavailable")
+	}
+	source, profile := writeOverlayFixturePackage(t, overlayServiceFixture)
+	bridge := New(Options{NodeBin: node, Home: t.TempDir(), Workspace: t.TempDir()})
+	root := t.TempDir()
+	web := filepath.Join(root, "packages", "bundle", "web-app")
+	if err := os.MkdirAll(web, 0755); err != nil {
+		t.Fatal(err)
+	}
+	presets := filepath.Join(source, "lib", "presets.js")
+	original := `const native = () => ({ id: 'tool-executor-native', name: '@deepseek-ai/dsh-tool-executor-native' });`
+	if err := os.WriteFile(presets, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, bundled := range []bool{false, true} {
+		if bundled {
+			registry := filepath.Join(root, "packages", "core", "tool-registry-native", "lib")
+			if err := os.MkdirAll(registry, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(registry, "index.js"), []byte("export function apply() {}"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(web, "cordis.patch.yml"), []byte("- insert:\n    - id: ui-agent-team\n      name: '@deepseek-ai/dsh-client-ui-agent-team'\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		overlay, err := bridge.PrepareOverlay(context.Background(), source, profile, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(overlay)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), "- id: dsh-project") || strings.Contains(string(raw), "ui-agent-team") == bundled {
+			t.Fatalf("unexpected project overlay with bundled team=%t: %s", bundled, raw)
+		}
+		copied, err := os.ReadFile(filepath.Join(filepath.Dir(overlay), "runtime", "lib", "presets.js"))
+		if err != nil || strings.Contains(string(copied), "@deepseek-ai/dsh-tool-registry-native") != bundled {
+			t.Fatalf("unexpected native registry with bundled team=%t: %s, %v", bundled, copied, err)
+		}
+		if raw, err := os.ReadFile(presets); err != nil || string(raw) != original {
+			t.Fatal("project source must stay intact")
+		}
+	}
+}

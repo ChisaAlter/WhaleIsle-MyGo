@@ -58,7 +58,9 @@ func ReadRemoteTextPage(ctx context.Context, client *dsh.Client, sessionID, path
 	}
 	start, limit := float64(offset), float64(2000)
 	var out api.WorkspaceFileText
-	if err := client.Call(ctx, "workspaceFiles/read", map[string]any{"workspaceFileScopeId": sessionID, "path": path, "range": api.WorkspaceFileRange{Offset: &start, Limit: &limit}}, &out); err != nil {
+	args := workspaceFileArgs(sessionID, path)
+	args["range"] = api.WorkspaceFileRange{Offset: &start, Limit: &limit}
+	if err := client.Call(ctx, "workspaceFiles/read", args, &out); err != nil {
 		return TextPage{}, err
 	}
 	if out.Offset != start || (!out.Eof && out.Lines <= 0) {

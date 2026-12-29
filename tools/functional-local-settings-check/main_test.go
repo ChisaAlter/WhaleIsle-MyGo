@@ -41,7 +41,7 @@ func (a *localCallAudit) RoundTrip(r *http.Request) (*http.Response, error) {
 	path := r.URL.Path
 	a.mu.Lock()
 	a.paths[path]++
-	blocked := strings.Contains(path, "/session/prompt") || strings.Contains(path, "/session/modelCatalog") || strings.Contains(path, "/session/initializeDefaultModel") || strings.Contains(path, "/commands/execute") || strings.Contains(path, "/credentials/") || strings.Contains(path, "/account/") || strings.Contains(path, "/llm/")
+	blocked := strings.Contains(path, "/session/prompt") || strings.Contains(path, "/session/modelCatalog") || strings.Contains(path, "/session/initializeDefaultModel") || strings.Contains(path, "/models/catalog") || strings.Contains(path, "/models/initializeDefaultModel") || strings.Contains(path, "/commands/execute") || strings.Contains(path, "/credentials/") || strings.Contains(path, "/account/") || strings.Contains(path, "/llm/")
 	if blocked {
 		a.forbidden++
 	}
@@ -251,7 +251,7 @@ func runLocalSettingsComposer(t *testing.T, defaultSession bool) {
 			add("SET static provider directory", "pass", "declaration metadata only: "+stringCount(len(directory))+" entries; no discover/auth/key read")
 		}
 	}
-	add("CHAT model catalog", "not-run", "session/modelCatalog invokes provider listModels/resolve callbacks; no proof all registered adapters remain static, so not invoked")
+	add("CHAT model catalog", "not-run", "models/catalog invokes provider listModels/resolve callbacks; no proof all registered adapters remain static, so not invoked")
 	var baseline api.SkillInventorySnapshot
 	if e = client.Call(ctx, "skillInventory/list", map[string]any{"request": map[string]any{"cwd": workspace}}, &baseline); e != nil {
 		add("SET skill catalog", "blocked", failure(e))

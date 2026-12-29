@@ -160,8 +160,8 @@ func TestProviderCreatedBySettingsAnswers(t *testing.T) {
 	var offered bool
 	for time.Now().Before(catalogDeadline) && !offered {
 		var catalog json.RawMessage
-		if err := client.Call(ctx, "session/modelCatalog", map[string]any{}, &catalog); err != nil {
-			t.Fatalf("session/modelCatalog: %v", err)
+		if err := client.Call(ctx, "models/catalog", map[string]any{}, &catalog); err != nil {
+			t.Fatalf("models/catalog: %v", err)
 		}
 		offered = strings.Contains(string(catalog), e2eModel) && strings.Contains(string(catalog), "magpie")
 		if !offered {
@@ -239,7 +239,7 @@ func TestProviderCreatedBySettingsAnswers(t *testing.T) {
 	answerDeadline := time.Now().Add(90 * time.Second)
 	for time.Now().Before(answerDeadline) {
 		var page api.SessionEventsPage
-		if err := client.Call(ctx, "session/page", map[string]any{"request": pageRequest}, &page); err == nil {
+		if err := client.Call(ctx, "session/events", map[string]any{"request": pageRequest}, &page); err == nil {
 			for _, record := range page.Records {
 				data := string(record.Event.Data)
 				if strings.Contains(data, `"assistant"`) && strings.Contains(data, "OK") {
@@ -258,7 +258,7 @@ func TestProviderCreatedBySettingsAnswers(t *testing.T) {
 	defer mu.Unlock()
 	var page api.SessionEventsPage
 	show := ""
-	if err := client.Call(ctx, "session/page", map[string]any{"request": pageRequest}, &page); err == nil {
+	if err := client.Call(ctx, "session/events", map[string]any{"request": pageRequest}, &page); err == nil {
 		raw, _ := json.Marshal(page)
 		show = string(raw)
 	}

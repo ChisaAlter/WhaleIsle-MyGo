@@ -25,17 +25,17 @@ func TestPlatformSessionScope(t *testing.T) {
 		t.Fatal("accepted authority override")
 	}
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/dshd-platform/session" || r.Header.Get("Authorization") != "Bearer publisher-fixture" {
+		if r.URL.Path != "/dshd-platform/session" || r.Header.Get("Authorization") != "Bearer publisher-fixture" || r.Header.Get("Cookie") != "dsh-auth-local=fixture" {
 			t.Error("wrong scoped request")
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"session": good})
 	}))
 	defer host.Close()
-	got, err := Fetch(context.Background(), host.URL, "publisher-fixture")
+	got, err := Fetch(context.Background(), host.URL, "publisher-fixture", "dsh-auth-local=fixture")
 	if err != nil || got.Token != good.Token {
 		t.Fatalf("session fixture: %v", err)
 	}
-	if _, err := Fetch(context.Background(), "https://external.example", "fixture"); err == nil {
+	if _, err := Fetch(context.Background(), "https://external.example", "fixture", ""); err == nil {
 		t.Fatal("accepted non-loopback Host")
 	}
 }

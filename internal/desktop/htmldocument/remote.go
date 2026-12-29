@@ -25,17 +25,25 @@ func OpenRemote(ctx context.Context, reader mediapreview.Caller, sid, path strin
 	if err != nil {
 		return nil, err
 	}
+	base := strings.ReplaceAll(path, `\`, "/")
+	var root string
+	if strings.HasPrefix(base, "/") || hasWindowsDrivePrefix(base) {
+		root, base = pathpkg.Split(base)
+	}
+	readAsset := func(ctx context.Context, asset string, limit int, current func() bool) ([]byte, error) {
+		return mediapreview.ReadSnapshot(ctx, reader, sid, root+asset, limit, current)
+	}
 	current := func() bool { return ctx.Err() == nil && valid != nil && valid() }
 	g := &resourceGraph{
 		valid: current,
 		remoteRead: func(assetPath string, limit int) ([]byte, error) {
-			return mediapreview.ReadSnapshot(ctx, reader, sid, assetPath, limit, current)
+			return readAsset(ctx, assetPath, limit, current)
 		},
 		files:  map[string]resourceFile{},
 		active: map[string]bool{},
 		report: ResourceReport{Bytes: len(data)},
 	}
-	d, err := openBytes(path, data, valid, g)
+	d, err := openBytes(base, data, valid, g)
 	if err != nil {
 		return nil, err
 	}
@@ -46,9 +54,9 @@ func OpenRemote(ctx context.Context, reader mediapreview.Caller, sid, path strin
 		current := func() bool { return ctx.Err() == nil && d.Valid() }
 		graph := &resourceGraph{valid: current, files: map[string]resourceFile{}, active: map[string]bool{}, report: ResourceReport{Bytes: len(data)}}
 		graph.remoteRead = func(asset string, limit int) ([]byte, error) {
-			return mediapreview.ReadSnapshot(ctx, reader, sid, asset, limit, current)
+			return readAsset(ctx, asset, limit, current)
 		}
-		prepared, report, err := prepareResourceGraph(graph, strings.ReplaceAll(path, `\`, "/"), string(data), current, true)
+		prepared, report, err := prepareResourceGraph(graph, base, string(data), current, true)
 		if err == nil && !current() {
 			err = errors.New("HTML session changed while preparing scripts")
 		}

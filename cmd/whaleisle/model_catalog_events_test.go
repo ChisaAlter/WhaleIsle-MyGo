@@ -21,13 +21,13 @@ func TestHandleModelCatalogEventDispatchesAllHostEvents(t *testing.T) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/session/initializeDefaultModel"):
+		case strings.HasSuffix(r.URL.Path, "/models/initializeDefaultModel"):
 			initCalls.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"type": "server-response", "rpcId": body["rpcId"],
 				"result": map[string]any{"ok": true, "value": map[string]any{}},
 			})
-		case strings.HasSuffix(r.URL.Path, "/session/modelCatalog"):
+		case strings.HasSuffix(r.URL.Path, "/models/catalog"):
 			catalogCalls.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"type": "server-response", "rpcId": body["rpcId"],

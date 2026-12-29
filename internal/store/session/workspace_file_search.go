@@ -14,12 +14,12 @@ import (
 // together with its desktop-only preferences. Its Host is never re-resolved
 // after a worker starts.
 type WorkspaceFileSearch struct {
-	store           *Store
-	client          *dsh.Client
-	endpoint        dsh.Endpoint
-	host, follow    uint64
-	session, path   string
-	scope, prefsKey string
+	store               *Store
+	client              *dsh.Client
+	endpoint            dsh.Endpoint
+	host, follow        uint64
+	session, path, root string
+	scope, prefsKey     string
 }
 
 func (s *Store) CaptureWorkspaceFileSearch(selected, root string, host uint64) *WorkspaceFileSearch {
@@ -36,7 +36,7 @@ func (s *Store) CaptureWorkspaceFileSearch(selected, root string, host uint64) *
 		return nil
 	}
 	return &WorkspaceFileSearch{store: s, client: s.client, endpoint: s.client.Endpoint,
-		host: host, follow: s.followGeneration, session: selected, path: path,
+		host: host, follow: s.followGeneration, session: selected, path: path, root: root,
 		scope: s.workspacePreferences.scope, prefsKey: preferenceHash("workspace-file-search", path)}
 }
 
@@ -68,7 +68,7 @@ func (r *WorkspaceFileSearch) Search(ctx context.Context, request api.WorkspaceF
 		return api.WorkspaceFileSearchResult{}, context.Canceled
 	}
 	var result api.WorkspaceFileSearchResult
-	if err := client.Call(ctx, "workspaceFiles/search", map[string]any{"workspaceFileScopeId": r.session, "request": request}, &result); err != nil {
+	if err := client.Call(ctx, "workspaceFiles/search", map[string]any{"workspaceFileScopeId": r.session, "location": api.WorkspaceLocation{Path: r.root}, "request": request}, &result); err != nil {
 		return api.WorkspaceFileSearchResult{}, err
 	}
 	s.mu.Lock()

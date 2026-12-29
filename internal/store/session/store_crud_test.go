@@ -223,9 +223,9 @@ func TestOpenWorkspacePathAccepted(t *testing.T) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/session/canOpenWorkspacePath"):
+		case strings.HasSuffix(r.URL.Path, "/desktopFiles/canOpen"):
 			rpcOK(w, body["rpcId"], true)
-		case strings.HasSuffix(r.URL.Path, "/session/openWorkspacePath"):
+		case strings.HasSuffix(r.URL.Path, "/desktopFiles/open"):
 			payload, _ := body["payload"].(map[string]any)
 			args, _ := payload["args"].(map[string]any)
 			req, _ := args["request"].(map[string]any)

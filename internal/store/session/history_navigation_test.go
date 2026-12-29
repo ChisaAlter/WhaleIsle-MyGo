@@ -94,7 +94,7 @@ func TestNativeHistoryTurnNavigationFixture(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			q := in.Payload.Args.Request
 			n := calls.Add(1)
-			if !strings.HasSuffix(r.URL.Path, "/session/page") || string(q.Address) != `{"kind":"session","sessionId":"main"}` || q.ThroughSeq == nil || *q.ThroughSeq != 200 || q.MaxMessages == nil || *q.MaxMessages != 500 || q.TurnWindow == nil || q.TurnWindow.MinMessages != 200 || q.TurnWindow.MinTurns != 2 {
+			if !strings.HasSuffix(r.URL.Path, "/session/events") || string(q.Address) != `{"kind":"session","sessionId":"main"}` || q.ThroughSeq == nil || *q.ThroughSeq != 200 || q.MaxMessages == nil || *q.MaxMessages != 500 || q.TurnWindow == nil || q.TurnWindow.MinMessages != 200 || q.TurnWindow.MinTurns != 2 {
 				wireErr.Store("incorrect canonical page request")
 			}
 			want := 180.

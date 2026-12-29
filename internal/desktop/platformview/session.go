@@ -52,7 +52,7 @@ func validHeader(k string) bool {
 
 // Fetch only talks to the captured loopback Host, never follows redirects and
 // never returns remote diagnostics (which might contain credentials).
-func Fetch(ctx context.Context, origin, publisherToken string) (Session, error) {
+func Fetch(ctx context.Context, origin, publisherToken, hostCookie string) (Session, error) {
 	u, e := url.Parse(origin)
 	if e != nil || u.Scheme != "http" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || publisherToken == "" {
 		return Session{}, errors.New("Platform Host unavailable")
@@ -66,6 +66,9 @@ func Fetch(ctx context.Context, origin, publisherToken string) (Session, error) 
 		return Session{}, errors.New("Platform session request failed")
 	}
 	req.Header.Set("Authorization", "Bearer "+publisherToken)
+	if hostCookie != "" {
+		req.Header.Set("Cookie", hostCookie)
+	}
 	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, e := client.Do(req)
 	if e != nil {

@@ -45,6 +45,21 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'env.ps1')
 
+function Install-StagedDesktopPlugins([string]$StageNode, [string]$Destination) {
+    $Vendor = Join-Path $Destination 'vendor'
+    $thirdParty = @((Join-Path $PSScriptRoot 'stage-third-party-plugins.mjs'), $Vendor)
+    if ($WithoutPaidAPIs) {
+        if (Test-Path -LiteralPath (Join-Path $Vendor 'dsh-deepseek-tools')) { throw 'Selected desktop resources already contain dsh-deepseek-tools; use resources without it for -WithoutPaidAPIs.' }
+        $thirdParty += '--without=dsh-deepseek-tools'
+    }
+    & $StageNode @thirdParty
+    if ($LASTEXITCODE -ne 0) { throw 'Third-party desktop plugin staging failed; staged files retained.' }
+    if ($AcpSource) {
+        & $StageNode (Join-Path $PSScriptRoot 'session-runtime-acp.mjs') $AcpSource $Destination
+        if ($LASTEXITCODE -ne 0) { throw 'ACP package snapshot failed; staged files retained.' }
+    }
+}
+
 # -SourceMode fork: the harness comes from the recorded fork source tree
 # (scripts/harness-fork/pin.json) instead of a copy of an installed graph, so a
 # harness bump is one merge there, not a new staging round. Desktop plugins are
@@ -72,15 +87,12 @@ function Invoke-HarnessForkStage([string]$ForkWork, [string]$Tag, [string]$Desti
     $Version = (Get-Content -LiteralPath (Join-Path $Tree 'apps\cli\package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
     if ($Entry.ref -ne ('dsh-v' + $Version)) { throw "The built tree reports $Version but the pin stages $($Entry.ref); the fork records another harness version." }
     if (-not $Destination) { $Destination = Join-Path $ProjectRoot ('runtime-' + ($Version -replace '-rc\.(\d+)$', '-rc$1')) }
-    $Stage = @((Join-Path $ForkScripts 'stage.mjs'), 'stage', $Tree, '--dest', $Destination, '--work', $ForkWork)
+    $Stage = @((Join-Path $ForkScripts 'stage.mjs'), 'stage', $Tree, '--tag', $Tag, '--dest', $Destination, '--work', $ForkWork)
     if ($NodeExe) { $Stage += @('--node', $NodeExe) }
     if ($Resources) { $Stage += @('--desktop-resources', $Resources) }
     & node @Stage
     if ($LASTEXITCODE -ne 0) { throw 'Staging the fork build failed; the staged directory was left for diagnosis.' }
-    $thirdParty = @((Join-Path $PSScriptRoot 'stage-third-party-plugins.mjs'), (Join-Path $Destination 'vendor'))
-    if ($WithoutPaidAPIs) { $thirdParty += '--without=dsh-deepseek-tools' }
-    & node @thirdParty
-    if ($LASTEXITCODE -ne 0) { throw 'Third-party desktop plugin staging failed; staged files retained.' }
+    Install-StagedDesktopPlugins -StageNode 'node' -Destination $Destination
     if ($Resources) {
         $Complete = @((Join-Path $ForkScripts 'stage.mjs'), 'complete', $Destination)
         if ($Legacy) { $Complete += @('--legacy-vendor', $Legacy) }
@@ -100,33 +112,25 @@ if ($RuntimeSourceResources) {
     $StageNode = Join-Path $RuntimeSourceResources 'runtime\primary-runtime\dependencies\node\bin\node.exe'
     if (-not (Test-Path -LiteralPath $StageNode -PathType Leaf)) { throw 'The selected original resources directory has no bundled Node runtime.' }
     $InstalledHost = Get-Content -LiteralPath (Join-Path $RuntimeSourceResources 'vendor\deepseek-harness\package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $InstalledDesktop = $InstalledHost.version -match '^0\.2\.2-rc\.\d+$' -or $InstalledHost.version -eq '0.4.1-alpha.1'
     if (-not $RuntimeDestination) {
-        $DestinationName = if ($InstalledHost.version -match '^0\.2\.2-rc\.\d+$') { 'runtime-' + ($InstalledHost.version -replace '-rc\.(\d+)$', '-rc$1') } else { 'runtime' }
+        $DestinationName = if ($InstalledDesktop) { 'runtime-' + ($InstalledHost.version -replace '-rc\.(\d+)$', '-rc$1') } else { 'runtime' }
         $RuntimeDestination = Join-Path (Split-Path -Parent $PSScriptRoot) $DestinationName
     }
     if ($InstalledHost.version -eq '0.2.1-rc.4') {
         if (-not $DesktopSourceRoot) { throw 'DesktopSourceRoot is required for rc.4 main task/IM plugins.' }
         if (-not $LegacyVendor) { $LegacyVendor = Join-Path (Split-Path -Parent $PSScriptRoot) 'runtime\vendor' }
         & $StageNode (Join-Path $PSScriptRoot 'session-runtime-complete.mjs') stage $RuntimeSourceResources $RuntimeDestination $DesktopSourceRoot $DesktopSourceRevision $LegacyVendor
-    } elseif ($InstalledHost.version -match '^0\.2\.2-rc\.\d+$') {
+    } elseif ($InstalledDesktop) {
         if (-not $LegacyVendor) { $LegacyVendor = Join-Path (Split-Path -Parent $PSScriptRoot) 'runtime\vendor' }
         & $StageNode (Join-Path $PSScriptRoot 'session-runtime-complete.mjs') stage-installed $RuntimeSourceResources $RuntimeDestination $LegacyVendor
     } else {
         & $StageNode (Join-Path $PSScriptRoot 'session-runtime.mjs') stage $RuntimeSourceResources $RuntimeDestination
     }
     if ($LASTEXITCODE -ne 0) { throw 'Compatible Host staging failed; the original runtime and session files were not changed.' }
-    Assert-HostComposition $RuntimeDestination $StageNode
-    # The staged tree has to carry the tracked third-party plugins too: the mount
-    # row resolves by package name, so a stage without them boots and silently
-    # lacks the tools. -WithoutPaidAPIs names the build that wants exactly that.
-    $thirdParty = @((Join-Path $PSScriptRoot 'stage-third-party-plugins.mjs'), (Join-Path $RuntimeDestination 'vendor'))
-    if ($WithoutPaidAPIs) { $thirdParty += '--without=dsh-deepseek-tools' }
-    & $StageNode @thirdParty
-    if ($LASTEXITCODE -ne 0) { throw 'Third-party desktop plugin staging failed; staged files retained.' }
-    if ($AcpSource) {
-        & $StageNode (Join-Path $PSScriptRoot 'session-runtime-acp.mjs') $AcpSource $RuntimeDestination
-        if ($LASTEXITCODE -ne 0) { throw 'ACP package snapshot failed; staged files retained.' }
-    }
+    & $StageNode (Join-Path $PSScriptRoot 'session-runtime-composition.mjs') verify $RuntimeDestination
+    if ($LASTEXITCODE -ne 0) { throw 'Installed Host composition verification failed; staged files retained.' }
+    Install-StagedDesktopPlugins -StageNode $StageNode -Destination $RuntimeDestination
     return
 }
 if ($SourceMode -eq 'current') {

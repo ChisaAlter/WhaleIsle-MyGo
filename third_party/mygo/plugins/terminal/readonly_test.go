@@ -1,10 +1,41 @@
 package terminal
 
 import (
+	"io"
+	"testing"
+
 	"github.com/egoist/mygo/plugins/terminal/internal/vt"
 	"github.com/egoist/mygo/ui"
-	"testing"
 )
+
+type terminalInputRecorder struct {
+	writes []string
+}
+
+func (r *terminalInputRecorder) Write(p []byte) (int, error) {
+	r.writes = append(r.writes, "reply:"+string(p))
+	if len(r.writes) == 3 {
+		return 0, io.EOF
+	}
+	return len(p), nil
+}
+
+func (r *terminalInputRecorder) WriteUserInput(p []byte) (int, error) {
+	r.writes = append(r.writes, "typed:"+string(p))
+	return len(p), nil
+}
+
+func TestHostTerminalTracksInputSourceAcrossQueue(t *testing.T) {
+	term := new(Terminal)
+	term.in.push([]byte("first"), false)
+	term.Send([]byte("second"))
+	term.in.push([]byte("third"), false)
+	var recorder terminalInputRecorder
+	term.in.run(&recorder)
+	if len(recorder.writes) != 3 || recorder.writes[0] != "reply:first" || recorder.writes[1] != "typed:second" || recorder.writes[2] != "reply:third" {
+		t.Fatal(recorder.writes)
+	}
+}
 
 // These tests do not call New, Load, Feed, or any native vt function.
 func TestHostTerminalReadOnlyQueueDropsWithoutReplay(t *testing.T) {
@@ -15,7 +46,7 @@ func TestHostTerminalReadOnlyQueueDropsWithoutReplay(t *testing.T) {
 	}
 	term.SetReadOnly(true)
 	term.Send([]byte("typed"))
-	term.in.push([]byte("focus/mouse/emulator reply"))
+	term.in.push([]byte("focus/mouse/emulator reply"), false)
 	if len(term.in.queue) != 0 || !term.ReadOnly() {
 		t.Fatal("read-only input enqueued")
 	}
@@ -24,7 +55,7 @@ func TestHostTerminalReadOnlyQueueDropsWithoutReplay(t *testing.T) {
 		t.Fatal("old input replayed")
 	}
 	term.Send([]byte("new explicit input"))
-	if len(term.in.queue) != 1 || string(term.in.queue[0]) != "new explicit input" {
+	if len(term.in.queue) != 1 || string(term.in.queue[0].data) != "new explicit input" || !term.in.queue[0].typed {
 		t.Fatal(term.in.queue)
 	}
 }

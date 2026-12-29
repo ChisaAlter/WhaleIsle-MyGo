@@ -190,6 +190,26 @@ test('apply registers every tool with a when gate and effect cleanup', () => {
   assert.equal(listeners[0].event, 'agent/turn-stopping');
 });
 
+test('scoped Captain tools are visible only after the serial Host bot probe', async () => {
+  const hooks = new Map();
+  let tools;
+  const bot = { id: 'bot' }, ordinary = { id: 'ordinary' };
+  await withFetch(async (_url, options) => jsonResponse(JSON.parse(options.body).sessionId === 'bot' ? 200 : 403, { ok: true }), async () => {
+    apply({
+      tools: { include(registry) { tools = registry; return () => {}; } },
+      on: (event, fn) => hooks.set(event, fn),
+      effect: fn => fn(),
+    });
+    assert.deepEqual(tools.getAll(bot), []);
+    await hooks.get('agent/created')({ agent: ordinary });
+    await hooks.get('agent/created')({ agent: bot });
+    assert.deepEqual(tools.getAll(ordinary), []);
+    assert.equal(tools.get('bot_work_start', ordinary), undefined);
+    assert.equal(tools.getAll(bot).length, 10);
+    assert.equal(tools.get('bot_work_start', bot).name, 'bot_work_start');
+  });
+});
+
 test('registers the three work execution tools', () => {
   const names = botItemsToolDefinitions().map(def => def.name);
   for (const want of ['bot_work_start', 'bot_work_list', 'bot_work_status']) {

@@ -119,6 +119,7 @@ type SubagentCatalogEntry struct {
 
 // ViewState is a UI-safe snapshot of the store.
 type ViewState struct {
+	pluginProposals          map[string]string
 	SubagentCatalog          []SubagentCatalogEntry
 	SidebarSubagentActivity  map[string]SidebarSubagentActivity
 	TrajectoryRequests       []TrajectoryRequest
@@ -570,6 +571,7 @@ type Store struct {
 	permissionOptions                    []PermissionOption
 	permissionCatalogRevision            uint64
 	permissionProjection                 permissionProjectionState
+	pluginProposals                      pluginProposalProjection
 	permissionsErr                       error
 	permissionsFault                     *state.Fault
 	agentPresetOptions                   []AgentPresetOption
@@ -2299,6 +2301,7 @@ func (s *Store) ensureViewCacheLocked() {
 		st.NativeModelLabelGeneration = s.nativeContributions.modelLabel
 		st.nativeCommandGenerations = s.nativeContributions.ports
 		st.PermissionCatalogRevision = s.permissionCatalogRevision
+		st.pluginProposals = s.pluginProposals.names
 		st.ComposerSessionGeneration = s.followGeneration
 		s.snapshotModelsLocked(&st)
 		st.HistoryNavigation = s.historyNavigationSnapshotLocked()
@@ -2882,7 +2885,7 @@ func (s *Store) SetPresentation(ctx context.Context, sessionID, title string) {
 	}()
 }
 
-// OpenWorkspacePath calls session/openWorkspacePath (Electron open-in-app).
+// OpenWorkspacePath calls desktopFiles/open (Electron open-in-app).
 // action is optional (e.g. "reveal"); application is an id from workspacePathApplications.
 func (s *Store) OpenWorkspacePath(ctx context.Context, path, action, application string) {
 	path = strings.TrimSpace(path)
@@ -2893,8 +2896,8 @@ func (s *Store) OpenWorkspacePath(ctx context.Context, path, action, application
 		return
 	}
 	go func() {
-		var can api.CanOpenWorkspacePathResult
-		if err := client.Call(ctx, "session/canOpenWorkspacePath", map[string]any{}, &can); err == nil && !can {
+		var can api.CanOpenResult
+		if err := client.Call(ctx, "desktopFiles/canOpen", map[string]any{}, &can); err == nil && !can {
 			s.mu.Lock()
 			if s.client != client || s.eventsGeneration != hostGeneration {
 				s.mu.Unlock()
@@ -2906,15 +2909,15 @@ func (s *Store) OpenWorkspacePath(ctx context.Context, path, action, application
 			s.fire()
 			return
 		}
-		req := api.SessionOpenWorkspacePathRequest{Path: path}
+		req := api.DesktopFileOpenRequest{Path: path}
 		if a := strings.TrimSpace(action); a != "" {
 			req.Action = &a
 		}
 		if app := strings.TrimSpace(application); app != "" {
 			req.Application = &app
 		}
-		var out api.SessionOpenWorkspacePathValue
-		err := client.Call(ctx, "session/openWorkspacePath", map[string]any{"request": req}, &out)
+		var out api.DesktopFileOpenValue
+		err := client.Call(ctx, "desktopFiles/open", map[string]any{"request": req}, &out)
 		s.mu.Lock()
 		if s.client != client || s.eventsGeneration != hostGeneration {
 			s.mu.Unlock()
@@ -2933,8 +2936,8 @@ func (s *Store) OpenWorkspacePath(ctx context.Context, path, action, application
 	}()
 }
 
-// ListWorkspacePathApplications calls session/workspacePathApplications.
-func (s *Store) ListWorkspacePathApplications(ctx context.Context, path string) ([]api.WorkspacePathApplicationsResultItem, error) {
+// ListWorkspacePathApplications calls desktopFiles/applications.
+func (s *Store) ListWorkspacePathApplications(ctx context.Context, path string) ([]api.ApplicationsResultItem, error) {
 	path = strings.TrimSpace(path)
 	s.mu.Lock()
 	client := s.client
@@ -2942,9 +2945,9 @@ func (s *Store) ListWorkspacePathApplications(ctx context.Context, path string) 
 	if client == nil || path == "" {
 		return nil, nil
 	}
-	var out api.WorkspacePathApplicationsResult
-	err := client.Call(ctx, "session/workspacePathApplications", map[string]any{
-		"request": api.WorkspacePathApplicationsRequest{Path: path},
+	var out api.ApplicationsResult
+	err := client.Call(ctx, "desktopFiles/applications", map[string]any{
+		"request": api.ApplicationsRequest{Path: path},
 	}, &out)
 	if err != nil {
 		return nil, err

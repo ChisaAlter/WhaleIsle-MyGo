@@ -6,7 +6,7 @@ import (
 )
 
 // ProcessRecordLimit bounds a long-running observer without removing the
-// session/page path to older durable records.
+// session/events path to older durable records.
 const ProcessRecordLimit = 400
 
 // FoldProcessFrame follows the pinned session/follow snapshot/event contract.

@@ -503,7 +503,7 @@ func (p *jsParser) parseZodCtor() (*Schema, error) {
 			s.Elem = args[1]
 		}
 		return s, nil
-	case "object":
+	case "object", "strictObject":
 		return p.parseZodObject()
 	case "lazy":
 		p.pos++

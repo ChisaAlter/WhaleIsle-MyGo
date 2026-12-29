@@ -5259,6 +5259,7 @@ func mainView(c *ui.Context) {
 						visualReplyState = session.VisualReplyState{}
 					}
 					groupRoom, groupMembers := state.assistantGroupMembers(snap.SelectedID)
+					fileRoot := snap.SelectedCwd
 					fileNavigation := files.Model{
 						BindingID: fileBindingID, SessionID: snap.SelectedID, WorkspaceRoot: snap.SelectedCwd,
 						Tabs: &fileTabs, SelectedFile: &selectedFile,
@@ -5266,15 +5267,16 @@ func mainView(c *ui.Context) {
 						Editing: &fileEditing, EditDraft: &fileEditDraft,
 						EditStatus: &fileEditStatus, StatNote: &state.fileStatNote,
 						ReadTextPageContext: func(ctx context.Context, rel string, offset int64) (workspacefs.TextPage, error) {
-							return workspacefs.ReadRemoteTextPage(ctx, fileClient, fileSessionID, rel, offset)
+							return workspacefs.ReadRemoteTextPage(ctx, fileClient, fileSessionID, session.HostWorkspacePath(fileRoot, rel), offset)
 						},
 						ReadRemoteContext: func(ctx context.Context, rel string) (string, error) {
-							return workspacefs.ReadRemoteText(ctx, fileClient, rel, workspacefs.DefaultMaxReadBytes)
+							page, err := workspacefs.ReadRemoteTextPage(ctx, fileClient, fileSessionID, session.HostWorkspacePath(fileRoot, rel), 0)
+							return page.Text, err
 						},
 						StatRemoteContext: func(ctx context.Context, rel string) string {
-							return workspacePreviewStat(ctx, fileClient, fileSessionID, rel)
+							return workspacePreviewStat(ctx, fileClient, fileSessionID, fileRoot, rel)
 						},
-						ReadTableContext: remoteWorkbookReader(sessions, fileClient, snap.SelectedID),
+						ReadTableContext: remoteWorkbookReader(sessions, fileClient, snap.SelectedID, fileRoot),
 						ImageGeneration:  snap.StopGeneration,
 						ReadImageContext: state.workspaceImageReader(sessions, fileClient, st, snap.SelectedID, snap.SelectedCwd),
 					}
@@ -5813,23 +5815,13 @@ func mainView(c *ui.Context) {
 							sessions.CycleSpeechProvider(context.Background())
 						},
 						OnWatchWorkspaceDirectoryContext: func(ctx context.Context, rel string, changed func()) error {
-							path := strings.TrimRight(strings.ReplaceAll(workspaceRoot, `\`, "/"), "/")
-							if rel != "" {
-								path += "/" + rel
-							}
-							if path == "" {
-								path = "/"
-							}
-							return workspacefs.WatchRemoteDirectory(ctx, fileMux, fileSessionID, path, changed)
+							return workspacefs.WatchRemoteDirectory(ctx, fileMux, fileSessionID, session.HostWorkspacePath(fileRoot, rel), changed)
 						},
 						OnListWorkspaceFilesContext: func(ctx context.Context, rel string) ([]workspacefs.Entry, error) {
-							return workspacefs.ListRemoteDirScoped(ctx, fileClient, fileSessionID, rel)
+							return workspacefs.ListRemoteDirScoped(ctx, fileClient, fileSessionID, session.HostWorkspacePath(fileRoot, rel))
 						},
 						OnListWorkspaceFiles: func(rel string) ([]workspacefs.Entry, error) {
-							state.dshMu.Lock()
-							client := state.dshClient
-							state.dshMu.Unlock()
-							return workspacefs.ListRemoteDir(context.Background(), client, rel)
+							return workspacefs.ListRemoteDirScoped(context.Background(), fileClient, fileSessionID, session.HostWorkspacePath(fileRoot, rel))
 						},
 						OnReadWorkspaceTableContext: fileNavigation.ReadTableContext,
 						OnReadWorkspaceImageContext: fileNavigation.ReadImageContext,
@@ -5841,14 +5833,11 @@ func mainView(c *ui.Context) {
 						OnReadWorkspaceFileContext:     fileNavigation.ReadRemoteContext,
 						OnStatWorkspaceFileContext:     fileNavigation.StatRemoteContext,
 						OnReadWorkspaceFile: func(rel string) (string, error) {
-							state.dshMu.Lock()
-							client := state.dshClient
-							state.dshMu.Unlock()
-							return workspacefs.ReadRemoteText(context.Background(), client, rel, workspacefs.DefaultMaxReadBytes)
+							return fileNavigation.ReadRemoteContext(context.Background(), rel)
 						},
 						FileStatNote: &state.fileStatNote,
 						OnStatWorkspaceFile: func(rel string) string {
-							return workspacePreviewStat(context.Background(), fileClient, fileSessionID, rel)
+							return fileNavigation.StatRemoteContext(context.Background(), rel)
 						},
 						OnIndexWorkspace: func(root string) []string {
 							state.mu.Lock()

@@ -24,14 +24,14 @@ func TestModelCatalogPendingTracksInitializeDefaultModelLifecycle(t *testing.T) 
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/session/initializeDefaultModel"):
+		case strings.HasSuffix(r.URL.Path, "/models/initializeDefaultModel"):
 			select {
 			case initEntered <- struct{}{}:
 			default:
 			}
 			<-releaseInit
 			rpcOK(w, body["rpcId"], map[string]any{})
-		case strings.HasSuffix(r.URL.Path, "/session/modelCatalog"):
+		case strings.HasSuffix(r.URL.Path, "/models/catalog"):
 			select {
 			case catalogEntered <- struct{}{}:
 			default:
@@ -101,7 +101,7 @@ func TestRefreshModelCatalogPublishesLoadingStateAcrossEmptyReloads(t *testing.T
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		if strings.HasSuffix(r.URL.Path, "/session/modelCatalog") {
+		if strings.HasSuffix(r.URL.Path, "/models/catalog") {
 			entered <- struct{}{}
 			<-release
 			rpcOK(w, body["rpcId"], map[string]any{
@@ -177,7 +177,7 @@ func TestLoadNativeCommandModelClearsInFlightRefreshModelCatalogLoading(t *testi
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body map[string]any
 				_ = json.NewDecoder(r.Body).Decode(&body)
-				if strings.HasSuffix(r.URL.Path, "/session/modelCatalog") {
+				if strings.HasSuffix(r.URL.Path, "/models/catalog") {
 					n := callCount.Add(1)
 					if n == 1 {
 						select {
@@ -276,14 +276,14 @@ func TestBeginEventsReconnectClearsInFlightBootstrapAndCatalogLoading(t *testing
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/session/initializeDefaultModel"):
+		case strings.HasSuffix(r.URL.Path, "/models/initializeDefaultModel"):
 			select {
 			case initEntered <- struct{}{}:
 			default:
 			}
 			<-releaseInit
 			rpcOK(w, body["rpcId"], map[string]any{})
-		case strings.HasSuffix(r.URL.Path, "/session/modelCatalog"):
+		case strings.HasSuffix(r.URL.Path, "/models/catalog"):
 			rpcOK(w, body["rpcId"], map[string]any{
 				"default": map[string]any{"provider": "deepseek-official", "model": "deepseek-chat"},
 				"groups": []map[string]any{{
@@ -358,7 +358,7 @@ func TestEnsureDefaultModelIdempotentAndInitializeDefaultModelReseeds(t *testing
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/session/initializeDefaultModel"):
+		case strings.HasSuffix(r.URL.Path, "/models/initializeDefaultModel"):
 			initHits.Add(1)
 			select {
 			case initEntered <- struct{}{}:
@@ -370,7 +370,7 @@ func TestEnsureDefaultModelIdempotentAndInitializeDefaultModelReseeds(t *testing
 				return
 			}
 			rpcOK(w, body["rpcId"], map[string]any{})
-		case strings.HasSuffix(r.URL.Path, "/session/modelCatalog"):
+		case strings.HasSuffix(r.URL.Path, "/models/catalog"):
 			catalogHits.Add(1)
 			select {
 			case <-releaseCatalog:

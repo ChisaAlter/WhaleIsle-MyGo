@@ -82,7 +82,8 @@ if(process.argv[2]==='configure'){
       if(id!==undefined)result(id,{});return;
     }
     if(method!=='session/prompt')return result(id,{});
-    const text=params.prompt.map(x=>x.text||'').join('');const sid=params.sessionId;
+    const latest=params.prompt.findLast(block=>block.type==='text')?.text??'';
+    const text=latest.split('\n\nUser:\n').at(-1);const sid=params.sessionId;
     result(id,{});
     update(sid,{sessionUpdate:'agent_thought_chunk',messageId:'thought-'+id,content:{type:'text',text:'QA_ACP_THOUGHT '+text}});
     if(text.includes('QA_ACP_WAIT')){waiting=sid;update(sid,{sessionUpdate:'agent_message_chunk',messageId:'reply-'+id,content:{type:'text',text:'QA_ACP_WAITING'}});return}

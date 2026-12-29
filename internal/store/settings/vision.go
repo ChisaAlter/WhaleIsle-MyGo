@@ -65,7 +65,7 @@ func visionRoutesFromCatalog(catalog api.ModelCatalog) ([]VisionRoute, string) {
 }
 
 // ApplyModelCatalog updates vision routes from an already-fetched
-// session/modelCatalog payload without issuing a duplicate RPC.
+// models/catalog payload without issuing a duplicate RPC.
 func (s *Store) ApplyModelCatalog(catalog api.ModelCatalog) {
 	routes, catalogErr := visionRoutesFromCatalog(catalog)
 	s.mu.Lock()
@@ -80,7 +80,7 @@ func (s *Store) ApplyModelCatalog(catalog api.ModelCatalog) {
 	s.fire()
 }
 
-// RefreshImageCatalog reads only session/modelCatalog, without changing or
+// RefreshImageCatalog reads only models/catalog, without changing or
 // depending on the global vision fallback configuration.
 func (s *Store) RefreshImageCatalog(ctx context.Context) {
 	s.mu.Lock()
@@ -94,7 +94,7 @@ func (s *Store) RefreshImageCatalog(ctx context.Context) {
 	s.fire()
 	go func() {
 		var catalog api.ModelCatalog
-		err := client.Call(ctx, "session/modelCatalog", map[string]any{}, &catalog)
+		err := client.Call(ctx, "models/catalog", map[string]any{}, &catalog)
 		var routes []VisionRoute
 		var catalogErr string
 		if err == nil {

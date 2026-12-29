@@ -583,6 +583,7 @@ func (s *Store) applyFollowFrameParsedLocked(parsed parsedFollowFrame) bool {
 			s.applyQueueValuesLocked(snap.Projections.Values, snap.Projections.AsOfSeq)
 			s.applyQuestionValuesLocked(snap.Projections.Values, snap.Projections.AsOfSeq)
 			s.applyPermissionValuesLocked(snap.Projections.Values, snap.Projections.AsOfSeq)
+			s.applyPluginProposalValuesLocked(snap.Projections.Values, snap.Projections.AsOfSeq)
 			s.applyModelValuesLocked(snap.Projections.Values, snap.Projections.AsOfSeq)
 			s.applyContextValuesLocked(snap.Projections.Values, snap.Projections.AsOfSeq)
 			s.applyPlanModeValuesLocked(snap.Projections.Values, snap.Projections.AsOfSeq)

@@ -58,9 +58,9 @@ func TestB26RemotePageUsesLineCursor(t *testing.T) {
 					RPCID   string `json:"rpcId"`
 					Payload struct {
 						Args struct {
-							Scope string                          `json:"workspaceFileScopeId"`
-							Path  string                          `json:"path"`
-							Range struct{ Offset, Limit float64 } `json:"range"`
+							Scope    string                          `json:"workspaceFileScopeId"`
+							Location struct{ Path string }           `json:"location"`
+							Range    struct{ Offset, Limit float64 } `json:"range"`
 						} `json:"args"`
 					} `json:"payload"`
 				}
@@ -68,7 +68,7 @@ func TestB26RemotePageUsesLineCursor(t *testing.T) {
 					t.Error(err)
 				}
 				args := request.Payload.Args
-				if args.Scope != "session-B26" || args.Path != "large.txt" || args.Range.Offset != float64(start) || args.Range.Limit != 2000 {
+				if args.Scope != "session-B26" || args.Location.Path != "large.txt" || args.Range.Offset != float64(start) || args.Range.Limit != 2000 {
 					t.Errorf("missing session scope or wrong page args: %+v", args)
 				}
 				json.NewEncoder(w).Encode(map[string]any{"type": "server-response", "rpcId": request.RPCID, "result": map[string]any{"ok": true, "value": map[string]any{"offset": start, "lines": 2, "text": "next\nlast", "eof": true, "version": "v1"}}})

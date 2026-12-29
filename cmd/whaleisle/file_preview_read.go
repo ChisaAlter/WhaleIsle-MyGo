@@ -7,12 +7,13 @@ import (
 
 	"whaleisle/internal/desktop/workspacefs"
 	"whaleisle/internal/dsh"
+	"whaleisle/internal/store/session"
 )
 
 // The caller captures the client and session from the same frame as
 // FileBindingID. Never resolve a newly selected Host or Session on a worker.
-func workspacePreviewStat(ctx context.Context, client *dsh.Client, sessionID, rel string) string {
-	st, err := workspacefs.StatRemoteScoped(ctx, client, sessionID, rel)
+func workspacePreviewStat(ctx context.Context, client *dsh.Client, sessionID, root, rel string) string {
+	st, err := workspacefs.StatRemoteScoped(ctx, client, sessionID, session.HostWorkspacePath(root, rel))
 	if err != nil {
 		return ""
 	}

@@ -839,7 +839,7 @@ func (s *Service) bindBotRouteModel(m *dshbotstore.RoutineModel, ep harness.Endp
 		if !live() {
 			return out, false, fmt.Errorf("Bot view changed")
 		}
-		if client.Call(ctx, "session/modelCatalog", map[string]any{}, &raw) == nil {
+		if client.Call(ctx, "models/catalog", map[string]any{}, &raw) == nil {
 			_ = pluginrpc.DecodeDshbotRouteModels(raw, &out.Options)
 		}
 		raw = nil

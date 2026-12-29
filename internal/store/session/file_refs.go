@@ -75,7 +75,7 @@ func (s *Store) QueryAgentReferences(ctx context.Context, token uint64, address 
 }
 
 func queryReferenceCandidates(ctx context.Context, client *dsh.Client, id, query string, quoted bool) ([]ReferenceCandidate, error) {
-	var files api.ListResult
+	var files api.ListResult2
 	var refs api.CandidatesResult
 	var fileErr, refErr error
 	var wg sync.WaitGroup

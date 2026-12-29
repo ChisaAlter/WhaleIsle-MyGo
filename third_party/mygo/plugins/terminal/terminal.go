@@ -262,7 +262,7 @@ func New(opts Options) (*Terminal, error) {
 	t.size = gridSize{80, 24, 8, 16}
 	var err error
 	t.term, err = vt.NewTerminal(80, 24, vt.Effects{
-		WritePTY:     func(p []byte) { t.in.push(append([]byte(nil), p...)) },
+		WritePTY:     func(p []byte) { t.in.push(append([]byte(nil), p...), false) },
 		Bell:         func() { t.events.bells++ },
 		TitleChanged: func() { t.events.title = true },
 		RenderHold:   t.renderHold,
@@ -777,7 +777,7 @@ func (t *Terminal) Snapshot() []byte {
 // Send sends data to the program as if typed.
 func (t *Terminal) Send(data []byte) {
 	if len(data) > 0 {
-		t.in.push(append([]byte(nil), data...))
+		t.in.push(append([]byte(nil), data...), true)
 	}
 }
 
@@ -1142,7 +1142,7 @@ func unhex(c byte) (byte, bool) {
 type inputQueue struct {
 	mu       sync.Mutex
 	cond     *sync.Cond
-	queue    [][]byte
+	queue    []terminalInput
 	closed   bool
 	readOnly bool
 }
@@ -1153,11 +1153,16 @@ func (q *inputQueue) init() {
 	}
 }
 
-func (q *inputQueue) push(p []byte) {
+type terminalInput struct {
+	data  []byte
+	typed bool
+}
+
+func (q *inputQueue) push(p []byte, typed bool) {
 	q.mu.Lock()
 	q.init()
 	if !q.closed && !q.readOnly {
-		q.queue = append(q.queue, p)
+		q.queue = append(q.queue, terminalInput{data: p, typed: typed})
 		q.cond.Signal()
 	}
 	q.mu.Unlock()
@@ -1173,6 +1178,7 @@ func (q *inputQueue) close() {
 }
 
 func (q *inputQueue) run(w io.Writer) {
+	user, _ := w.(interface{ WriteUserInput([]byte) (int, error) })
 	for {
 		q.mu.Lock()
 		q.init()
@@ -1186,7 +1192,11 @@ func (q *inputQueue) run(w io.Writer) {
 		p := q.queue[0]
 		q.queue = q.queue[1:]
 		q.mu.Unlock()
-		if _, err := w.Write(p); err != nil {
+		write := w.Write
+		if p.typed && user != nil {
+			write = user.WriteUserInput
+		}
+		if _, err := write(p.data); err != nil {
 			q.close()
 			return
 		}

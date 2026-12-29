@@ -100,7 +100,7 @@ func TestNativeAgentLiveNavigationFixture(t *testing.T) {
 				rows = []any{map[string]any{"id": "child", "mode": "continuable", "label": "Child"}}
 			}
 			rpcOK(w, body["rpcId"], map[string]any{"values": map[string]any{"subagentCatalog": rows}})
-		case strings.HasSuffix(r.URL.Path, "/session/page"):
+		case strings.HasSuffix(r.URL.Path, "/session/events"):
 			req := args["request"].(map[string]any)
 			address := req["address"].(map[string]any)
 			if address["kind"] != "subagent" || address["parentSessionId"] != "root" || address["childSessionId"] != "child" || address["mode"] != "continuable" || req["throughSeq"] != float64(31) || req["beforeSeq"] != float64(25) {

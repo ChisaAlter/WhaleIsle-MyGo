@@ -251,8 +251,8 @@ func (s *Store) OpenCapturedSkillDirectory(ctx context.Context, ticket SkillDire
 		return
 	}
 	rpc := &dsh.Client{Endpoint: r.endpoint, HTTP: t.client.HTTP}
-	var can api.CanOpenWorkspacePathResult
-	err := rpc.Call(ctx, "session/canOpenWorkspacePath", map[string]any{}, &can)
+	var can api.CanOpenResult
+	err := rpc.Call(ctx, "desktopFiles/canOpen", map[string]any{}, &can)
 	if err == nil && !can {
 		err = fmt.Errorf("Directory opening is unavailable on this Host")
 	}
@@ -263,8 +263,8 @@ func (s *Store) OpenCapturedSkillDirectory(ctx context.Context, ticket SkillDire
 		err = fmt.Errorf("Skill directory target changed; refresh before opening")
 	}
 	if err == nil {
-		var out api.SessionOpenWorkspacePathValue
-		err = rpc.Call(ctx, "session/openWorkspacePath", map[string]any{"request": api.SessionOpenWorkspacePathRequest{Path: directory}}, &out)
+		var out api.DesktopFileOpenValue
+		err = rpc.Call(ctx, "desktopFiles/open", map[string]any{"request": api.DesktopFileOpenRequest{Path: directory}}, &out)
 		if err == nil && !out.Opened {
 			err = fmt.Errorf("Host did not open the Skill directory")
 		}

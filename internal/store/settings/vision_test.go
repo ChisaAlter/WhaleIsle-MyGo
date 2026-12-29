@@ -23,7 +23,7 @@ func TestVisionSettingsContract(t *testing.T) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/settings/describe"):
 			rpcOK(w, body["rpcId"], map[string]any{"writable": true, "namespaces": []any{map[string]any{"ns": VisionNamespace, "revision": 7, "schema": map[string]any{"type": "object"}, "value": map[string]any{"provider": "stale", "model": "old", "timeoutMs": 123}}}})
-		case strings.HasSuffix(r.URL.Path, "/session/modelCatalog"):
+		case strings.HasSuffix(r.URL.Path, "/models/catalog"):
 			rpcOK(w, body["rpcId"], map[string]any{"groups": []any{map[string]any{"id": "p", "name": "P", "models": []any{map[string]any{"id": "image", "name": "Image", "inputModalities": []string{"image"}}, map[string]any{"id": "text", "name": "Text", "inputModalities": []string{"text"}}}}}})
 		case strings.HasSuffix(r.URL.Path, "/settings/mutate"):
 			args := body["payload"].(map[string]any)["args"].(map[string]any)

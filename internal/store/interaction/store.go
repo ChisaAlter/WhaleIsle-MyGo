@@ -1050,6 +1050,12 @@ func (s *Store) handleUserQuestionsForDelivery(owner *EventsDeliveryOwner, wf ds
 	s.reconcileRev++
 	waitCtx, cancelWait := context.WithCancel(context.Background())
 	s.waitCancels[wf.EventID] = cancelWait
+	if req.Timeout != nil && strings.TrimSpace(req.Timeout.ID) != "" {
+		ds := s.questionDrafts[wf.EventID]
+		deadline := &questionDeadline{ctx: waitCtx, client: s.client, agentID: wf.AgentID, id: req.Timeout.ID, eventID: wf.EventID}
+		ds.wait.host = deadline
+		go s.watchQuestionTimeout(mux, deadline)
+	}
 	s.pending = append(s.pending, Pending{
 		EventID:           wf.EventID,
 		SourceRequestID:   unnamedPlanSourceRequestID(wf.Request, callID, req),
@@ -1062,7 +1068,7 @@ func (s *Store) handleUserQuestionsForDelivery(owner *EventsDeliveryOwner, wf ds
 	})
 	s.unlockPublish()
 	s.fire()
-	if callID != "" && req.Wait != nil && req.Wait.Timed {
+	if req.Timeout == nil && callID != "" && req.Wait != nil && req.Wait.Timed {
 		s.attachQuestionWait(waitCtx, mux, wf.AgentID, callID, wf.EventID)
 	}
 
@@ -1146,6 +1152,9 @@ type userQuestionsRequest struct {
 		CallID string `json:"callId"`
 		Timed  bool   `json:"timed"`
 	} `json:"wait"`
+	Timeout *struct {
+		ID string `json:"id"`
+	} `json:"timeout"`
 	Questions []userQuestionItem `json:"questions"`
 }
 

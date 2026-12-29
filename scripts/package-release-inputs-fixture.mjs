@@ -77,8 +77,10 @@ console.log('Release-input source contract and missing-THA4 staging fixture pass
 // of hardcoding stage directories, and the staging tool's pin table must
 // actually know the pinned version.
 const pin = JSON.parse(read('scripts/runtime-pin.json'));
-assert.match(pin.version, /^0\.2\.2-rc\./);
+const fork = JSON.parse(read('scripts/harness-fork/pin.json'));
+assert.equal(`dsh-v${pin.version}`, fork.bumps.at(-1).ref);
 assert.ok(Array.isArray(pin.stageDirNames) && pin.stageDirNames.length >= 1);
+assert.ok(packagedNotes.includes('`' + pin.stageDirNames[0] + '`'));
 const provenance = JSON.parse(read('internal/hostprovenance/host-provenance.json'));
 assert.ok(provenance.sessionRuntimes.some(entry => entry.version === pin.version), `host-provenance.json does not know ${pin.version}`);
 const sessionRuntime = read('scripts/session-runtime.mjs');

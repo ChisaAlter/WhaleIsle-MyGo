@@ -13,9 +13,10 @@ import (
 
 // PermissionOption is one row in the composer permission preset picker.
 type PermissionOption struct {
-	Label       string
-	Value       string
-	Description string
+	Label                string
+	Value                string
+	Description          string
+	RequiresConfirmation bool
 }
 
 func flattenPermissionCatalog(cat api.PermissionCatalog) []PermissionOption {
@@ -35,6 +36,7 @@ func flattenPermissionCatalog(cat api.PermissionCatalog) []PermissionOption {
 				label = it.Value
 			}
 			option := PermissionOption{Label: label, Value: it.Value}
+			option.RequiresConfirmation = it.RequiresConfirmation != nil && *it.RequiresConfirmation
 			if it.Description != nil {
 				option.Description = *it.Description
 			}
@@ -141,8 +143,8 @@ func (s *Store) beginPermissionCatalogLocked(ctx context.Context) func() {
 	}
 }
 
-// SelectPermissionPreset switches the captured current session through the
-// host's /permission command. The permissions projection is the only value
+// SelectPermissionPreset switches the captured current session through
+// permissionPresets/set. The permissions projection is the only value
 // committed to the picker; a command acknowledgement is not a projected value.
 // Future-session defaults remain in the independent Settings namespace editor.
 func (s *Store) SelectPermissionPreset(ctx context.Context, label string) {
@@ -172,7 +174,7 @@ func (s *Store) SelectPermissionValueForSession(ctx context.Context, targetID, v
 		return
 	}
 	s.resetPermissionRiskLocked()
-	if permissionNeedsConfirmation(opt.Value) {
+	if opt.needsConfirmation() {
 		s.permissionRisk = &permissionRiskOperation{view: PermissionRiskConfirmation{Token: s.permissionRiskToken, SessionID: sessionID, Label: opt.Label, Value: opt.Value}, client: client, generation: generation, catalogRevision: s.permissionCatalogRevision}
 		s.mu.Unlock()
 		s.fire()
@@ -196,7 +198,9 @@ func (s *Store) settlePermissionPreset(ctx context.Context, client *dsh.Client, 
 	var err error
 	var out api.SessionProjectionsValue
 	if current {
-		err = executeCommand(ctx, client, sessionID, "/permission "+opt.Value, nil)
+		err = client.Call(ctx, "permissionPresets/set", map[string]any{
+			"request": api.PermissionPresetSetRequest{SessionId: sessionID, Preset: opt.Value},
+		}, nil)
 		s.mu.Lock()
 		current = s.sessionResultCurrentLocked(ctx, client, sessionID, generation) && (owner == nil || s.nativeCommandCurrentLocked(*owner, "permission"))
 		s.mu.Unlock()

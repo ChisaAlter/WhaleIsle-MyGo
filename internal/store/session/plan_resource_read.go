@@ -96,7 +96,7 @@ func (r *PlanResourceRead) Cancel() {
 	}
 }
 
-// ReadSubagentPlan reuses the real session/follow and session/page faces. Like
+// ReadSubagentPlan reuses the real session/follow and session/events faces. Like
 // the original resource provider, follow stops at its opening snapshot and all
 // pages use that snapshot's fixed cursor and the SAME addressed Session.
 // Addressed subagent follow only observes history and never sends a prompt.
@@ -239,7 +239,7 @@ func readAddressedPlan(ctx context.Context, client *dsh.Client, mux *dsh.Mux, ta
 		beforeLimit = before
 		req := api.SessionPageRequest{Address: address, ThroughSeq: &cursor, BeforeSeq: &before}
 		var next api.SessionEventsPage
-		if err := client.Call(ctx, "session/page", map[string]any{"request": req}, &next); err != nil {
+		if err := client.Call(ctx, "session/events", map[string]any{"request": req}, &next); err != nil {
 			return SubmittedPlan{}, err
 		}
 		page = next

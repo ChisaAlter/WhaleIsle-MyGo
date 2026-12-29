@@ -50,7 +50,7 @@ func (s *mainState) openMediaFile(sessions *session.Store, expectedClient *dsh.C
 			s.mu.Unlock()
 			return same && valid()
 		}
-		data, err := mediapreview.Read(ctx, client, sid, path, readValid)
+		data, err := mediapreview.Read(ctx, client, sid, session.HostWorkspacePath(root, path), readValid)
 		win.Update(func() {
 			if !readValid() {
 				return

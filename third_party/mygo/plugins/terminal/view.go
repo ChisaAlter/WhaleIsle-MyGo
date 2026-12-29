@@ -130,7 +130,7 @@ func (v *view) build(c *ui.Context, e ui.Element) {
 		}
 		t.curTheme = theme
 		if !t.ReadOnly() && focused != v.focused && t.term.Mode(vt.ModeFocusEvent) {
-			t.in.push(vt.EncodeFocus(focused))
+			t.in.push(vt.EncodeFocus(focused), false)
 		}
 		// Input methods compose where the cursor is now, which the last
 		// frame may not show yet.
@@ -439,7 +439,7 @@ func (v *view) encodeKey(k vt.KeyEvent, press bool) bool {
 	if len(b) == 0 {
 		return false
 	}
-	t.in.push(append([]byte(nil), b...))
+	t.in.push(append([]byte(nil), b...), true)
 	if press {
 		t.term.ScrollToBottom()
 		t.term.SetSelection(nil)
@@ -667,7 +667,7 @@ func (v *view) report(ev ui.InputEvent) bool {
 	v.mouse.Sync(t.term, v.ox*2+v.cols*v.cellW, v.oy*2+v.rows*v.cellH, v.cellW, v.cellH, v.ox, v.oy, pressed)
 	out := v.mouse.Encode(action, b, vtMods(ev.Mods), ev.X*v.scale, ev.Y*v.scale)
 	if len(out) > 0 {
-		t.in.push(append([]byte(nil), out...))
+		t.in.push(append([]byte(nil), out...), true)
 	}
 	return ev.Kind != ui.InputPointerMove || len(out) > 0
 }
@@ -710,7 +710,7 @@ func (v *view) scroll(ev ui.InputEvent) bool {
 		}
 		for range abs(rows) {
 			if out := v.mouse.Encode(vt.MousePress, button, vtMods(ev.Mods), ev.X*v.scale, ev.Y*v.scale); len(out) > 0 {
-				t.in.push(append([]byte(nil), out...))
+				t.in.push(append([]byte(nil), out...), true)
 			}
 		}
 	case !t.ReadOnly() && t.term.AltScreen() && t.term.Mode(vt.ModeAltScroll):
@@ -727,7 +727,7 @@ func (v *view) scroll(ev ui.InputEvent) bool {
 			key = vt.KeyArrowUp
 		}
 		for range abs(rows) {
-			t.in.push(append([]byte(nil), v.keys.Encode(vt.KeyEvent{Action: vt.KeyPress, Key: key})...))
+			t.in.push(append([]byte(nil), v.keys.Encode(vt.KeyEvent{Action: vt.KeyPress, Key: key})...), true)
 		}
 	default:
 		t.term.ScrollBy(rows)

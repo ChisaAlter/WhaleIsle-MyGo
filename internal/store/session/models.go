@@ -283,7 +283,7 @@ func (s *Store) EnsureDefaultModel(ctx context.Context) {
 	s.startInitializeDefaultModelLocked(ctx)
 }
 
-// InitializeDefaultModel calls session/initializeDefaultModel (Electron first-run model seed)
+// InitializeDefaultModel calls models/initializeDefaultModel (Electron first-run model seed)
 // and chains RefreshModelCatalog even if the catalog was previously ready, for credential changes.
 func (s *Store) InitializeDefaultModel(ctx context.Context) {
 	s.mu.Lock()
@@ -304,7 +304,7 @@ func (s *Store) startInitializeDefaultModelLocked(ctx context.Context) {
 	s.fire()
 	go func() {
 		var out api.InitializeDefaultModelResult
-		_ = client.Call(ctx, "session/initializeDefaultModel", map[string]any{}, &out)
+		_ = client.Call(ctx, "models/initializeDefaultModel", map[string]any{}, &out)
 		s.mu.Lock()
 		same := s.client == client && s.eventsGeneration == generation
 		if same {
@@ -355,7 +355,7 @@ func (s *Store) RefreshModelCatalog(ctx context.Context) {
 	s.fire()
 	go func() {
 		var cat api.ModelCatalog
-		err := client.Call(ctx, "session/modelCatalog", map[string]any{}, &cat)
+		err := client.Call(ctx, "models/catalog", map[string]any{}, &cat)
 		s.mu.Lock()
 		if s.client != client || s.eventsGeneration != generation || request != s.modelState.CatalogRequest || ctx.Err() != nil {
 			changed := false

@@ -343,8 +343,8 @@ func (c Client) ReadHistoricalProcess(ctx context.Context, mux *dsh.Mux, b Histo
 	api := dsh.Client{Endpoint: dsh.Endpoint{Origin: c.Origin, Cookie: c.Cookie}, HTTP: c.HTTP}
 	return LocateHistoricalAssignment(ctx, b, first, func(ctx context.Context, through, before float64) (ProcessSnapshot, error) {
 		var out ProcessSnapshot
-		err := api.Call(ctx, "session/page", map[string]any{"request": map[string]any{"address": address, "throughSeq": through, "beforeSeq": before, "maxMessages": 30}}, &out)
-		// session/page carries records/hasMore; the requested frozen cursor is local.
+		err := api.Call(ctx, "session/events", map[string]any{"request": map[string]any{"address": address, "throughSeq": through, "beforeSeq": before, "maxMessages": 30}}, &out)
+		// session/events carries records/hasMore; the requested frozen cursor is local.
 		if out.Cursor != 0 && out.Cursor != through {
 			return out, fmt.Errorf("Host returned a different history cursor")
 		}

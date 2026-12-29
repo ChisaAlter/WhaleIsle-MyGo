@@ -29,7 +29,7 @@ func TestAccountModelsNativeEditsUseLivePerIDOverrides(t *testing.T) {
 		switch req["method"] {
 		case "settings/describe":
 			value = map[string]any{"writable": true, "namespaces": []any{map[string]any{"ns": "llm-deepseek-account", "schema": schema, "revision": 1, "value": map[string]any{}, "base": map[string]any{}}}}
-		case "session/modelCatalog":
+		case "models/catalog":
 			value = map[string]any{"groups": []any{map[string]any{"id": "deepseek-account", "name": "Account", "models": []any{map[string]any{"id": "live-model", "name": "Live account model", "inputModalities": []string{"text", "image"}}, map[string]any{"id": "new-model", "name": "New account model", "inputModalities": []string{"text"}}}}}, "failures": []any{}}
 		default:
 			t.Errorf("unexpected model fixture RPC: %v", req["method"])

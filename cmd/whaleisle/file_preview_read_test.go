@@ -29,14 +29,15 @@ func TestWorkspacePreviewStatBindsFrameScopeAndFormatsNote(t *testing.T) {
 				if err := json.NewDecoder(r.Body).Decode(&env); err != nil {
 					t.Error(err)
 				}
-				if r.URL.Path != "/api/workspaceFiles/stat" || env.Type != "client-request" || env.Method != "workspaceFiles/stat" || env.RPCID == "" || len(env.Payload.Args) != 2 || env.Payload.Args["workspaceFileScopeId"] != "captured-session" || env.Payload.Args["path"] != "same.txt" {
+				location, _ := env.Payload.Args["location"].(map[string]any)
+				if r.URL.Path != "/api/workspaceFiles/stat" || env.Type != "client-request" || env.Method != "workspaceFiles/stat" || env.RPCID == "" || len(env.Payload.Args) != 2 || env.Payload.Args["workspaceFileScopeId"] != "captured-session" || location["path"] != `C:\owned\same.txt` {
 					t.Errorf("wrong scoped stat envelope: %+v", env)
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"type": "server-response", "rpcId": env.RPCID, "result": map[string]any{"ok": true, "value": tc.stat}})
 			}))
 			defer server.Close()
 			client := &dsh.Client{Endpoint: dsh.Endpoint{Origin: server.URL}}
-			if got := workspacePreviewStat(context.Background(), client, "captured-session", "same.txt"); got != tc.note {
+			if got := workspacePreviewStat(context.Background(), client, "captured-session", `C:\owned`, "same.txt"); got != tc.note {
 				t.Fatalf("stat note = %q, want %q", got, tc.note)
 			}
 		})
@@ -47,7 +48,7 @@ func TestWorkspacePreviewStatFailureKeepsEmptySupplementalNote(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotFound) }))
 	defer server.Close()
 	client := &dsh.Client{Endpoint: dsh.Endpoint{Origin: server.URL}}
-	if got := workspacePreviewStat(context.Background(), client, "captured-session", "missing.txt"); got != "" {
+	if got := workspacePreviewStat(context.Background(), client, "captured-session", "/owned", "missing.txt"); got != "" {
 		t.Fatalf("supplemental stat failure = %q", got)
 	}
 }

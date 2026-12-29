@@ -145,7 +145,7 @@ func (s *Service) WhalePreferencesModel(ep harness.Endpoint) dshbotstore.WhalePr
 					if !current() || !editor.Current(ticket) {
 						return fmt.Errorf("Whale editor changed")
 					}
-					if e := client.Call(ctx, "session/modelCatalog", map[string]any{}, catalog); e != nil {
+					if e := client.Call(ctx, "models/catalog", map[string]any{}, catalog); e != nil {
 						modelErr = state.FaultOf(e)
 					}
 				}

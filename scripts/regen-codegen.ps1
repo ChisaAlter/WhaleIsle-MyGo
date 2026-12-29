@@ -28,21 +28,8 @@ if (-not $ApiOnly -and -not (Test-Path $Schema)) {
     throw "persistence-schema.json not found at $Schema"
 }
 
-# Prefer packages under deepseek-harness/packages; dedupe by TYPERT package
-# identity is handled inside gen-api (same package name keeps the first).
-$typert = Get-ChildItem -Path $HarnessPackages -Recurse -Filter 'typert.remote-client.js' |
-    Where-Object { $_.Directory.Name -eq 'lib' } |
-    ForEach-Object { $_.Directory.Parent.FullName } |
-    Sort-Object -Unique
-
-if ($typert.Count -eq 0) {
-    throw "No lib/typert.remote-client.js under $HarnessPackages"
-}
-
-$inArgs = foreach ($root in $typert) { '-in'; $root }
-
-Write-Host "gen-api: $($typert.Count) package root(s) -> $ApiOut"
-& go run ./tools/gen-api @inArgs -out $ApiOut
+Write-Host "gen-api: $HarnessPackages -> $ApiOut"
+& go run ./tools/gen-api -packages $HarnessPackages -out $ApiOut
 if ($LASTEXITCODE -ne 0) { throw "gen-api failed with exit $LASTEXITCODE" }
 
 if (-not $ApiOnly) {

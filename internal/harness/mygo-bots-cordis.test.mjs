@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { apply } from './mygo-bots.mjs';
+import { apply, registerToolStrict, registerBotModelPolicy, makeCatalogCache } from './mygo-bots.mjs';
 
 // mygo-bots-cordis.test.mjs guards the overlay against the service-resolution
 // semantics of a real Host cordis context. The plain-object ctx mocks of the
@@ -117,6 +117,32 @@ function botsFetch(routes, calls) {
 }
 
 const INJECT = ['tools', 'systemPrompt', 'agentDefaultModel', 'sessionController', 'agents', 'llm', 'sessions'];
+
+test('scoped registry lists room tools for preset checks, but only dispatches for a room', () => {
+  let scope;
+  const tools = { include(source) { scope = source; } };
+  registerToolStrict(tools, { name: 'ask_participant' }, { when: ({ agent }) => agent?.id === 'room' });
+  assert.equal(scope.getAll()[0].name, 'ask_participant');
+  assert.deepEqual(scope.getAll({ id: 'ordinary' }), []);
+  assert.equal(scope.get('ask_participant', { id: 'ordinary' }), undefined);
+  assert.equal(scope.get('ask_participant', { id: 'room' }), scope.getAll({ id: 'room' })[0]);
+});
+
+test('model selection precedes Host step capture; an in-flight request keeps its captured model', async () => {
+  const model = { provider: 'p', model: 'bot', reasoningEffort: 'high' };
+  const cache = makeCatalogCache(async () => ({ revision: 1, items: [{ sessionId: 'bot', model }] }));
+  const hooks = new Map();
+  const ctx = { tools: { include() {} }, on: (key, handler) => hooks.set(key, handler) };
+  registerBotModelPolicy(ctx, cache);
+  const selected = [];
+  const agent = { session: { id: 'bot' }, model: { select(value) { selected.push(value); } } };
+  await hooks.get('agent/created')({ agent });
+  assert.deepEqual(selected, [model]);
+  const fixed = { provider: 'p', model: 'captured' };
+  await hooks.get('system-prompt/assemble')({}, { agent, modelSelection: fixed }, async () => ({ variables: fixed }));
+  const config = hooks.has('agent/request') ? await hooks.get('agent/request')({ agent }, async () => fixed) : fixed;
+  assert.deepEqual(config, fixed);
+});
 
 function runtimeServices(host, shapes) {
   const registered = { tools: [], sections: [], guards: [], prefixes: [], presets: [] };

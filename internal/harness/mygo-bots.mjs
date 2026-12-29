@@ -157,7 +157,13 @@ export function registerToolStrict(tools, definition, when) {
   const strict = output && typeof output === 'object'
     ? { ...output, schema: strictOutputSchema(output.schema) }
     : output;
-  return tools.register({ ...definition, output: strict, parameters: compileParameters(definition?.parameters) }, when);
+  const tool = { ...definition, output: strict, parameters: compileParameters(definition?.parameters) };
+  if (typeof tools.include !== 'function') return tools.register(tool, when);
+  const visible = agent => agent !== undefined && when.when({ agent });
+  return tools.include({
+    get: (name, agent) => name === tool.name && visible(agent) ? tool : undefined,
+    getAll: agent => agent === undefined || visible(agent) ? [tool] : [],
+  });
 }
 
 // Revision-keyed catalog cache plus per-bot section pieces. Refresh is
@@ -317,6 +323,27 @@ export function botModelSelection(bot, defaultSelection) {
 }
 
 export function registerBotModelPolicy(ctx, cache) {
+  if (typeof ctx.tools?.include === 'function') {
+    const select = agent => {
+      const bot = cache.botForSession(sessionIdOf(agent));
+      if (!bot || typeof agent?.model?.select !== 'function') return;
+      const selection = botModelSelection(bot, () => ctx.get('agentDefaultModel')?.currentSelection());
+      if (selection) agent.model.select(selection);
+    };
+    ctx.on('agent/created', async ({ agent }) => {
+      await cache.refresh();
+      select(agent);
+    });
+    ctx.on('agent/status', ({ agent, status }) => {
+      if (status === 'running') select(agent);
+    });
+    ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
+      await cache.refresh();
+      select(context.agent);
+      return next();
+    }, { prepend: true });
+    return;
+  }
   const assembled = new WeakMap();
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const agent = context.agent;
@@ -1250,6 +1277,7 @@ export function registerRoutineBridge(ctx, cache) {
     return host.webServer.register({
       kind: 'prefix',
       path: '/dshbot-hook',
+      auth: 'anonymous',
       async handler(req, res) {
         const reply = (status) => { res.writeHead(status); res.end(); };
         try {
@@ -1465,11 +1493,9 @@ export function sendRoomMessageToolDefinition() {
 // memberSetup ports group-member-runtime.js:299-315: the persona section
 // (order 19) plus the member tool denial attach inside the agent's own
 // setup hook, so they apply to exactly this member agent.
-function memberSetup(ctx, sessionId, systemPrompt, deniedTools) {
+function memberSetup(systemPrompt, deniedTools) {
   return (agentCtx) => {
-    const tools = ctx.tools ?? ctx.get?.('tools');
-    const available = (deniedTools ?? []).filter((name) => tools?.get?.(name) !== undefined);
-    if (available.length > 0) agentCtx.tools.restrict({ deny: available });
+    if (deniedTools?.length) agentCtx.tools.restrict({ deny: deniedTools });
     agentCtx.systemPrompt.section({
       name: 'dshbot:group-member-persona',
       order: 19,
@@ -1489,6 +1515,11 @@ function memberUserMessage(content, threadId, dispatchIdentity) {
 
 function sessionEventId(session) {
   return String(session?.id ?? session?.sessionId ?? '');
+}
+
+function memberEventRoot(ctx) {
+  const root = ctx?.constructor?.root;
+  return typeof root === 'symbol' ? ctx[root] : ctx?.root ?? ctx;
 }
 
 // waitForMemberTurnEnd ports waitForTurnEnd's core (group-member-runtime.js:
@@ -1522,7 +1553,7 @@ export function waitForMemberTurnEnd(ctx, sessionId, turnBefore, signal, initial
     if (turn <= turnBefore) return;
     finish(resolveWait, { turn, event });
   };
-  const root = ctx?.root ?? ctx;
+  const root = memberEventRoot(ctx);
   if (typeof root?.on === 'function') {
     disposeSession = root.on('session/event', onEvent) ?? (() => {});
   }
@@ -1660,7 +1691,7 @@ export async function runMemberTurn(ctx, prepare, exec) {
     throw error;
   }
   const controller = ctx.sessionController ?? ctx.get?.('sessionController');
-  const setup = memberSetup(ctx, sessionId, prepare.systemPrompt, prepare.deniedTools);
+  const setup = memberSetup(prepare.systemPrompt, prepare.deniedTools);
   const live = agents.get?.(sessionId);
   if (live) {
     const error = new Error(`Group member session ${sessionId} is already active and cannot accept a second turn.`);
@@ -1672,21 +1703,17 @@ export async function runMemberTurn(ctx, prepare, exec) {
   // anything else creates. The plugin's recovery-tail classification
   // (interrupted/pending/unknown-external) is deferred — see the module
   // header.
-  let persisted = false;
-  if (typeof controller?.inspect === 'function') {
-    try {
-      const inspection = await controller.inspect(sessionId);
-      persisted = Boolean(inspection);
-    } catch {
-      persisted = false;
-    }
-  }
+  const persistence = ctx.get?.('sessionPersistence');
+  const inspection = typeof persistence?.stat === 'function'
+    ? await persistence.stat(sessionId)
+    : await controller?.inspect?.(sessionId);
+  const persisted = Boolean(inspection);
+  const storedCwd = inspection?.header?.cwd ?? inspection?.meta?.cwd;
+  if (storedCwd && storedCwd !== prepare.cwd) throw Error('Group member session workspace has changed.');
   const withoutInitiator = (operation) => typeof agents.withoutInitiator === 'function'
     ? agents.withoutInitiator(operation)
     : operation();
-  const agentOptions = prepare.model?.provider && prepare.model?.model
-    ? { model: { provider: prepare.model.provider, model: prepare.model.model, ...(prepare.model.reasoningEffort ? { reasoningEffort: prepare.model.reasoningEffort } : {}) } }
-    : undefined;
+  const agentOptions = botModelSelection(prepare, () => ctx.get?.('agentDefaultModel')?.currentSelection?.());
   let handle;
   try {
     handle = persisted
@@ -1772,7 +1799,7 @@ export async function runMemberTurn(ctx, prepare, exec) {
         botId: prepare.botId, status, sessionId, threadId: prepare.threadId,
       }).catch(() => {});
     };
-    const root = ctx?.root ?? ctx;
+    const root = memberEventRoot(ctx);
     if (typeof root?.on === 'function') {
       for (const eventName of ['user-questions/request', 'approval/request']) {
         try {

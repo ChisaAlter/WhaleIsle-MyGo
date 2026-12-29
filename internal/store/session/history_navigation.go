@@ -418,7 +418,7 @@ func (s *Store) runHistoryTurnJump(ctx context.Context, client *dsh.Client, id s
 		req := api.SessionPageRequest{Address: sessionAddressJSON(id), ThroughSeq: &through, BeforeSeq: &cursor, MaxMessages: &maxMessages, TurnWindow: &api.SessionPageRequestTurnWindow{MinMessages: 200, MinTurns: 2}}
 		var out api.SessionEventsPage
 		pageCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		resultErr = client.Call(pageCtx, "session/page", map[string]any{"request": req}, &out)
+		resultErr = client.Call(pageCtx, "session/events", map[string]any{"request": req}, &out)
 		cancel()
 		if resultErr != nil {
 			break

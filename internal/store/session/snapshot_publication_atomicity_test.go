@@ -135,8 +135,8 @@ func TestPermissionSnapshotBeforeNotification(t *testing.T) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/commands/execute"):
-			rpcOK(w, body["rpcId"], map[string]any{"result": map[string]any{"kind": "success"}})
+		case strings.HasSuffix(r.URL.Path, "/permissionPresets/set"):
+			rpcOK(w, body["rpcId"], map[string]any{"currentValue": "workspace-write"})
 		case strings.HasSuffix(r.URL.Path, "/session/projections"):
 			close(projectionReached)
 			<-releaseProjection

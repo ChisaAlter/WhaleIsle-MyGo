@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// VerifiedScheduleBulkCleanup recognizes the shipped 0.2.2-rc.5 schedule
+// VerifiedScheduleBulkCleanup recognizes the shipped schedule
 // service and its Host registration. A version label alone does not establish
 // that the selected runtime does one serialized deletion of ended rows.
 func VerifiedScheduleBulkCleanup(source string) bool {
@@ -22,18 +22,23 @@ func VerifiedScheduleBulkCleanup(source string) bool {
 		return false
 	}
 	lib := filepath.Join(root, "packages", "schedule", "schedule", "lib")
-	for _, artifact := range []struct{ name, digest string }{
-		{"index.js", "f06a57f6fd5d7b0d2666b4d1b1a27d96aa3035a66de40ad2fc9cef3eba580040"},
-		{"typert.host.js", "2ae54ae911cf1e454873f15c95c7e4162f21588703acdc6c7275847e5667f831"},
-	} {
-		data, err := os.ReadFile(filepath.Join(lib, artifact.name))
+	var pair [2]string
+	for i, name := range []string{"index.js", "typert.host.js"} {
+		data, err := os.ReadFile(filepath.Join(lib, name))
 		if err != nil {
 			return false
 		}
 		digest := sha256.Sum256(data)
-		if hex.EncodeToString(digest[:]) != artifact.digest {
-			return false
-		}
+		pair[i] = hex.EncodeToString(digest[:])
 	}
-	return true
+	return verifiedSchedulePair(pair)
+}
+
+func verifiedSchedulePair(pair [2]string) bool {
+	switch pair {
+	case [2]string{"f06a57f6fd5d7b0d2666b4d1b1a27d96aa3035a66de40ad2fc9cef3eba580040", "2ae54ae911cf1e454873f15c95c7e4162f21588703acdc6c7275847e5667f831"},
+		[2]string{"4b0dd6d5374c536f6c4a8914835dc26c3fa42add8a62a2deea01fcf9b8e32435", "6ad9f89cbb74b45739766cb69212f3cc8470a6057db726d41ff70bd70254cce0"}:
+		return true
+	}
+	return false
 }

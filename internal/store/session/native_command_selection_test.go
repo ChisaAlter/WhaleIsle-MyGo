@@ -371,12 +371,12 @@ func TestNativePermissionRiskAndHostAcknowledgement(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, args := nativeRequest(r)
 		switch r.URL.Path {
-		case "/api/commands/execute":
+		case "/api/permissionPresets/set":
 			commands.Add(1)
-			if string(args["agentId"]) != `"current"` || string(args["line"]) != `"/permission danger-full-access"` || string(args["submittedAttachments"]) != "[]" {
+			if len(args) != 1 || string(args["request"]) != `{"sessionId":"current","preset":"danger-full-access"}` {
 				t.Errorf("wrong captured permission command: %v", args)
 			}
-			modelTestReply(w, id, map[string]any{"result": map[string]any{"kind": "success"}})
+			modelTestReply(w, id, map[string]any{"currentValue": PermissionFullAccess})
 		case "/api/session/projections":
 			projections.Add(1)
 			modelTestReply(w, id, map[string]any{"asOfSeq": 3, "values": map[string]any{"permissions": map[string]any{"currentValue": PermissionFullAccess}}})
@@ -404,7 +404,7 @@ func TestNativeCatalogOptionsAreReadOnlyAndKeepFailuresOpaque(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, _ := nativeRequest(r)
 		switch r.URL.Path {
-		case "/api/session/modelCatalog":
+		case "/api/models/catalog":
 			cat := modelTestCatalog()
 			cat.Failures = []api.ModelCatalogFailuresItem{{Id: "failed-provider", Name: "Failed provider", Message: "catalog unavailable"}}
 			modelTestReply(w, id, cat)

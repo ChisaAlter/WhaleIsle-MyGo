@@ -82,7 +82,8 @@ func ReadSnapshot(ctx context.Context, client Caller, sid, path string, limit in
 	if client == nil || sid == "" || !validFilePath(path) || !current() {
 		return nil, errors.New("media request has no current Host/session or valid file")
 	}
-	args := map[string]any{"workspaceFileScopeId": sid, "path": path}
+	location := map[string]string{"path": path}
+	args := map[string]any{"workspaceFileScopeId": sid, "location": location}
 	var first fileStat
 	if err := client.Call(ctx, "workspaceFiles/stat", args, &first); err != nil {
 		return nil, err
@@ -101,7 +102,7 @@ func ReadSnapshot(ctx context.Context, client Caller, sid, path string, limit in
 		}
 		length := min(readWindow, size-offset)
 		var part fileBytes
-		req := map[string]any{"workspaceFileScopeId": sid, "path": path, "options": map[string]any{"range": map[string]any{"offset": offset, "length": length}}}
+		req := map[string]any{"workspaceFileScopeId": sid, "location": location, "options": map[string]any{"range": map[string]any{"offset": offset, "length": length}}}
 		if err = client.Call(ctx, "workspaceFiles/readBytes", req, &part); err != nil {
 			return nil, err
 		}

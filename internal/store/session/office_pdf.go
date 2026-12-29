@@ -70,6 +70,7 @@ func (s *Store) renderOfficePDFForSession(ctx context.Context, sessionID, path s
 	s.mu.Lock()
 	client := s.client
 	same := sessionID != "" && s.selectedID == sessionID
+	path = HostWorkspacePath(s.cwd, path)
 	s.mu.Unlock()
 	if !same {
 		return out, fmt.Errorf("Office conversion session changed")
@@ -83,7 +84,7 @@ func (s *Store) renderOfficePDFForSession(ctx context.Context, sessionID, path s
 	_ = client.Call(ctx, "officeKit/generation", map[string]any{}, &gen)
 	err := client.Call(ctx, "officeKit/render", map[string]any{
 		"workspaceFileScopeId": sessionID,
-		"path":                 path,
+		"location":             api.WorkspaceLocation{Path: path},
 		"priority":             "foreground",
 	}, &out)
 	if err != nil {

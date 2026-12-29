@@ -20,6 +20,14 @@ func ListRemoteDirScoped(ctx context.Context, client *dsh.Client, sessionID, pat
 	return listRemoteDir(ctx, client, path, sessionID)
 }
 
+func workspaceFileArgs(sessionID, path string) map[string]any {
+	args := map[string]any{"location": map[string]string{"path": path}}
+	if sessionID != "" {
+		args["workspaceFileScopeId"] = sessionID
+	}
+	return args
+}
+
 func listRemoteDir(ctx context.Context, client *dsh.Client, path, sessionID string) ([]Entry, error) {
 	if client == nil {
 		return nil, ErrNotFile
@@ -30,11 +38,7 @@ func listRemoteDir(ctx context.Context, client *dsh.Client, path, sessionID stri
 		path = "."
 	}
 	var out api.WorkspaceDirectoryListing
-	args := map[string]any{"path": path}
-	if sessionID != "" {
-		args["workspaceFileScopeId"] = sessionID
-	}
-	err := client.Call(ctx, "workspaceFiles/list", args, &out)
+	err := client.Call(ctx, "workspaceFiles/list", workspaceFileArgs(sessionID, path), &out)
 	if err != nil {
 		return nil, err
 	}
@@ -72,11 +76,7 @@ func statRemote(ctx context.Context, client *dsh.Client, path, sessionID string)
 	if path == "" {
 		return out, ErrNotFile
 	}
-	args := map[string]any{"path": path}
-	if sessionID != "" {
-		args["workspaceFileScopeId"] = sessionID
-	}
-	err := client.Call(ctx, "workspaceFiles/stat", args, &out)
+	err := client.Call(ctx, "workspaceFiles/stat", workspaceFileArgs(sessionID, path), &out)
 	return out, err
 }
 
@@ -95,10 +95,9 @@ func ReadRemoteBytes(ctx context.Context, client *dsh.Client, path string, lengt
 		lim := float64(length)
 		opts.Range = &api.WorkspaceByteReadOptionsRange{Length: &lim}
 	}
-	err := client.Call(ctx, "workspaceFiles/readBytes", map[string]any{
-		"path":    path,
-		"options": opts,
-	}, &out)
+	args := workspaceFileArgs("", path)
+	args["options"] = opts
+	err := client.Call(ctx, "workspaceFiles/readBytes", args, &out)
 	return out, err
 }
 
@@ -111,11 +110,13 @@ func ReadRemoteText(ctx context.Context, client *dsh.Client, path string, limit 
 	if path == "" {
 		return "", ErrNotFile
 	}
-	args := map[string]any{"path": path}
+	args := workspaceFileArgs("", path)
+	var page api.WorkspaceFileRange
 	if limit > 0 {
 		lim := float64(limit)
-		args["range"] = api.WorkspaceFileRange{Limit: &lim}
+		page.Limit = &lim
 	}
+	args["range"] = page
 	var out api.WorkspaceFileText
 	if err := client.Call(ctx, "workspaceFiles/read", args, &out); err != nil {
 		return "", err

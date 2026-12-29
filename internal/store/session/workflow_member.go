@@ -165,7 +165,7 @@ func (s *Store) EarlierWorkflowMember(token uint64) {
 		query, cancelQuery := context.WithTimeout(ctx, 15*time.Second)
 		defer cancelQuery()
 		var page projectflow.ProcessSnapshot
-		err := client.Call(query, "session/page", map[string]any{"request": map[string]any{"address": address, "throughSeq": through, "beforeSeq": before, "maxMessages": 30}}, &page)
+		err := client.Call(query, "session/events", map[string]any{"request": map[string]any{"address": address, "throughSeq": through, "beforeSeq": before, "maxMessages": 30}}, &page)
 		if err == nil && page.Records == nil {
 			err = fmt.Errorf("invalid member history page")
 		}

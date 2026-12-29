@@ -410,7 +410,7 @@ func readAgentNavigationPage(ctx context.Context, client *dsh.Client, address Ag
 		Records []json.RawMessage `json:"records"`
 		HasMore bool              `json:"hasMore"`
 	}
-	err := client.Call(ctx, "session/page", map[string]any{"request": map[string]any{"address": address, "throughSeq": previous.Cursor, "beforeSeq": before, "maxMessages": 30}}, &page)
+	err := client.Call(ctx, "session/events", map[string]any{"request": map[string]any{"address": address, "throughSeq": previous.Cursor, "beforeSeq": before, "maxMessages": 30}}, &page)
 	if err != nil {
 		return projectflow.ProcessSnapshot{}, nil, "", err
 	}

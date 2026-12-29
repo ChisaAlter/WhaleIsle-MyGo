@@ -47,7 +47,7 @@ func revealTreePath(m Model, path string) {
 		return
 	}
 	if m.ListRemoteContext != nil {
-		// session/openWorkspacePath resolves relative paths against the Host
+		// desktopFiles/open resolves relative paths against the Host
 		// process, not the selected workspace, so pass the Client-resolved path.
 		m.OnReveal(values.absolute)
 		return

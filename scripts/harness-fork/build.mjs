@@ -70,11 +70,16 @@ export function buildFork({tree, commit, work, frozen = true, log = () => {}}) {
   const env = commit ? {DSH_CLIENT_COMMIT_HASH: commit} : {};
   log(frozen ? 'pnpm install --frozen-lockfile' : 'pnpm install (relock: this tree is mid-bump)');
   run(process.execPath, [pnpm, 'install', ...(frozen ? ['--frozen-lockfile'] : [])], {cwd: tree, env});
-  log('pnpm run build:official');
-  run(process.execPath, [pnpm, 'run', 'build:official'], {cwd: tree, env});
+  const cliVersion = JSON.parse(fs.readFileSync(path.join(tree, 'apps', 'cli', 'package.json'), 'utf8')).version;
+  const args = ['run', 'build:official'];
+  if (cliVersion === '0.4.1-alpha.1') args.push('--scope', 'artifacts');
+  log(`pnpm ${args.join(' ')}`);
+  run(process.execPath, [pnpm, ...args], {cwd: tree, env});
+  if (cliVersion === '0.4.1-alpha.1') {
+    run(process.execPath, ['packages/client/ui-user-terminal/scripts/copy-ghostty-assets.mjs'], {cwd: tree, env});
+  }
   const missing = artifacts.filter(relative => !fs.existsSync(path.join(tree, ...relative.split('/'))));
   if (missing.length) throw new Error(`build:official exited 0 without producing: ${missing.join(', ')}. The tree is not a complete Host.`);
-  const cliVersion = JSON.parse(fs.readFileSync(path.join(tree, 'apps', 'cli', 'package.json'), 'utf8')).version;
   return {tree, cliVersion, artifacts};
 }
 

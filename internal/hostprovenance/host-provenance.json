@@ -84,6 +84,21 @@
         "outputSHA256": "00dd3a8aed5fe4f98f852d4d5a81d910cd1dbed01922cfa23a1004d7d364abb3"
       },
       "extraEventTypes": ["team/mode", "subagent/catalog", "assistant/attempt"]
+    },
+    {
+      "version": "0.4.1-alpha.1",
+      "ref": "dsh-v0.4.1-alpha.1",
+      "commit": "c66d0951286d8351e85186dc50d660ae2703ba4c",
+      "buildProfile": "installed-0.4.1-alpha.1",
+      "readinessGuard": "mygo-session-runtime-readiness-v1",
+      "platforms": ["windows", "darwin"],
+      "safety": {
+        "id": "mygo-session-runtime-readiness-v1",
+        "baseSHA256": "270c0b7a152a8f137ce255073c76cedce1aec68c2403a0033c17a57ee97ebd23",
+        "patchSHA256": "ed43fdb62635abf846038af45a1cb4a6d45f29147851ce8573c5dc8b41d08d5f",
+        "outputSHA256": "00dd3a8aed5fe4f98f852d4d5a81d910cd1dbed01922cfa23a1004d7d364abb3"
+      },
+      "extraEventTypes": ["team/mode", "subagent/catalog", "assistant/attempt", "action-cards/decision", "workspace-root/change", "team/task"]
     }
   ],
   "dshProjects": [

@@ -23,6 +23,7 @@ type inputCommand struct {
 	Type     string `json:"type"`
 	Sequence int64  `json:"sequence"`
 	Data     string `json:"data,omitempty"`
+	Typed    bool   `json:"typed,omitempty"`
 	Cols     int    `json:"cols,omitempty"`
 	Rows     int    `json:"rows,omitempty"`
 }
@@ -35,6 +36,14 @@ func (e *controlRefusal) Error() string { return "Host terminal input refused: "
 // this physical stream. A completed WebSocket write alone is not acceptance.
 // An uncertain outcome fails this attachment and is never replayed.
 func (a *Attachment) Write(p []byte) (int, error) {
+	return a.write(p, false)
+}
+
+func (a *Attachment) WriteUserInput(p []byte) (int, error) {
+	return a.write(p, true)
+}
+
+func (a *Attachment) write(p []byte, typed bool) (int, error) {
 	a.ioMu.Lock()
 	defer a.ioMu.Unlock()
 	s := a.store
@@ -52,7 +61,7 @@ func (a *Attachment) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	if err := a.sendCommand(inputCommand{Type: "write", Data: string(p)}); err != nil {
+	if err := a.sendCommand(inputCommand{Type: "write", Data: string(p), Typed: typed}); err != nil {
 		return 0, err
 	}
 	return len(p), nil

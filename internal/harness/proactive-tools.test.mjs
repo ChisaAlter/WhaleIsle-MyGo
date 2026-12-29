@@ -3,8 +3,22 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { installRuntimeProvenance, registerKnownToolCallback, resolveAcpEntry } from './proactive-provenance.mjs';
+import { installDispatchGate, installRuntimeProvenance, registerKnownToolCallback, resolveAcpEntry } from './proactive-provenance.mjs';
 import { installToolGate, bindingFor, executionBindingFor } from './proactive-tools.mjs';
+import { ownerRejection } from './native-http.mjs';
+
+test('native desktop routes require an admitted live owner or a verified legacy request', () => {
+  const req = {};
+  const modern = {};
+  const legacy = { requestRejection: request => request === req ? undefined : 401 };
+  const owner = { principal: { kind: 'owner' }, signal: new AbortController().signal };
+  assert.equal(ownerRejection(modern, req, owner), undefined);
+  assert.equal(ownerRejection(modern, req), 401);
+  assert.equal(ownerRejection(legacy, req, { principal: { kind: 'remote' } }), 403);
+  assert.equal(ownerRejection(legacy, req, { ...owner, signal: AbortSignal.abort() }), 403);
+  assert.equal(ownerRejection(legacy, req), undefined);
+  assert.equal(ownerRejection(legacy, {}), 401);
+});
 
 function session(id, header = {}, events = []) {
   return { id, header, snapshotEvents: () => events, append(type, data) { events.push({ type, data }); } };
@@ -42,6 +56,52 @@ class MockToolRuntime {
   }
 }
 installRuntimeProvenance(MockToolRuntime.prototype);
+
+test('proactive preload preserves the Host visibility gate on bot-only tools', async () => {
+  class Runtime extends MockToolRuntime {
+    register(definition, options) {
+      this.visible = async agent => !options?.when || await options.when({ agent }) ? definition.name : null;
+    }
+  }
+  installRuntimeProvenance(Runtime.prototype);
+  const tools = new Runtime();
+  tools.register({ name: 'bot_only' }, { when: async ({ agent }) => agent.session.id === 'bot' });
+  assert.equal(await tools.visible({ session: session('ordinary') }), null);
+  assert.equal(await tools.visible({ session: session('bot') }), 'bot_only');
+});
+
+test('split tools pipeline checks the captured definition and gates the body before dispatch', async t => {
+  const definition = { name: 'write' };
+  class Tools {
+    register(tool) { this.tool = tool; }
+  }
+  class Pipeline {
+    resolveExecution() { return tools.tool; }
+    async dispatch(exec) { return this.dispatchToolBody(exec); }
+    dispatchToolBody(exec) { bodies.push(exec.name); return { kind: 'post-result', result: {} }; }
+  }
+  assert.throws(() => installRuntimeProvenance(Tools.prototype, {}), /dispatch/);
+  installRuntimeProvenance(Tools.prototype, Pipeline.prototype);
+  const tools = new Tools(), pipeline = new Pipeline(), bodies = [];
+  tools.register(definition);
+  const exec = { agent: {}, name: 'write', arguments: { path: 'ok' }, definition };
+  let decision = 'deny';
+  const undo = installDispatchGate({
+    binding: () => true,
+    execute: async (_, next) => {
+      if (decision === 'deny') throw Error('denied');
+      if (decision === 'swap') tools.register({ name: 'write' });
+      return next();
+    },
+  });
+  t.after(undo);
+  assert.equal((await pipeline.dispatch(exec)).result.isError, true);
+  decision = 'allow';
+  assert.deepEqual((await pipeline.dispatch(exec)).result, {});
+  decision = 'swap';
+  assert.equal((await pipeline.dispatch(exec)).result.isError, true);
+  assert.deepEqual(bodies, ['write']);
+});
 
 function setup() {
   const callbacks = new Map();

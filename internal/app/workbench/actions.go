@@ -247,7 +247,7 @@ func FetchFileOpenWithAppsAsync(
 	client *dsh.Client,
 	root, relPath string,
 	isCurrent func() bool,
-	onDone func(apps api.WorkspacePathApplicationsResult, err error),
+	onDone func(apps api.ApplicationsResult, err error),
 ) {
 	if client == nil {
 		return
@@ -255,12 +255,12 @@ func FetchFileOpenWithAppsAsync(
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		var apps api.WorkspacePathApplicationsResult
+		var apps api.ApplicationsResult
 		path := strings.ReplaceAll(relPath, `\`, "/")
 		if !strings.HasPrefix(path, "/") && !(len(path) > 1 && path[1] == ':') {
 			path = strings.TrimRight(strings.ReplaceAll(root, `\`, "/"), "/") + "/" + path
 		}
-		err := client.Call(ctx, "session/workspacePathApplications", map[string]any{"request": api.WorkspacePathApplicationsRequest{Path: path}}, &apps)
+		err := client.Call(ctx, "desktopFiles/applications", map[string]any{"request": api.ApplicationsRequest{Path: path}}, &apps)
 		if isCurrent != nil && !isCurrent() {
 			return
 		}
@@ -284,15 +284,15 @@ func OpenWorkspacePathWithAppAsync(
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		var out api.SessionOpenWorkspacePathValue
-		request := api.SessionOpenWorkspacePathRequest{Path: path}
+		var out api.DesktopFileOpenValue
+		request := api.DesktopFileOpenRequest{Path: path}
 		if app != "" {
 			request.Application = &app
 		}
 		if isCurrent != nil && !isCurrent() {
 			return
 		}
-		err := client.Call(ctx, "session/openWorkspacePath", map[string]any{"request": request}, &out)
+		err := client.Call(ctx, "desktopFiles/open", map[string]any{"request": request}, &out)
 		if isCurrent != nil && !isCurrent() {
 			return
 		}

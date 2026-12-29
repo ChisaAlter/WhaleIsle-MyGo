@@ -20,10 +20,58 @@ type PluginRecommendation struct {
 	Enabled            bool
 }
 
-// PluginProposal is a root tool-call receipt, not an Agent-supplied address.
+// PluginProposal identifies a Host-projected assistant card or a legacy root tool receipt.
 type PluginProposal struct {
 	id                 string
 	callSeq, resultSeq float64
+	projectedPackage   string
+}
+
+type pluginProposalProjection struct {
+	seq   float64
+	names map[string]string
+}
+
+func (s *Store) applyPluginProposalValuesLocked(raw json.RawMessage, seq float64) {
+	var values struct{ ActionCards json.RawMessage }
+	if json.Unmarshal(raw, &values) == nil {
+		s.applyPluginProposalsLocked(values.ActionCards, seq)
+	}
+}
+
+func (s *Store) applyPluginProposalsLocked(raw json.RawMessage, seq float64) {
+	if seq < s.pluginProposals.seq {
+		return
+	}
+	var cards struct{ Proposals map[string]json.RawMessage }
+	var names map[string]string
+	if json.Unmarshal(raw, &cards) == nil {
+		for id, proposal := range cards.Proposals {
+			name := decodeOfficialProposal(proposal, id)
+			if name == "" || !recommendationID(id) {
+				continue
+			}
+			if names == nil {
+				names = make(map[string]string)
+			}
+			names[id] = name
+		}
+	}
+	if len(s.pluginProposals.names) != 0 || len(names) != 0 {
+		s.invalidateViewLocked()
+	}
+	s.pluginProposals = pluginProposalProjection{seq: seq, names: names}
+}
+
+func (v *ViewState) PluginProposalFor(msg Message) (PluginProposal, bool) {
+	if msg.Kind == MessageKindTool {
+		return OfficialPluginProposal(msg.Tool)
+	}
+	name := v.pluginProposals[msg.ID]
+	if name == "" || msg.Streaming || msg.EventType != "assistant/message" || msg.Kind != MessageKindText || msg.Role != "assistant" {
+		return PluginProposal{}, false
+	}
+	return PluginProposal{id: msg.ID, resultSeq: msg.Seq, projectedPackage: name}, true
 }
 
 func OfficialPluginProposal(call *ToolCallView) (PluginProposal, bool) {
@@ -35,7 +83,7 @@ func OfficialPluginProposal(call *ToolCallView) (PluginProposal, bool) {
 	if !isOfficialPluginAction(call.Arguments) {
 		return PluginProposal{}, false
 	}
-	return PluginProposal{call.CallID, call.Call.Seq, call.Result.Seq}, true
+	return PluginProposal{id: call.CallID, callSeq: call.Call.Seq, resultSeq: call.Result.Seq}, true
 }
 
 func recommendationID(id string) bool {
@@ -44,14 +92,19 @@ func recommendationID(id string) bool {
 }
 
 func officialProposalName(arguments string) string {
+	return decodeOfficialProposal([]byte(arguments), "")
+}
+
+func decodeOfficialProposal(arguments []byte, id string) string {
 	if len(arguments) > 16<<10 {
 		return ""
 	}
 	var a struct {
+		CardID  string
 		Action  string
 		Details struct{ Name string }
 	}
-	if json.Unmarshal([]byte(arguments), &a) != nil || a.Action != officialPluginAction ||
+	if json.Unmarshal(arguments, &a) != nil || id != "" && a.CardID != id || a.Action != officialPluginAction ||
 		len(a.Details.Name) > 214 {
 		return ""
 	}
@@ -67,6 +120,17 @@ func (s *Store) currentPluginProposalLocked(client *dsh.Client, shown ViewState,
 		!s.historyReady || s.selectedID != shown.SelectedID || s.planHistoryBinding != shown.PlanHistoryBinding ||
 		s.composerHostGeneration != shown.ComposerHostGeneration || s.followGeneration != shown.ComposerSessionGeneration ||
 		!recommendationID(card.id) {
+		return ""
+	}
+	if card.projectedPackage != "" {
+		if s.pluginProposals.names[card.id] != card.projectedPackage {
+			return ""
+		}
+		for _, row := range s.messages {
+			if !row.Streaming && row.Seq == card.resultSeq && row.ID == card.id && row.EventType == "assistant/message" {
+				return card.projectedPackage
+			}
+		}
 		return ""
 	}
 	name := ""
@@ -125,7 +189,7 @@ func (s *Store) StartPluginRecommendationReview(view ViewState, card PluginPropo
 			Title, Description json.RawMessage
 			Enabled            *bool
 		}
-		if err := client.Call(ctx, "pluginRecommendations/describe", map[string]string{"agentId": shown.SelectedID, "callId": card.id}, &reply); err == nil &&
+		if err := client.Call(ctx, "pluginRecommendations/describe", map[string]string{"agentId": shown.SelectedID, "cardId": card.id}, &reply); err == nil &&
 			reply.Status == "available" && reply.Enabled != nil && len(reply.Title) > 0 && len(reply.Title) <= 8<<10 &&
 			len(reply.Description) <= 36<<10 {
 			out = PluginRecommendation{Status: "available", Package: name, Title: reply.Title, Description: reply.Description, Enabled: *reply.Enabled}

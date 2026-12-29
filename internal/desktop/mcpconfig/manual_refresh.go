@@ -26,8 +26,7 @@ func (c *Controller) RefreshConnections(ctx context.Context, client Caller) {
 
 	var failures []string
 	for _, row := range failed {
-		var result api.RetryResult
-		if err := client.Call(ctx, "mcpServers/retry", map[string]any{"request": api.McpServerIdRequest{Id: row.Id}}, &result); err != nil {
+		if err := client.Call(ctx, "mcpServers/retry", map[string]any{"request": api.McpServerIdRequest{Id: row.Id}}, nil); err != nil {
 			failures = append(failures, ServerName(row)+": "+err.Error())
 		}
 	}

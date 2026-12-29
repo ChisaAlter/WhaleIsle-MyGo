@@ -133,7 +133,7 @@ func (s *Store) RefreshModelConfigurationCatalog(ctx context.Context) {
 	s.fire()
 	go func() {
 		var catalog api.ModelCatalog
-		err := client.Call(ctx, "session/modelCatalog", map[string]any{}, &catalog)
+		err := client.Call(ctx, "models/catalog", map[string]any{}, &catalog)
 		var routes []VisionRoute
 		for _, group := range catalog.Groups {
 			for _, model := range group.Models {

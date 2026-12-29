@@ -16,6 +16,7 @@ type QuestionWaitView struct {
 
 type questionWaitState struct {
 	active, focused, editing, held bool
+	host                           *questionDeadline
 	deadline                       time.Time
 	remaining                      time.Duration
 	generation                     uint64
@@ -55,6 +56,9 @@ func (w *questionWaitState) pause(now time.Time) {
 	}
 }
 func (w *questionWaitState) focus(on bool, now time.Time) bool {
+	if w.host != nil {
+		return false
+	}
 	if w.focused == on || w.editing || w.held {
 		return false
 	}
@@ -77,6 +81,10 @@ func (s *Store) engageQuestionLocked(eventID string) {
 	// rebuilds the outcome from this draft, rather than replaying old text.
 	p.Error = nil
 	if p.Continued {
+		return
+	}
+	if ds.wait.host != nil {
+		s.holdQuestionTimeoutLocked(ds.wait.host)
 		return
 	}
 	ds.wait.pause(time.Now())
@@ -113,6 +121,11 @@ func (s *Store) TakeQuestionTime(agentID, eventID string) {
 	s.mu.Lock()
 	p, ds := s.findPending(eventID), s.questionDrafts[eventID]
 	if p == nil || p.AgentID != agentID || p.Event != EventUserQuestions || p.Sending || p.Continued || ds == nil || !ds.wait.active || ds.wait.held {
+		s.mu.Unlock()
+		return
+	}
+	if ds.wait.host != nil {
+		s.holdQuestionTimeoutLocked(ds.wait.host)
 		s.mu.Unlock()
 		return
 	}

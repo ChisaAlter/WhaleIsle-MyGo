@@ -1,10 +1,11 @@
 // Create-only import uses the managed MCP owner's queue and file lock.
 import {upsertRecord} from '__MYGO_MCP_DOCUMENT__';
+import {ownerRejection} from './native-http.mjs';
 export const name = 'mygo-mcp-import';
 export const inject = ['webServer', 'connection', 'mcpServersFile'];
 export function apply(ctx) {
-  ctx.effect(() => ctx.webServer.register({kind:'prefix',path:'/api/mygoMCP',async handler(req,res) {
-    const rejected=ctx.connection.requestRejection(req);
+  ctx.effect(() => ctx.webServer.register({kind:'prefix',path:'/api/mygoMCP',async handler(req,res,peer) {
+    const rejected=ownerRejection(ctx.connection,req,peer);
     if(rejected!==undefined){res.writeHead(rejected);res.end();return;}
     let request;
     const reply=result=>{res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({type:'server-response',rpcId:request?.rpcId??'invalid',result}));};

@@ -53,7 +53,7 @@ function ownedDirectory(parent, name) {
   if (!info) fs.mkdirSync(target);
   return target;
 }
-function copyRuntime(source, target) {
+function copyRuntime(source, target, nativePresetFile) {
   const info = fs.lstatSync(source);
   if (info.isSymbolicLink()) throw new Error(`Project runtime source is a link: ${source}`);
   let destination; try { destination = fs.lstatSync(target); } catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -61,9 +61,14 @@ function copyRuntime(source, target) {
   if (info.isDirectory()) {
     if (destination && !destination.isDirectory()) throw new Error(`Project runtime directory contains a file: ${target}`);
     if (!destination) fs.mkdirSync(target);
-    for (const name of fs.readdirSync(source)) copyRuntime(path.join(source, name), path.join(target, name));
+    for (const name of fs.readdirSync(source)) copyRuntime(path.join(source, name), path.join(target, name), nativePresetFile);
   } else {
     if (destination && !destination.isFile()) throw new Error(`Project runtime file contains a directory: ${target}`);
+    if (source === nativePresetFile) {
+      const preset = fs.readFileSync(source, 'utf8').replaceAll('@deepseek-ai/dsh-tool-executor-native', '@deepseek-ai/dsh-tool-registry-native');
+      if (!destination || fs.readFileSync(target, 'utf8') !== preset) fs.writeFileSync(target, preset);
+      return;
+    }
     if (destination && destination.size === info.size && fs.readFileSync(source).equals(fs.readFileSync(target))) return;
     fs.copyFileSync(source, target);
   }
@@ -88,14 +93,17 @@ async function ensureDesktopDshProject(options = {}) {
   catch { return { ok: false, sourceDir, error: 'missing-source:package.json' }; }
   const missing = [...missingDeclaredEntries(sourceDir, manifest), ...missingRuntimeFiles(sourceDir)];
   if (missing.length) return { ok: false, sourceDir, error: `missing-source:${missing.join(',')}` };
+  const harnessRoot = options.harnessRoot || require('./paths').harnessRoot();
   const peers = Object.keys(manifest.peerDependencies || {}).length
-    ? projectPeerDirectories(options.harnessRoot || require('./paths').harnessRoot(), manifest) : new Map();
+    ? projectPeerDirectories(harnessRoot, manifest) : new Map();
+  const nativePresetFile = fs.existsSync(path.join(harnessRoot, 'packages', 'core', 'tool-registry-native', 'lib', 'index.js'))
+    ? path.join(sourceDir, 'lib', 'presets.js') : undefined;
   fs.mkdirSync(profileDir, { recursive: true });
   const owned = ownedDirectory(ownedDirectory(fs.realpathSync.native(profileDir), 'desktop-plugins'), DSH_PROJECT_PACKAGE);
   const runtimeDir = ownedDirectory(owned, 'runtime');
   // Installed resources may be read-only. All runtime peer links live in the profile.
   for (const name of ['package.json', 'lib', 'client', 'cordis.patch.yml', 'README.md']) {
-    if (fs.existsSync(path.join(sourceDir, name))) copyRuntime(path.join(sourceDir, name), path.join(runtimeDir, name));
+    if (fs.existsSync(path.join(sourceDir, name))) copyRuntime(path.join(sourceDir, name), path.join(runtimeDir, name), nativePresetFile);
   }
   let directoryUpdate;
   try {
@@ -112,12 +120,16 @@ async function ensureDesktopDshProject(options = {}) {
   ensureDirectoryLink(runtimeDir, path.join(profileDir, 'node_modules', DSH_PROJECT_PACKAGE));
   const added = !fs.existsSync(overlayFile);
   fs.mkdirSync(path.dirname(overlayFile), { recursive: true });
+  const webBundle = path.join(harnessRoot, 'packages', 'bundle', 'web-app', 'cordis.patch.yml');
+  const bundledTeam = fs.existsSync(webBundle) && /^\s*-\s+id:\s*['"]?ui-agent-team['"]?\s*(?:#.*)?$/m.test(fs.readFileSync(webBundle, 'utf8'));
   const contents = [
     '# Desktop-owned optional Project overlay.',
     '# The user cordis.patch.yml is never changed by this overlay.',
     '- insert:',
-    '    - id: ui-agent-team',
-    '      name: "@deepseek-ai/dsh-experimental-client-ui-agent-team"',
+    ...bundledTeam ? [] : [
+      '    - id: ui-agent-team',
+      '      name: "@deepseek-ai/dsh-experimental-client-ui-agent-team"',
+    ],
     '    - id: dsh-project',
     `      name: ${JSON.stringify(pathToFileURL(path.join(runtimeDir, 'lib', 'index.js')).href)}`,
     '',

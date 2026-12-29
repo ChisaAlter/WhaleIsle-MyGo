@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import {toolSource,installDispatchGate} from './proactive-provenance.mjs';
+import {installDispatchGate} from './proactive-provenance.mjs';
 
 const eventType = 'mygo-proactive/binding';
 
@@ -59,10 +59,10 @@ export function installToolGate(ctx) {
     const owner=executionBindingFor(parent);
     if (owner) session.append(eventType,{...owner,boundSessionId:session.id},{ignorable:true});
   });
-  ctx.effect(()=>installDispatchGate({binding:executionBindingFor,execute:async (exec,next)=>{
+  ctx.effect(()=>installDispatchGate({binding:executionBindingFor,execute:async (exec,next,source)=>{
     const binding=executionBindingFor(exec.agent);
     if (!binding) return next();
-    const call=JSON.parse(JSON.stringify({taskId:binding.taskId,requestId:binding.requestId,sessionId:binding.sessionId,callId:`${exec.agent.id}/${exec.callId}`,name:exec.name,source:toolSource(ctx.tools,exec),arguments:exec.arguments,cwd:exec.agent.session.header.cwd}));
+    const call=JSON.parse(JSON.stringify({taskId:binding.taskId,requestId:binding.requestId,sessionId:binding.sessionId,callId:`${exec.agent.id}/${exec.callId}`,name:exec.name,source,arguments:exec.arguments,cwd:exec.agent.session.header.cwd}));
     let lease;
     try {
       for (;;) {

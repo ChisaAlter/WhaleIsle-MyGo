@@ -56,6 +56,7 @@ func (s *Store) ReadAgentResource(ctx context.Context, token uint64, address Age
 	}
 	n := &s.agentNavigation
 	previous := n.view.Resources[ref]
+	path := s.agentWorkspacePathLocked(address, ref)
 	client := n.client
 	captured := *client
 	endpoint := client.Endpoint
@@ -74,12 +75,12 @@ func (s *Store) ReadAgentResource(ctx context.Context, token uint64, address Age
 		result.Path, err = fetchSessionAttachment(ctx, &captured, address.ChildSessionID, id, identity, nil)
 		result.EOF = true
 	} else {
-		offset, limit := float64(0), float64(2000)
+		offset, limit := float64(1), float64(2000)
 		if more {
 			offset = previous.Lines
 		}
 		var out api.WorkspaceFileText
-		err = captured.Call(ctx, "workspaceFiles/read", map[string]any{"workspaceFileScopeId": address.ChildSessionID, "path": ref, "range": api.WorkspaceFileRange{Offset: &offset, Limit: &limit}}, &out)
+		err = captured.Call(ctx, "workspaceFiles/read", map[string]any{"workspaceFileScopeId": address.ChildSessionID, "location": api.WorkspaceLocation{Path: path}, "range": api.WorkspaceFileRange{Offset: &offset, Limit: &limit}}, &out)
 		result.Text = out.Text
 		result.EOF = out.Eof
 		result.Lines = out.Offset + out.Lines

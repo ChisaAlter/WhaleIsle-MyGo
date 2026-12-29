@@ -15,7 +15,7 @@ func (s *Supervisor) PlatformSession(ctx context.Context) (platformview.Session,
 	if state.State != Ready || token == "" {
 		return platformview.Session{}, errors.New("Platform Host is not ready")
 	}
-	session, err := platformview.Fetch(ctx, state.Endpoint.Origin, token)
+	session, err := platformview.Fetch(ctx, state.Endpoint.Origin, token, state.Endpoint.Cookie)
 	s.mu.Lock()
 	current := s.gen == generation && s.platformToken == token && s.status.State == Ready
 	s.mu.Unlock()

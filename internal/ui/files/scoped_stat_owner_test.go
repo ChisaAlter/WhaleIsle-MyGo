@@ -20,14 +20,15 @@ func TestTextReadScopedStatRetiresLateSession(t *testing.T) {
 		var env struct {
 			RPCID   string `json:"rpcId"`
 			Payload struct {
-				Args map[string]string `json:"args"`
+				Args map[string]any `json:"args"`
 			} `json:"payload"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&env); err != nil {
 			t.Error(err)
 		}
-		scope := env.Payload.Args["workspaceFileScopeId"]
-		if r.URL.Path != "/api/workspaceFiles/stat" || env.Payload.Args["path"] != "same.txt" || len(env.Payload.Args) != 2 || (scope != "old-session" && scope != "new-session") {
+		scope, _ := env.Payload.Args["workspaceFileScopeId"].(string)
+		location, _ := env.Payload.Args["location"].(map[string]any)
+		if r.URL.Path != "/api/workspaceFiles/stat" || location["path"] != "/owned-root/same.txt" || len(env.Payload.Args) != 2 || (scope != "old-session" && scope != "new-session") {
 			t.Errorf("wrong queued stat: %+v", env)
 		}
 		requests <- scope
@@ -48,7 +49,7 @@ func TestTextReadScopedStatRetiresLateSession(t *testing.T) {
 	read := func(scope string) func(context.Context) textReadResult {
 		return func(context.Context) textReadResult {
 			// Force a genuinely late receipt even after the queue cancels its job.
-			st, err := workspacefs.StatRemoteScoped(context.Background(), client, scope, "same.txt")
+			st, err := workspacefs.StatRemoteScoped(context.Background(), client, scope, "/owned-root/same.txt")
 			return textReadResult{stat: st.Version, err: err}
 		}
 	}

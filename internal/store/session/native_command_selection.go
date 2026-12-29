@@ -85,7 +85,7 @@ func (s *Store) LoadNativeCommandOptions(ctx context.Context, o NativeCommandOwn
 	switch name {
 	case "model":
 		var cat api.ModelCatalog
-		if err := client.Call(ctx, "session/modelCatalog", map[string]any{}, &cat); err != nil {
+		if err := client.Call(ctx, "models/catalog", map[string]any{}, &cat); err != nil {
 			s.mu.Lock()
 			cleared := s.client == client && s.modelState.CatalogRequest == request && s.modelState.CatalogLoading
 			if cleared {
@@ -173,12 +173,8 @@ func (s *Store) LoadNativeCommandOptions(ctx context.Context, o NativeCommandOwn
 		}
 		s.permissionOptions = options
 		s.mu.Unlock()
-		for _, p := range cat.Options {
-			row := NativeCommandOption{ID: p.Value, Label: p.Name, Active: p.Value == current, Confirmation: permissionNeedsConfirmation(p.Value)}
-			if p.Description != nil {
-				row.Detail = *p.Description
-			}
-			rows = append(rows, row)
+		for _, p := range options {
+			rows = append(rows, NativeCommandOption{ID: p.Value, Label: p.Label, Detail: p.Description, Active: p.Value == current, Confirmation: p.needsConfirmation()})
 		}
 	default:
 		return nil, errors.New("Command has no popup")
@@ -213,7 +209,7 @@ func (s *Store) SelectNativeCommandPermission(ctx context.Context, o NativeComma
 		s.mu.Unlock()
 		return errors.New("Permission selection unavailable or busy")
 	}
-	if permissionNeedsConfirmation(value) && !acknowledged {
+	if opt.needsConfirmation() && !acknowledged {
 		s.mu.Unlock()
 		return errors.New(storelocale.T(storelocale.KeyStoreSessionExplicitPermissionRiskAcknowledgement))
 	}

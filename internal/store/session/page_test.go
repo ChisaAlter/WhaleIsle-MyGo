@@ -40,7 +40,7 @@ func TestLoadEarlierHistoryPrependsMerge(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		if strings.HasSuffix(r.URL.Path, "/session/page") {
+		if strings.HasSuffix(r.URL.Path, "/session/events") {
 			pageCalls.Add(1)
 			payload, _ := body["payload"].(map[string]any)
 			args, _ := payload["args"].(map[string]any)
@@ -115,7 +115,7 @@ func TestLoadEarlierHistoryDedupesOverlap(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		if strings.HasSuffix(r.URL.Path, "/session/page") {
+		if strings.HasSuffix(r.URL.Path, "/session/events") {
 			rpcOK(w, body["rpcId"], map[string]any{
 				"hasMore": true,
 				"records": []map[string]any{
@@ -215,7 +215,7 @@ func TestLoadEarlierHistoryPreservesStreaming(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		if strings.HasSuffix(r.URL.Path, "/session/page") {
+		if strings.HasSuffix(r.URL.Path, "/session/events") {
 			rpcOK(w, body["rpcId"], map[string]any{
 				"hasMore": false,
 				"records": []map[string]any{

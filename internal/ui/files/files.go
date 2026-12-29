@@ -115,7 +115,7 @@ type Model struct {
 	// OnRenderPDF converts an Office doc via officeToPdf/render then previews PDF.
 	OnRenderPDF         func(rel string)
 	OfficePreviewStatus func(path string) string
-	// OpenWithApps are session/workspacePathApplications rows for the selected file.
+	// OpenWithApps are desktopFiles/applications rows for the selected file.
 	OpenWithApps []OpenWithApp
 	// OpenWithState belongs to the captured Host/session/root/path request.
 	OpenWithState     *OpenWithState
@@ -123,7 +123,7 @@ type Model struct {
 	// EditorApps are probed external editors (Electron editors.js) offered in
 	// the same open-with menu.
 	EditorApps []OpenWithApp
-	// OnOpenWith opens path via session/openWorkspacePath with application id.
+	// OnOpenWith opens path via desktopFiles/open with application id.
 	OnOpenWith func(absPath, appID string)
 	// OnOpenWithEditor launches a probed external editor at line (0 = no line).
 	// The caller falls back to the system default handler when not installed.

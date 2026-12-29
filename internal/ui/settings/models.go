@@ -12,7 +12,7 @@ import (
 	"whaleisle/internal/ui/widgets"
 )
 
-// ModelsAccess is the dedicated Models settings page (session/modelCatalog).
+// ModelsAccess is the dedicated Models settings page (models/catalog).
 type ModelsAccess struct {
 	configurationBinding     *store.NamespaceBinding
 	configurationProvider    string

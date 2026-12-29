@@ -447,11 +447,27 @@ function formatObligationGuidance(obligations) {
 
 export function apply(ctx) {
   const gate = makeBotSessionGate(probeBotSession);
-  for (const definition of botItemsToolDefinitions()) {
-    const undo = ctx.tools.register(definition, {
-      when: ({ agent }) => gate(agent),
+  const definitions = botItemsToolDefinitions();
+  if (typeof ctx.tools.include === 'function') {
+    const bots = new WeakSet();
+    const admit = async ({ agent }) => {
+      if (await gate(agent)) bots.add(agent);
+    };
+    ctx.on('agent/created', admit);
+    ctx.on('agent/status', ({ agent, status }) => {
+      if (status === 'idle' && !bots.has(agent)) void admit({ agent });
     });
-    ctx.effect(() => undo, 'mygo.captain-items');
+    ctx.effect(() => ctx.tools.include({
+      get: (name, agent) => bots.has(agent) ? definitions.find(tool => tool.name === name) : undefined,
+      getAll: agent => bots.has(agent) ? definitions : [],
+    }), 'mygo.captain-items');
+  } else {
+    for (const definition of definitions) {
+      const undo = ctx.tools.register(definition, {
+        when: ({ agent }) => gate(agent),
+      });
+      ctx.effect(() => undo, 'mygo.captain-items');
+    }
   }
   ctx.on('agent/turn-stopping', makeTurnStoppingListener(gate));
 }

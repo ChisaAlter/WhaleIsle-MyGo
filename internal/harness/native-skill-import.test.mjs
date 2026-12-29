@@ -9,16 +9,18 @@ import { Readable } from 'node:stream';
 test('Host adapter publishes complete skill once, retains metadata, rejects paths and cleans staging', async () => {
   const work = await fs.mkdtemp(path.join(os.tmpdir(),'mygo-skill-adapter-'));
   try {
-    const frontmatter=path.resolve('runtime-rc4/vendor/deepseek-harness/packages/host/skill-inventory/lib/types/frontmatter.js');
+    const runtime=process.env.WHALEISLE_TEST_RUNTIME ?? 'runtime-rc4';
+    const frontmatter=path.resolve(runtime,'vendor/deepseek-harness/packages/host/skill-inventory/lib/types/frontmatter.js');
     let source=await fs.readFile(new URL('./native-skill-import.mjs',import.meta.url),'utf8');
+    source=source.replace("'./native-http.mjs'",JSON.stringify(new URL('./native-http.mjs',import.meta.url).href));
     source=source.replace("'__MYGO_SKILL_FRONTMATTER__'",JSON.stringify(pathToFileURL(frontmatter).href));
-    source=source.replace("'__MYGO_SKILL_PROVIDER__'",JSON.stringify(pathToFileURL(path.resolve('runtime-rc4/vendor/deepseek-harness/packages/skill/skill-filesystem/lib/types/index.js')).href));
+    source=source.replace("'__MYGO_SKILL_PROVIDER__'",JSON.stringify(pathToFileURL(path.resolve(runtime,'vendor/deepseek-harness/packages/skill/skill-filesystem/lib/types/index.js')).href));
     const homeModule='export const resolveDshHome=()=>'+JSON.stringify(work)+';';
     source=source.replace("'__MYGO_HOME_PATHS__'",JSON.stringify('data:text/javascript;base64,'+Buffer.from(homeModule).toString('base64')));
     const module=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
     let handler,invalidations=0;
     module.apply({
-      effect:fn=>fn(),get(){},logger:{warn(message){throw Error(message)}},connection:{requestRejection:req=>req.headers.authorization==='owned-fixture'?undefined:401},
+      effect:fn=>fn(),get(){},inject(keys){assert.deepEqual(keys,['execHosts']);},logger:{warn(message){throw Error(message)}},connection:{requestRejection:req=>req.headers.authorization==='owned-fixture'?undefined:401},
       webServer:{register:route=>{assert.equal(route.path,'/api/mygoSkills');handler=route.handler;return()=>{};}},
       skills:{invalidate(){invalidations++},async get(){return undefined}}
     });

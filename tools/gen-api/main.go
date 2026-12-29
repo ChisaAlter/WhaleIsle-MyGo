@@ -15,6 +15,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,10 +40,29 @@ func (m *multiFlag) Set(v string) error {
 
 func main() {
 	var in multiFlag
+	packages := flag.String("packages", "", "discover all remote clients in the built harness packages tree")
 	out := flag.String("out", filepath.Join("internal", "dsh", "api"), "output directory for generated Go files")
 	pkgName := flag.String("pkg", "api", "package name of generated files")
 	flag.Var(&in, "in", "package root containing lib/typert.remote-client.js (repeatable, comma-separated)")
 	flag.Parse()
+	if *packages != "" {
+		err := filepath.WalkDir(*packages, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() && (entry.Name() == "node_modules" || entry.Name() == "dist" || entry.Name() == ".git") {
+				return filepath.SkipDir
+			}
+			if entry.Name() == "typert.remote-client.js" && filepath.Base(filepath.Dir(path)) == "lib" {
+				in = append(in, filepath.Dir(filepath.Dir(path)))
+			}
+			return nil
+		})
+		if err != nil || len(in) == 0 {
+			fmt.Fprintf(os.Stderr, "gen-api: cannot discover remote clients in %s: %v\n", *packages, err)
+			os.Exit(1)
+		}
+	}
 	if err := run(in, *out, *pkgName); err != nil {
 		fmt.Fprintln(os.Stderr, "gen-api:", err)
 		os.Exit(1)
@@ -81,8 +101,6 @@ func run(roots []string, outDir, pkgName string) error {
 			short = short[i+1:]
 		}
 		pkgs = append(pkgs, &genPackage{
-			root:      root,
-			srcPath:   srcPath,
 			parsed:    pf,
 			tf:        pf.file,
 			goName:    goName,

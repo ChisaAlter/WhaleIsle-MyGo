@@ -440,11 +440,13 @@ func conversationView(c *ui.Context, m Model) {
 						if rowMeta.hasPublication {
 							VisualReplyView(row.Context, rowMeta.publication, m, fg, muted, border, field)
 						}
+						if card, ok := m.Snapshot.PluginProposalFor(msg); ok {
+							pluginRecommendationView(row.Context, m, msg, card)
+						}
 						switch msg.Kind {
 						case session.MessageKindCommand:
 							CommandCardView(row.Context, msg, m, toolCardStyle(colors, fg, muted, border))
 						case session.MessageKindTool:
-							pluginRecommendationView(row.Context, m, msg)
 							if whaleUIToolView(row.Context, m, msg) {
 								break
 							}

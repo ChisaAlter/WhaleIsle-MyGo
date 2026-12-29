@@ -3,6 +3,7 @@
 export const name = 'mygo-proactive-readonly';
 import { bindTask, installToolGate } from './tools.mjs';
 import {deliveryRoutes,sendDelivery} from './delivery.mjs';
+import {ownerRejection} from './native-http.mjs';
 export const inject = ['webServer', 'connection', 'agents', 'approval', 'tools', 'sessions'];
 
 export function apply(ctx) {
@@ -10,7 +11,7 @@ export function apply(ctx) {
   // Route A keeps client module metadata for the on-demand A2 compat window,
   // while compacting boot-only source maps and dead prior HMR batches after startup.
   const compactTimer = setTimeout(() => {
-    const cm = ctx.get?.('clientModules') ?? ctx.clientModules;
+    const cm = ctx.get('clientModules');
     cm?.previousBatchResponses?.clear?.();
     if (process.env.WHALEISLE_KEEP_CLIENT_SOURCEMAPS !== '1') {
       for (const map of [cm?.responses, cm?.batchResponses]) {
@@ -30,8 +31,8 @@ export function apply(ctx) {
   ctx.effect?.(() => () => clearTimeout(compactTimer));
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix', path: '/native-proactive',
-    async handler(req, res) {
-      const rejection = ctx.connection.requestRejection(req);
+    async handler(req, res, peer) {
+      const rejection = ownerRejection(ctx.connection,req,peer);
       if (rejection !== undefined) { res.writeHead(rejection); res.end('rejected'); return; }
       const path = new URL(req.url ?? '/', 'http://dsh.internal').pathname;
       const method=path.slice('/native-proactive/'.length);

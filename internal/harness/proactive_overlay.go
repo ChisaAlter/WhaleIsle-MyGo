@@ -21,7 +21,7 @@ var proactiveDeliveryModule string
 var proactiveProvenanceModule string
 
 func writeProactiveOverlay(o PrepareOptions) (string, error) {
-	entry, err := writeRawOverlay(o.ProfileDir, "mygo-proactive", "index.mjs", proactiveReadOnlyModule)
+	entry, err := writeOwnerModule(o.ProfileDir, "mygo-proactive", proactiveReadOnlyModule)
 	if err != nil {
 		return "", err
 	}
