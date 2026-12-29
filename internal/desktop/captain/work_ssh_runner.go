@@ -65,7 +65,7 @@ func (r *WorkRunner) prepareSSH(ctx context.Context, ex SSHExecutor, x *Executio
 	if strings.HasSuffix(branch, "/") || strings.Contains(branch, "//") {
 		return nil, fail(ErrCodeInvalidArgument, fmt.Sprintf("branchName %q is not a valid git branch name", branch))
 	}
-	if _, _, code, fmtErr := sshRun(ctx, ex, shellJoin([]string{"git", "check-ref-format", "--branch", branch})); fmtErr != nil {
+	if _, _, code, fmtErr := sshRun(ctx, ex, sshGitCommand("", "check-ref-format", "--branch", branch)); fmtErr != nil {
 		return nil, fmtErr
 	} else if code != 0 {
 		return nil, fail(ErrCodeInvalidArgument, fmt.Sprintf("branchName %q is not a valid git branch name", branch))
