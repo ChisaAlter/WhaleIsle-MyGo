@@ -131,7 +131,7 @@ if ($env:WHALEISLE_PACKAGE_SKIP_RUNTIME -ne '1') {
             if (Test-Path -LiteralPath (Join-Path $candidate 'vendor') -PathType Container) { $VendorSrc = Join-Path $candidate 'vendor'; break }
         }
         if (-not $VendorSrc) {
-            throw 'Stage a 0.2.2 Host with build-harness.ps1 or explicitly select an alternate runtime with -RuntimeRoot.'
+            throw "Stage a $($Pin.version) Host with build-harness.ps1 or explicitly select an alternate runtime with -RuntimeRoot."
         }
     }
     if (Test-Path (Join-Path $VendorSrc 'current-host-build.json')) {
@@ -268,7 +268,7 @@ This folder holds **staging artifacts** only. `scripts/package.ps1` does not dow
 
 ## Next steps (NSIS / MyGo packager)
 
-1. Build or select the current staged 0.2.2 Host runtime. Without `-RuntimeRoot`, this script uses `runtime-0.2.2-rc5` when present and falls back to `runtime-0.2.2-rc2`; `scripts/build-harness.ps1 -RuntimeSourceResources <resources> -RuntimeDestination <fresh-runtime> -DesktopSourceRoot <desktop-source>` stages a fresh runtime.
+1. Build or select the current staged Host runtime. Without `-RuntimeRoot`, this script prefers `runtime-0.4.1-alpha.1`, then checks `runtime-0.2.2-rc5` and `runtime-0.2.2-rc2` in order. `scripts/build-harness.ps1 -RuntimeSourceResources <resources> -RuntimeDestination <fresh-runtime> -DesktopSourceRoot <desktop-source>` stages a fresh runtime.
 2. Pass an explicitly built runtime with `scripts/package.ps1 -RuntimeRoot <fresh-runtime> -OutputRoot <fresh-output>`.
 3. `mygo.json` `identifier` is **`ai.deepseek.harness.gui.mygo`**, an independent side-by-side install under `%LOCALAPPDATA%\Programs\WhaleIsle-MyGo`. User data lives in MyGo's own `%APPDATA%\WhaleIsle-MyGo\data`; legacy `%APPDATA%\Deepseek-Harness-Desktop` data is copied only by an explicit first-run import and is never the live userData.
 4. NSIS script: `scripts/nsis/whaleisle.nsi` installs exe, resources, and optional `runtime/` trees.
