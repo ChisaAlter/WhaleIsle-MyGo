@@ -4,12 +4,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -154,16 +159,160 @@ func clipWatchContent(content string) string {
 	return content
 }
 
+const maxWatchRedirects = 5
+
+type watchIPResolver interface {
+	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
+}
+
+func effectiveWatchPort(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	if p := u.Port(); p != "" {
+		return p
+	}
+	if strings.EqualFold(u.Scheme, "https") {
+		return "443"
+	}
+	return "80"
+}
+
+func checkWatchRedirect(initialURL *url.URL, req *http.Request, via []*http.Request) error {
+	if len(via) >= maxWatchRedirects {
+		return errors.New("watch redirect limit exceeded")
+	}
+	if req == nil || req.URL == nil {
+		return errors.New("watch redirect target is empty")
+	}
+	nextURL, err := bots.ValidateRoutineWatchURL(req.URL.String())
+	if err != nil {
+		return err
+	}
+	var prev *url.URL
+	if len(via) > 0 && via[len(via)-1] != nil {
+		prev = via[len(via)-1].URL
+	}
+	if initialURL == nil && len(via) > 0 && via[0] != nil {
+		initialURL = via[0].URL
+	}
+	if prev != nil && strings.EqualFold(prev.Scheme, "https") && !strings.EqualFold(nextURL.Scheme, "https") {
+		return errors.New("watch redirect HTTPS downgrade blocked")
+	}
+	if initialURL != nil && strings.EqualFold(initialURL.Scheme, "https") && !strings.EqualFold(nextURL.Scheme, "https") {
+		return errors.New("watch redirect HTTPS downgrade blocked")
+	}
+	nextHost := bots.NormalizeWatchHost(nextURL.Hostname())
+	nextPort := effectiveWatchPort(nextURL)
+	if bots.IsLoopbackWatchHost(nextHost) {
+		initialHost := ""
+		initialPort := ""
+		if initialURL != nil {
+			initialHost = bots.NormalizeWatchHost(initialURL.Hostname())
+			initialPort = effectiveWatchPort(initialURL)
+		}
+		if !bots.IsLoopbackWatchHost(initialHost) || nextHost != initialHost || nextPort != initialPort {
+			return errors.New("watch redirect to loopback target blocked")
+		}
+	}
+	if prev != nil {
+		prevHost := bots.NormalizeWatchHost(prev.Hostname())
+		prevPort := effectiveWatchPort(prev)
+		if prevHost != nextHost || prevPort != nextPort || !strings.EqualFold(prev.Scheme, nextURL.Scheme) {
+			req.Header.Del("Authorization")
+			req.Header.Del("Proxy-Authorization")
+			req.Header.Del("Cookie")
+		}
+	}
+	return nil
+}
+
+func newWatchHTTPTransport(initialURL *url.URL, timeout time.Duration, resolver watchIPResolver) *http.Transport {
+	if resolver == nil {
+		resolver = net.DefaultResolver
+	}
+	dialTimeout := timeout
+	if dialTimeout <= 0 || dialTimeout > 10*time.Second {
+		dialTimeout = 10 * time.Second
+	}
+	dialer := &net.Dialer{Timeout: dialTimeout}
+	initialHost := ""
+	initialPort := ""
+	if initialURL != nil {
+		initialHost = bots.NormalizeWatchHost(initialURL.Hostname())
+		initialPort = effectiveWatchPort(initialURL)
+	}
+	initialLoopback := bots.IsLoopbackWatchHost(initialHost)
+	return &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			if host == "" || strings.Contains(host, "%") {
+				return nil, errors.New("watch dial host is not allowed")
+			}
+			normHost := bots.NormalizeWatchHost(host)
+			if bots.IsBlockedInternalWatchHost(normHost) {
+				return nil, errors.New("watch dial internal host blocked")
+			}
+			allowLoopback := initialLoopback && normHost == initialHost && port == initialPort
+			ips, err := resolver.LookupNetIP(ctx, "ip", host)
+			if err != nil {
+				return nil, err
+			}
+			if len(ips) == 0 {
+				return nil, errors.New("watch dial resolved no IP addresses")
+			}
+			for _, ip := range ips {
+				if allowLoopback {
+					if !ip.IsValid() || ip.Zone() != "" || !ip.Unmap().IsLoopback() {
+						return nil, errors.New("watch dial blocked non-loopback address")
+					}
+					continue
+				}
+				if bots.IsBlockedWatchAddr(ip) {
+					return nil, errors.New("watch dial blocked non-public address")
+				}
+			}
+			var lastErr error
+			for _, ip := range ips {
+				conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+				if dialErr == nil {
+					return conn, nil
+				}
+				lastErr = dialErr
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+			}
+			return nil, lastErr
+		},
+	}
+}
+
 func fetchURLWatch(rawURL string, timeout time.Duration) (string, error) {
+	return fetchURLWatchWithResolver(rawURL, timeout, nil)
+}
+
+func fetchURLWatchWithResolver(rawURL string, timeout time.Duration, resolver watchIPResolver) (string, error) {
+	initialURL, err := bots.ValidateRoutineWatchURL(rawURL)
+	if err != nil {
+		return "", err
+	}
+	transport := newWatchHTTPTransport(initialURL, timeout, resolver)
+	defer transport.CloseIdleConnections()
 	client := &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			Proxy: http.ProxyFromEnvironment,
+		Timeout:   timeout,
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return checkWatchRedirect(initialURL, req, via)
 		},
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, initialURL.String(), nil)
 	if err != nil {
 		return "", err
 	}

@@ -1,10 +1,14 @@
 package assistantctl
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"net/url"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -209,4 +213,187 @@ func TestSchedulerLifecycleOwner(t *testing.T) {
 	if !stopped {
 		t.Fatal("stop must clear the running flag")
 	}
+}
+
+type staticWatchResolver struct {
+	ips []netip.Addr
+}
+
+func (r staticWatchResolver) LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error) {
+	return r.ips, nil
+}
+
+func TestSchedulerTickBlocksSSRFRedirectToLoopbackService(t *testing.T) {
+	svc := NewService(HostDeps{})
+	t.Cleanup(svc.SuspendAll)
+	backend := attachNative(t, svc)
+
+	var internalHits atomic.Int32
+	internalSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		internalHits.Add(1)
+		_, _ = w.Write([]byte("CANARY_INTERNAL_WATCH_918"))
+	}))
+	t.Cleanup(internalSrv.Close)
+
+	redirectSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, internalSrv.URL+"/internal-canary", http.StatusFound)
+	}))
+	t.Cleanup(redirectSrv.Close)
+
+	routine := saveSchedRoutine(t, backend, "ssrf-redirect-watch", &bots.RoutineWatch{
+		Kind: "url", Value: redirectSrv.URL + "/watch", TimeoutMs: 5000,
+	})
+	pinDue(backend, routine).tick(svc)
+
+	after, ok := backend.Service().RoutineByID(routine.ID)
+	if !ok {
+		t.Fatal("routine missing after tick")
+	}
+	if after.LastError == "" {
+		t.Fatalf("expected watch redirect error in LastError, got empty (routine=%+v)", after)
+	}
+	if internalHits.Load() != 0 {
+		t.Fatalf("internal loopback service must not be contacted, hits=%d", internalHits.Load())
+	}
+	item, ok := backend.Service().Item("bot-a")
+	if !ok || len(item.Inbox) != 1 {
+		t.Fatalf("expected queued mail after failed watch, inbox=%+v", item.Inbox)
+	}
+	if strings.Contains(item.Inbox[0].WatchContent, "CANARY_INTERNAL_WATCH_918") {
+		t.Fatalf("WatchContent leaked internal response: %q", item.Inbox[0].WatchContent)
+	}
+}
+
+func TestFetchURLWatchSecurityPolicies(t *testing.T) {
+	t.Run("rejects unsafe initial URLs", func(t *testing.T) {
+		for _, raw := range []string{
+			"file:///etc/passwd",
+			"https://user:pass@example.com/watch",
+			"http://169.254.169.254/latest/meta-data",
+			"http://10.0.0.1/admin",
+			"http://metadata.google.internal/computeMetadata/v1/",
+		} {
+			if _, err := fetchURLWatch(raw, 2*time.Second); err == nil {
+				t.Errorf("fetchURLWatch must reject %q", raw)
+			}
+		}
+	})
+
+	t.Run("blocks redirects to restricted targets", func(t *testing.T) {
+		targets := []string{
+			"http://169.254.169.254/latest/meta-data",
+			"http://10.0.0.1/secret",
+			"http://metadata.google.internal/computeMetadata/v1/",
+			"https://user:pass@example.com/secret",
+			"file:///etc/passwd",
+		}
+		for _, target := range targets {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, target, http.StatusFound)
+			}))
+			_, err := fetchURLWatch(srv.URL+"/watch", 2*time.Second)
+			srv.Close()
+			if err == nil {
+				t.Errorf("redirect to %q must be blocked", target)
+			}
+		}
+	})
+
+	t.Run("allows same-origin loopback redirect", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/old" {
+				http.Redirect(w, r, "/new", http.StatusFound)
+				return
+			}
+			_, _ = w.Write([]byte("same-origin ok"))
+		}))
+		t.Cleanup(srv.Close)
+
+		content, err := fetchURLWatch(srv.URL+"/old", 2*time.Second)
+		if err != nil || content != "same-origin ok" {
+			t.Fatalf("same-origin redirect failed: content=%q err=%v", content, err)
+		}
+	})
+
+	t.Run("enforces redirect limit", func(t *testing.T) {
+		var hops atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hops.Add(1)
+			http.Redirect(w, r, "/loop", http.StatusFound)
+		}))
+		t.Cleanup(srv.Close)
+
+		if _, err := fetchURLWatch(srv.URL+"/loop", 2*time.Second); err == nil || !strings.Contains(err.Error(), "redirect limit") {
+			t.Fatalf("expected redirect limit error, got %v", err)
+		}
+		if hops.Load() > maxWatchRedirects {
+			t.Fatalf("exceeded max redirect hops: %d", hops.Load())
+		}
+	})
+
+	t.Run("blocks HTTPS downgrade and cross-origin loopback and strips sensitive headers", func(t *testing.T) {
+		initialHTTPS, _ := url.Parse("https://example.com/watch")
+		downgradeReq, _ := http.NewRequest(http.MethodGet, "http://example.com/watch", nil)
+		viaHTTPS := []*http.Request{{URL: initialHTTPS}}
+		if err := checkWatchRedirect(initialHTTPS, downgradeReq, viaHTTPS); err == nil {
+			t.Fatal("HTTPS to HTTP downgrade must be blocked")
+		}
+
+		loopbackReq, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8080/internal", nil)
+		if err := checkWatchRedirect(initialHTTPS, loopbackReq, viaHTTPS); err == nil {
+			t.Fatal("public origin redirect to loopback must be blocked")
+		}
+		localhostReq, _ := http.NewRequest(http.MethodGet, "https://localhost/internal", nil)
+		if err := checkWatchRedirect(initialHTTPS, localhostReq, viaHTTPS); err == nil {
+			t.Fatal("public origin redirect to localhost must be blocked")
+		}
+
+		crossHostReq, _ := http.NewRequest(http.MethodGet, "https://cdn.example.org/watch", nil)
+		crossHostReq.Header.Set("Authorization", "Bearer secret")
+		crossHostReq.Header.Set("Proxy-Authorization", "Basic secret")
+		crossHostReq.Header.Set("Cookie", "sid=123")
+		if err := checkWatchRedirect(initialHTTPS, crossHostReq, viaHTTPS); err != nil {
+			t.Fatalf("public HTTPS redirect should be allowed: %v", err)
+		}
+		if crossHostReq.Header.Get("Authorization") != "" ||
+			crossHostReq.Header.Get("Proxy-Authorization") != "" ||
+			crossHostReq.Header.Get("Cookie") != "" {
+			t.Fatalf("sensitive headers must be stripped on cross-host redirect: %+v", crossHostReq.Header)
+		}
+	})
+
+	t.Run("blocks DNS resolution to private loopback link-local and mixed dual-stack IPs", func(t *testing.T) {
+		cases := []struct {
+			name string
+			ips  []netip.Addr
+		}{
+			{
+				name: "private IPv4",
+				ips:  []netip.Addr{netip.MustParseAddr("10.0.0.5")},
+			},
+			{
+				name: "loopback IPv4",
+				ips:  []netip.Addr{netip.MustParseAddr("127.0.0.1")},
+			},
+			{
+				name: "cloud metadata link-local",
+				ips:  []netip.Addr{netip.MustParseAddr("169.254.169.254")},
+			},
+			{
+				name: "mixed public and private dual-stack",
+				ips: []netip.Addr{
+					netip.MustParseAddr("93.184.216.34"),
+					netip.MustParseAddr("10.0.0.5"),
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := fetchURLWatchWithResolver("http://rebind.example.com/watch", 2*time.Second, staticWatchResolver{ips: tc.ips})
+				if err == nil || !strings.Contains(err.Error(), "non-public") {
+					t.Fatalf("expected non-public dial error for %s, got %v", tc.name, err)
+				}
+			})
+		}
+	})
 }

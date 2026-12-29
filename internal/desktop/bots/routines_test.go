@@ -657,3 +657,62 @@ func TestWebhookTriggerTokenCompare(t *testing.T) {
 		t.Fatalf("token stability: %q vs %q", again, expected)
 	}
 }
+
+func TestNormalizeRoutineWatchURLValidation(t *testing.T) {
+	rejected := []string{
+		"file:///etc/passwd",
+		"ftp://example.com/resource",
+		"gopher://example.com:70/",
+		"javascript:alert(1)",
+		"example.com/no-scheme",
+		"https://",
+		"http:///no-host",
+		"http://:8080/no-host",
+		"https://user:pass@example.com/watch",
+		"http://token@example.com/watch",
+		"http://[fe80::1%25eth0]/watch",
+		"http://[::1%25lo0]/watch",
+		"http://169.254.169.254/latest/meta-data",
+		"http://[::ffff:169.254.169.254]/latest/meta-data",
+		"http://[fe80::1]/watch",
+		"http://10.0.0.1/internal",
+		"http://172.16.0.1/internal",
+		"http://192.168.1.1/internal",
+		"http://100.64.0.1/cgnat",
+		"http://0.0.0.0/unspec",
+		"http://[fc00::1]/ula",
+		"http://[::]/unspec",
+		"http://metadata.google.internal/computeMetadata/v1/",
+		"http://internal/status",
+		"http://printer.local/status",
+		"http://local/status",
+		"http://router.home.arpa/status",
+		"http://home.arpa/status",
+		"http://app.localhost/status",
+	}
+	for _, raw := range rejected {
+		if _, err := NormalizeRoutineWatch(&RoutineWatch{Kind: "url", Value: raw, TimeoutMs: 5000}); err == nil {
+			t.Errorf("NormalizeRoutineWatch must reject %q", raw)
+		}
+	}
+
+	accepted := []string{
+		"https://example.com/status",
+		"http://93.184.216.34/status",
+		"https://[2606:2800:220:1:248:1893:25c8:1946]/status",
+		"http://127.0.0.1:8080/health",
+		"http://localhost:8080/health",
+		"http://[::1]:8080/health",
+	}
+	for _, raw := range accepted {
+		got, err := NormalizeRoutineWatch(&RoutineWatch{Kind: "url", Value: raw, TimeoutMs: 5000})
+		if err != nil || got == nil || got.Value != raw {
+			t.Errorf("NormalizeRoutineWatch must accept %q: got=%+v err=%v", raw, got, err)
+		}
+	}
+
+	// Command watch targets are unaffected by URL rules.
+	if got, err := NormalizeRoutineWatch(&RoutineWatch{Kind: "command", Value: "echo file:///etc/passwd", TimeoutMs: 5000}); err != nil || got == nil {
+		t.Fatalf("command watch must remain accepted: got=%+v err=%v", got, err)
+	}
+}
