@@ -41,6 +41,7 @@ func ChildEditor(c *ui.Context, v ChildEditorModel) {
 	if d.Client == nil {
 		d.Client = NewDraftClient(&d.Text)
 	}
+	d.syncPromptHistory(v.Snapshot.Messages)
 	t := design.For(c)
 	fg, muted := t.Foreground, t.MutedForeground
 	send := func() {
@@ -48,7 +49,9 @@ func ChildEditor(c *ui.Context, v ChildEditorModel) {
 			if v.OnSendGesture != nil {
 				v.OnSendGesture(d.Text, false)
 			} else if v.OnSend != nil {
-				v.OnSend(d.Text)
+				text := d.Text
+				d.RecordPromptHistory(text)
+				v.OnSend(text)
 			}
 		}
 	}

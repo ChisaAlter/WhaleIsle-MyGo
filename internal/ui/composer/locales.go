@@ -550,6 +550,14 @@ var conversationLocaleCatalog = map[string]localePair{
 		ZH: "拖动调整输入框宽度",
 		EN: "Resize composer width",
 	},
+	"composer.history.counter": {
+		ZH: "历史 {current}/{total}",
+		EN: "History {current}/{total}",
+	},
+	"composer.history.restore": {
+		ZH: "恢复草稿",
+		EN: "Restore draft",
+	},
 	"session.hierarchy": {
 		ZH: "会话层级",
 		EN: "Session hierarchy",

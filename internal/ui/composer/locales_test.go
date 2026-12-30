@@ -61,6 +61,12 @@ func TestComposerLocaleCatalogsZHAndEN(t *testing.T) {
 	if got := FormatSessionCostLabel("$0.12", true); got != "当前会话费用：$0.12（部分模型未定价）" {
 		t.Fatalf("FormatSessionCostLabel() zh = %q", got)
 	}
+	if got := FormatPromptHistoryCounter(2, 12); got != "历史 2/12" {
+		t.Fatalf("FormatPromptHistoryCounter() zh = %q", got)
+	}
+	if got := PromptHistoryRestoreLabel(); got != "恢复草稿" {
+		t.Fatalf("PromptHistoryRestoreLabel() zh = %q", got)
+	}
 	if got := FormatAutoReviewNotExecuted(""); got != "工具未执行。原因：Auto review 未授权此次操作" {
 		t.Fatalf("FormatAutoReviewNotExecuted() zh = %q", got)
 	}
@@ -96,6 +102,12 @@ func TestComposerLocaleCatalogsZHAndEN(t *testing.T) {
 	}
 	if got := FormatSessionCostHitRateInline(85); got != " (85%)" {
 		t.Fatalf("FormatSessionCostHitRateInline(85) en = %q", got)
+	}
+	if got := FormatPromptHistoryCounter(2, 12); got != "History 2/12" {
+		t.Fatalf("FormatPromptHistoryCounter() en = %q", got)
+	}
+	if got := PromptHistoryRestoreLabel(); got != "Restore draft" {
+		t.Fatalf("PromptHistoryRestoreLabel() en = %q", got)
 	}
 	if got := VoiceInputLocaleText("dictate"); got != "Dictate" {
 		t.Fatalf("VoiceInputLocaleText(dictate) en = %q", got)

@@ -132,6 +132,9 @@ func draftInputEvent(client *DraftClient, m Model, ev ui.InputEvent) bool {
 	if m.Inert {
 		return false
 	}
+	if m.State != nil {
+		m.State.syncPromptHistory(m.Snapshot.Messages)
+	}
 	switch ev.Kind {
 	case ui.InputKeyUp:
 		client.noteIMEKeyUp(ev.Key, ev.Code)
@@ -196,12 +199,30 @@ func draftInputEvent(client *DraftClient, m Model, ev ui.InputEvent) bool {
 			switch ev.Key {
 			case ui.KeyZ:
 				if ev.Mods&ui.Shift != 0 {
-					return client.Redo()
+					if client.Redo() {
+						if m.State != nil {
+							m.State.exitPromptHistory()
+						}
+						return true
+					}
+					return false
 				}
-				return client.Undo()
+				if client.Undo() {
+					if m.State != nil {
+						m.State.exitPromptHistory()
+					}
+					return true
+				}
+				return false
 			case ui.KeyY:
 				if ev.Mods == ui.Cmd {
-					return client.Redo()
+					if client.Redo() {
+						if m.State != nil {
+							m.State.exitPromptHistory()
+						}
+						return true
+					}
+					return false
 				}
 			}
 		}
@@ -210,6 +231,9 @@ func draftInputEvent(client *DraftClient, m Model, ev ui.InputEvent) bool {
 		}
 		if handleSuggestKey(client, m, ev) {
 			client.stop.reset()
+			return true
+		}
+		if handlePromptHistoryKey(client, m, ev) {
 			return true
 		}
 		if client.navigate(ev) {
@@ -294,12 +318,18 @@ func draftInputEvent(client *DraftClient, m Model, ev ui.InputEvent) bool {
 			text := *m.Draft
 			if handleSlashSend(m, text) {
 				if m.State == nil || m.State.Error == "" {
+					if m.State != nil {
+						m.State.RecordPromptHistory(text)
+					}
 					*m.Draft = ""
 					client.ClearHistory()
 				}
 				return true
 			}
 			if m.OnSend != nil {
+				if m.State != nil {
+					m.State.RecordPromptHistory(text)
+				}
 				*m.Draft = ""
 				client.ClearHistory()
 				m.OnSend(text)
@@ -313,9 +343,21 @@ func draftInputEvent(client *DraftClient, m Model, ev ui.InputEvent) bool {
 		switch ev.Text {
 		case "undo", "redo":
 			if ev.Text == "redo" {
-				return client.Redo()
+				if client.Redo() {
+					if m.State != nil {
+						m.State.exitPromptHistory()
+					}
+					return true
+				}
+				return false
 			}
-			return client.Undo()
+			if client.Undo() {
+				if m.State != nil {
+					m.State.exitPromptHistory()
+				}
+				return true
+			}
+			return false
 		case "selectAll":
 			client.selection = ui.TextInputSelection{Range: ui.TextInputRange{End: ui.UTF16Len(client.text())}}
 		case "copy", "cut":
