@@ -5,6 +5,18 @@ import (
 	"whaleisle/internal/store/session"
 )
 
+// presentationOwnerIsManaged mirrors the owner prefixes keyed on by sidebar
+// and panel surfaces. The catalog-managed set ("dshbot:", "dshbot-group:")
+// is byte-identical with internal/desktop/bots/hostsession.go — those owners
+// are wire constants of the session presentation contract. A managed home
+// session binds its cwd at creation (workspace or scratch), so it never
+// passes through workspace admission.
+func presentationOwnerIsManaged(owner string) bool {
+	return owner == "dsh-whale:assistant" ||
+		strings.HasPrefix(owner, "dshbot:") ||
+		strings.HasPrefix(owner, "dshbot-group:")
+}
+
 // RequiresWorkspace follows ConversationContent's inert posture. A ready list
 // is authoritative: a deleted workspace must not be resurrected from its cwd.
 // While that list opens, the selected Session's cwd bridges its chip label.
@@ -16,7 +28,7 @@ func RequiresWorkspace(snap session.ViewState, hero bool) bool {
 		return false
 	}
 	for _, item := range snap.Items {
-		if item.SessionID == snap.SelectedID && item.Presentation != nil && item.Presentation.Owner == "dsh-whale:assistant" {
+		if item.SessionID == snap.SelectedID && item.Presentation != nil && presentationOwnerIsManaged(item.Presentation.Owner) {
 			return false
 		}
 	}
