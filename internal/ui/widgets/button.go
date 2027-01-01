@@ -74,6 +74,18 @@ func buttonRadius(c *ui.Context, size ButtonSize) float32 {
 	return theme.ContextRadii(c).MD
 }
 
+// FilledButtonInk chooses the label color for a filled button. When preferred
+// meets TextContrast (4.5:1) against both base and hover fills, it is preserved
+// to keep brand tinting (such as warm off-white); otherwise readableOn computes
+// a high-contrast ink for the active fill.
+func FilledButtonInk(preferred, base, hover, active ui.Color) ui.Color {
+	if ContrastRatio(preferred.Over(base), base) >= TextContrast &&
+		ContrastRatio(preferred.Over(hover), hover) >= TextContrast {
+		return preferred
+	}
+	return readableOn(active)
+}
+
 // Button creates the shell's standard button. It uses ButtonBase so the look is
 // the harness recipe instead of MyGo's theme face: md 36 DIP, 14px/22 text,
 // radius 12, 0 14 padding; sm 28 DIP, 12px/18, radius 8, 0 10 padding.
@@ -101,10 +113,12 @@ func Button(c *ui.Context, colors theme.Colors, label string, spec ButtonSpec) u
 	base, hover, pressed := ui.Transparent, theme.Color(colors.Hover), theme.Color(colors.Pressed)
 	fg := theme.Color(colors.FG)
 	border := ui.Color{}
+	filled := false
 	switch spec.Variant {
 	case ButtonPrimary:
 		base, hover, pressed = theme.Color(colors.BrandPrimary), theme.Color(colors.BrandPrimaryHover), theme.Color(colors.BrandPrimaryHover)
 		fg = theme.Color(colors.ButtonFG)
+		filled = true
 	case ButtonOutline:
 		border = theme.Color(colors.BorderL3)
 	case ButtonToolbar:
@@ -112,9 +126,11 @@ func Button(c *ui.Context, colors theme.Colors, label string, spec ButtonSpec) u
 	case ButtonDanger:
 		base, hover, pressed = theme.Color(colors.Danger), theme.Color(colors.DangerHover), theme.Color(colors.DangerHover)
 		fg = theme.Color(colors.ButtonFG)
+		filled = true
 	case ButtonInfo:
 		base, hover, pressed = theme.Color(colors.ButtonInfoFill), theme.Color(colors.ButtonInfoHover), theme.Color(colors.ButtonInfoHover)
 		fg = theme.Color(colors.ButtonFG)
+		filled = true
 	}
 	if spec.Ink != nil {
 		fg = *spec.Ink
@@ -141,12 +157,19 @@ func Button(c *ui.Context, colors theme.Colors, label string, spec ButtonSpec) u
 		// filled recipes have no stroke of their own.
 		b = b.BorderWidth(0)
 	}
+	activeFill := base
 	if spec.Disabled || spec.Busy {
 		b = b.Disabled(true).Opacity(0.4)
 	} else if b.Pressed() {
+		activeFill = pressed
 		b = b.Background(pressed)
 	} else if b.Hovered() {
+		activeFill = hover
 		b = b.Background(hover)
+	}
+	if filled && spec.Ink == nil {
+		fg = FilledButtonInk(fg, base, hover, activeFill)
+		b = b.TextColor(fg)
 	}
 	if press := design.ButtonPressOffset(c, b, b.Pressed(), spec.Disabled || spec.Busy); press > 0 {
 		b = b.OffsetAfterLayout(func(ui.Rect) ui.Point { return ui.Point{Y: press} })

@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	"image"
 	"math"
 	"testing"
 	"time"
@@ -214,5 +215,179 @@ func TestButtonPressDisplacementAndBusyFeedbackMarquee(t *testing.T) {
 	}
 	if diffs == 0 {
 		t.Fatalf("overflow marquee pixels did not translate inside button rect %+v", busyRect)
+	}
+}
+
+func peakContrastInRect(img *image.RGBA, rect ui.Rect, fill ui.Color) (ui.Color, float64) {
+	bestColor := fill
+	bestRatio := 1.0
+	x0 := int(rect.X) + 6
+	x1 := int(rect.X+rect.W) - 6
+	y0 := int(rect.Y) + 4
+	y1 := int(rect.Y+rect.H) - 4
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			px := at(img, x, y)
+			c := ui.Color{R: px.R, G: px.G, B: px.B, A: px.A}
+			if r := ContrastRatio(c, fill); r > bestRatio {
+				bestRatio = r
+				bestColor = c
+			}
+		}
+	}
+	return bestColor, bestRatio
+}
+
+func TestFilledButtonAdaptiveContrastAcrossClaudeAndExtremeCustomThemes(t *testing.T) {
+	previous := theme.CurrentPreferences()
+	t.Cleanup(func() { theme.SetPreferences(previous) })
+
+	contrast := 48.0
+	extremeGoldIndigo := theme.Family{
+		ID:   "custom-extreme-gold-indigo",
+		Name: "Extreme Gold Indigo",
+		Light: theme.Seed{
+			Background: "#f2f7fa",
+			Foreground: "#10202b",
+			Accent:     "#f5c518",
+			Contrast:   &contrast,
+		},
+		Dark: theme.Seed{
+			Background: "#0d161d",
+			Foreground: "#e6f2fa",
+			Accent:     "#312e81",
+			Contrast:   &contrast,
+		},
+	}
+	extremeSkyCrimson := theme.Family{
+		ID:   "custom-extreme-sky-crimson",
+		Name: "Extreme Sky Crimson",
+		Light: theme.Seed{
+			Background: "#f2f7fa",
+			Foreground: "#10202b",
+			Accent:     "#38bdf8",
+			Contrast:   &contrast,
+		},
+		Dark: theme.Seed{
+			Background: "#0d161d",
+			Foreground: "#e6f2fa",
+			Accent:     "#991b1b",
+			Contrast:   &contrast,
+		},
+	}
+
+	palettes := []struct {
+		name               string
+		familyID           string
+		dark               bool
+		preserveBrandFGAll bool
+	}{
+		{"claudeLight", "claude", false, true},
+		{"extremeGoldLight", extremeGoldIndigo.ID, false, false},
+		{"extremeIndigoDark", extremeGoldIndigo.ID, true, false},
+		{"extremeSkyLight", extremeSkyCrimson.ID, false, false},
+		{"extremeCrimsonDark", extremeSkyCrimson.ID, true, false},
+	}
+	variants := []struct {
+		name    string
+		variant ButtonVariant
+		fills   func(theme.Colors) (ui.Color, ui.Color)
+	}{
+		{"Primary", ButtonPrimary, func(c theme.Colors) (ui.Color, ui.Color) {
+			return theme.Color(c.BrandPrimary), theme.Color(c.BrandPrimaryHover)
+		}},
+		{"Danger", ButtonDanger, func(c theme.Colors) (ui.Color, ui.Color) {
+			return theme.Color(c.Danger), theme.Color(c.DangerHover)
+		}},
+		{"Info", ButtonInfo, func(c theme.Colors) (ui.Color, ui.Color) {
+			return theme.Color(c.ButtonInfoFill), theme.Color(c.ButtonInfoHover)
+		}},
+	}
+
+	for _, p := range palettes {
+		prefs := theme.Defaults()
+		prefs.Custom = []theme.Family{extremeGoldIndigo, extremeSkyCrimson}
+		prefs.Light = p.familyID
+		prefs.Dark = p.familyID
+		theme.SetPreferences(prefs)
+		colors := theme.ResolveWithSystem(theme.IDSystem, p.dark).Active(p.dark)
+
+		for _, v := range variants {
+			t.Run(p.name+"/"+v.name, func(t *testing.T) {
+				baseFill, hoverFill := v.fills(colors)
+				if p.preserveBrandFGAll {
+					wantFG := theme.Color(colors.ButtonFG)
+					if got := FilledButtonInk(wantFG, baseFill, hoverFill, baseFill); got != wantFG {
+						t.Fatalf("resting FilledButtonInk = %v, want preserved brand ButtonFG %v", got, wantFG)
+					}
+					if got := FilledButtonInk(wantFG, baseFill, hoverFill, hoverFill); got != wantFG {
+						t.Fatalf("hover FilledButtonInk = %v, want preserved brand ButtonFG %v", got, wantFG)
+					}
+				}
+
+				start := time.Unix(2000, 0)
+				tt := ui.NewTester(func(c *ui.Context) {
+					ui.Row(c).Fill().Padding(8).AlignItems(ui.Start).Children(func() {
+						Button(c, colors, "MMMMMM", ButtonSpec{Variant: v.variant})
+					})
+				}, 240, 80)
+				if p.dark {
+					tt.SetDark(true)
+				}
+				tt.SetTime(start)
+				rect, ok := tt.Find("MMMMMM")
+				if !ok {
+					t.Fatal("button missing")
+				}
+
+				restImg := tt.Image()
+				restFillPx := at(restImg, int(rect.X+rect.W/2), int(rect.Y+4))
+				restFill := ui.Color{R: restFillPx.R, G: restFillPx.G, B: restFillPx.B, A: restFillPx.A}
+				if !near(restFillPx, rgb(baseFill), 3) {
+					t.Fatalf("resting fill = %v, want %v", restFillPx, rgb(baseFill))
+				}
+				if ink, ratio := peakContrastInRect(restImg, rect, restFill); ratio < TextContrast {
+					t.Fatalf("resting rendered text contrast = %.2f (ink %v on fill %v), want >= %.1f", ratio, ink, restFill, TextContrast)
+				}
+
+				tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+				tt.SetTime(start.Add(500 * time.Millisecond))
+				hoverImg := tt.Image()
+				hoverFillPx := at(hoverImg, int(rect.X+rect.W/2), int(rect.Y+4))
+				hoverFillActual := ui.Color{R: hoverFillPx.R, G: hoverFillPx.G, B: hoverFillPx.B, A: hoverFillPx.A}
+				if !near(hoverFillPx, rgb(hoverFill), 3) {
+					t.Fatalf("hover fill = %v, want %v", hoverFillPx, rgb(hoverFill))
+				}
+				if ink, ratio := peakContrastInRect(hoverImg, rect, hoverFillActual); ratio < TextContrast {
+					t.Fatalf("hover rendered text contrast = %.2f (ink %v on fill %v), want >= %.1f", ratio, ink, hoverFillActual, TextContrast)
+				}
+			})
+		}
+	}
+}
+
+func TestButtonExplicitInkOverrideIsRespected(t *testing.T) {
+	colors := theme.Resolve(theme.IDDeepseekLight).Light
+	// Deliberately choose a low-contrast custom ink (~2.1:1 on #0f1115) so any
+	// accidental fallback to white/dark ink would be immediately detected.
+	customInk := ui.Hex("#474d59")
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Fill().Padding(8).AlignItems(ui.Start).Children(func() {
+			Button(c, colors, "MMMMMM", ButtonSpec{
+				Variant: ButtonPrimary,
+				Ink:     &customInk,
+			})
+		})
+	}, 240, 80)
+	rect, ok := tt.Find("MMMMMM")
+	if !ok {
+		t.Fatal("button missing")
+	}
+	img := tt.Image()
+	fillPx := at(img, int(rect.X+rect.W/2), int(rect.Y+4))
+	fill := ui.Color{R: fillPx.R, G: fillPx.G, B: fillPx.B, A: fillPx.A}
+	ink, _ := peakContrastInRect(img, rect, fill)
+	if !near(rgb(ink), rgb(customInk), 6) {
+		t.Fatalf("explicit Ink was overridden: peak rendered ink = %v, want near %v", ink, customInk)
 	}
 }

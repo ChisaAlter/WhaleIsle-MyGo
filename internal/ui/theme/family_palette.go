@@ -137,11 +137,7 @@ func derivePalette(c Colors, s Seed) Colors {
 	if value := s.Overrides["--dsw-alias-state-error-hover"]; value != "" {
 		c.DangerHover = value
 	} else if s.Overrides["--dsw-alias-state-error-primary"] != "" {
-		target := s.Background
-		if dark {
-			target = s.Foreground
-		}
-		c.DangerHover = mixColor(c.Danger, target, .12)
+		c.DangerHover = mixColor(c.Danger, s.Foreground, .12)
 	}
 	// Specific surfaces override the layer aliases regardless of map iteration.
 	if value := s.Overrides["--dsw-specific-input-major"]; value != "" {

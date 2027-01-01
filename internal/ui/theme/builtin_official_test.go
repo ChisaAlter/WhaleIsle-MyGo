@@ -51,6 +51,7 @@ var builtinWCAGOverrides = map[string]struct {
 		light: map[string]string{
 			"--dsw-alias-label-tertiary":         "#6d6b64",
 			"--dsw-alias-label-caption":          "#706e67",
+			"--dsw-alias-button-primary-fill":    "#ad4e31",
 			"--dsw-alias-button-info-fill":       "#ad4e31",
 			"--dsw-alias-state-business-primary": "#ad4e31",
 		},

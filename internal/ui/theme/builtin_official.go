@@ -246,7 +246,7 @@ func claudeBuiltinFamily() Family {
 				"--dsw-alias-brand-primary":                     "#c96442",
 				"--dsw-alias-brand-primary-invert":              "#fffdf8",
 				"--dsw-alias-brand-text":                        "#b45436",
-				"--dsw-alias-button-primary-fill":               "#c96442",
+				"--dsw-alias-button-primary-fill":               "#ad4e31",
 				"--dsw-alias-button-primary-hover":              "#b45436",
 				"--dsw-alias-button-primary-dimmed":             "#d8b4a4",
 				"--dsw-alias-button-info-fill":                  "#ad4e31",
