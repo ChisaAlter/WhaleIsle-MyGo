@@ -436,6 +436,10 @@ func TestDesktopLinuxUnifiedParseResolveAndSharedPrefsConsistency(t *testing.T) 
 	}{
 		{"Mod+S", "file.save"},
 		{"Mod+F", "file.find"},
+		{"Mod+H", "file.replace"},
+		{"Mod+G", "file.jumpToLine"},
+		{"Mod+L", "browser.focusAddressBar"},
+		{"Alt+D", "browser.focusAddressBar"},
 		{"Mod+Enter", "composer.submitComplementary"},
 		{"Mod+=", "fontSize.increase"},
 		{"Mod+-", "fontSize.decrease"},
@@ -448,6 +452,35 @@ func TestDesktopLinuxUnifiedParseResolveAndSharedPrefsConsistency(t *testing.T) 
 		if issue != "" || !reflect.DeepEqual(conflicts, []string{tc.wantID}) {
 			t.Fatalf("desktop:linux %s: issue=%q conflicts=%v, want [%s]", tc.raw, issue, conflicts, tc.wantID)
 		}
+	}
+}
+
+func TestValidateAndResolveFailClosedAgainstFixedDefinitions(t *testing.T) {
+	for _, tc := range []struct {
+		raw string
+	}{
+		{"Mod+S"},
+		{"Mod+F"},
+		{"Mod+H"},
+		{"Mod+G"},
+		{"Mod+L"},
+		{"Alt+D"},
+		{"Mod+Enter"},
+		{"Mod+="},
+		{"Mod+Shift+="},
+		{"Mod+-"},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			values := map[string]string{"settings.open": tc.raw}
+			issues := Validate(values)
+			if issues["settings.open"] == "" {
+				t.Fatalf("Validate(%s) did not report conflict with FixedDefinitions", tc.raw)
+			}
+			resolved := Resolve(values)
+			if _, ok := resolved["settings.open"]; ok {
+				t.Fatalf("Resolve(%s) did not fail closed for conflicting settings.open", tc.raw)
+			}
+		})
 	}
 }
 

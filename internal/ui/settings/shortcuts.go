@@ -71,7 +71,8 @@ func initShortcutStatic() {
 			"workspace.add", "session.rename", "session.fork", "session.archive",
 			"settings.open", "fontSize.increase", "fontSize.decrease",
 			"workspace.openLocal", "sidebar.right.toggle", "workspace.files",
-			"browser.open", "terminal.new", "terminal.find", "pane.split", "pane.fullscreen.toggle",
+			"file.save", "file.find", "file.replace", "file.jumpToLine",
+			"browser.open", "browser.focusAddressBar", "terminal.new", "terminal.find", "pane.split", "pane.fullscreen.toggle",
 			"page.refresh", "page.close",
 		}
 		shortcutOrderRankMap = make(map[string]int, len(orderList))
@@ -153,7 +154,12 @@ func (sc *shortcutDialogCache) refresh(e *shortcuts.Editor) {
 		}
 	}
 	for _, cmd := range shortcutFixedList {
-		if shortcutReferenceMatches(cmd, e.Query, cmd.Default, "", "") {
+		alt := shortcutFixedAlternateBinding(cmd.ID)
+		extra := alt
+		if alt != "" {
+			extra += " " + shortcuts.FormatDisplay(alt)
+		}
+		if shortcutReferenceMatches(cmd, e.Query, cmd.Default, "", extra) {
 			rows = append(rows, cmd)
 			fixed[cmd.ID] = true
 		}
@@ -365,10 +371,21 @@ func shortcutReferenceMatches(command shortcuts.Command, query, activeDefault, d
 	}
 	return true
 }
+func shortcutFixedAlternateBinding(id string) string {
+	switch id {
+	case "fontSize.increase":
+		return "Mod+Shift+="
+	case "browser.focusAddressBar":
+		return "Alt+D"
+	default:
+		return ""
+	}
+}
+
 func shortcutFixedReferenceRow(c *ui.Context, command shortcuts.Command, p shortcutPalette) {
 	row := ui.Row(c.Key("shortcut-fixed-" + command.ID)).Label("shortcut-" + command.ID).FillWidth()
-	if command.ID == "fontSize.increase" {
-		row.Tooltip(providerCopy("也支持 ", "Also accepts ") + shortcuts.FormatDisplay("Mod+Shift+="))
+	if alt := shortcutFixedAlternateBinding(command.ID); alt != "" {
+		row.Tooltip(providerCopy("也支持 ", "Also accepts ") + shortcuts.FormatDisplay(alt))
 	}
 	row.MinWidth(0).MinHeight(shortcutRowHeight).Padding(design.Sp(2)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, shortcutCommandLabel(command)).Grow(1).MinWidth(0).FontSize(fonttheme.InterfaceSize(13)).TextColor(p.fg)
