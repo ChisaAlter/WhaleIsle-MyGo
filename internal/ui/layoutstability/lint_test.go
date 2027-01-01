@@ -18,22 +18,27 @@ import (
 // the controls (widgets.ButtonSpec Busy/Feedback, coss.ButtonOptions Loading/Feedback), in a
 // fixed-height status seat, or in an overlay; never inserted into the flow of a page.
 //
-// This test walks the UI sources and rejects `if`/`else-if` blocks guarded by loading, saving,
-// busy, notice, or async request/task conditions that insert in-flow `ui.Text(...)` without an
-// unconditional fallback branch of matching flow role. Out-of-flow elements (.Absolute/.Attach/
-// .AttachTo), overlay wrappers, early-return replacements, and fixed-height status containers
-// are not the problem and are not flagged.
+// This test walks the UI sources and rejects `if`/`else-if` and `switch` blocks guarded by
+// loading, saving, busy, pending, fetching, reading, notice, or async request/task conditions
+// that insert in-flow `ui.Text(...)` (or loading indicators) without an unconditional fallback
+// branch of matching flow role. Out-of-flow elements (.Absolute/.Attach/.AttachTo), overlay
+// wrappers, early-return replacements, and fixed-height status containers are not the problem
+// and are not flagged.
 
 var (
-	stateWord = regexp.MustCompile(`(?i)(loading|saving|busy|applying|checking|syncing|preparing|updating|downloading|installing|verifying|refreshing|connecting)`)
-	negated   = regexp.MustCompile(`(?i)!\s*[\w\.\*\(\)]*(loading|saving|busy|applying|checking|syncing|preparing|updating|downloading|installing|verifying|refreshing|connecting)`)
+	stateWord = regexp.MustCompile(`(?i)(loading|saving|busy|applying|checking|syncing|preparing|updating|downloading|installing|verifying|refreshing|connecting|fetching|reading)`)
+	negated   = regexp.MustCompile(`(?i)!\s*[\w\.\*\(\)]*(loading|saving|busy|applying|checking|syncing|preparing|updating|downloading|installing|verifying|refreshing|connecting|fetching|reading)`)
 	// "Saved" / "Copied" acknowledgements arrive and clear by themselves: the same jump.
 	noticeCond = regexp.MustCompile(`(?i)\.\w*(notice|lastaction)\w*\s*!=\s*""`)
 	// Non-nil async request/task pointers (e.g. branchesRequest, comparison, Generation, Task).
 	asyncPtrCond = regexp.MustCompile(`(?i)\b\w*(request|comparison|generation|task|operation|inflight|loader)\w*\s*!=\s*nil`)
 	// Progressive loading/saving copy inside ui.Text(...) arguments.
 	loadingCopy = regexp.MustCompile(`(?i)("(loading|saving|comparing|generating|preparing|fetching|reading|checking|syncing|applying|updating|downloading|installing|verifying|refreshing|connecting)(\s|\.\.\.|…|;)|正在(加载|保存|读取|比较|生成|准备|获取|检查|同步|应用|更新|下载|安装|验证|刷新|连接)|loading\b)`)
-	overlay     = regexp.MustCompile(`(?i)(popup|dialog|modal|overlay|popover|menu|toast|tooltip|floating|sheet|drawer|picker|attach)`)
+	overlay     = regexp.MustCompile(`(?i)(popup|dialog|modal|overlay|popover|menu|toast|tooltip|floating|sheet|drawer|picker)`)
+	// Positive pending waiting/activation expressions (e.g. `pending != ""`, `a.Activation.Pending`).
+	pendingToken       = regexp.MustCompile(`(?i)[a-z0-9_.]*pending[a-z0-9_]*`)
+	pendingConfirmWord = regexp.MustCompile(`(?i)(?:clear|reset)pending`)
+	pendingNonEmpty    = regexp.MustCompile(`^!=\s*""`)
 )
 
 func code(fset *token.FileSet, n ast.Node) string {
@@ -56,8 +61,45 @@ func hasReturn(b *ast.BlockStmt) bool {
 	return false
 }
 
+func isPendingLoadingCond(cond string) bool {
+	for _, loc := range pendingToken.FindAllStringIndex(cond, -1) {
+		start, end := loc[0], loc[1]
+		if start > 0 && (cond[start-1] == '"' || cond[start-1] == '\'' || cond[start-1] == '`') {
+			continue
+		}
+		tok := cond[start:end]
+		if pendingConfirmWord.MatchString(tok) {
+			continue
+		}
+		last := tok
+		if dot := strings.LastIndexByte(tok, '.'); dot >= 0 {
+			last = tok[dot+1:]
+		}
+		if !strings.Contains(strings.ToLower(last), "pending") {
+			continue
+		}
+		prefix := strings.TrimRight(cond[:start], " \t")
+		if strings.HasSuffix(prefix, "!") || strings.HasSuffix(prefix, "len(") {
+			continue
+		}
+		suffix := strings.TrimLeft(cond[end:], " \t")
+		if pendingNonEmpty.MatchString(suffix) {
+			return true
+		}
+		if strings.HasPrefix(suffix, ".") || strings.HasPrefix(suffix, "==") || strings.HasPrefix(suffix, "!=") ||
+			strings.HasPrefix(suffix, "<") || strings.HasPrefix(suffix, ">") {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 func isLoadingCond(cond string) bool {
 	if stateWord.MatchString(cond) && !negated.MatchString(cond) {
+		return true
+	}
+	if isPendingLoadingCond(cond) {
 		return true
 	}
 	if noticeCond.MatchString(cond) {
@@ -297,6 +339,56 @@ func isElseIfArm(stack []ast.Node, s *ast.IfStmt) bool {
 	return ok && parent.Else == ast.Stmt(s)
 }
 
+func switchCaseCond(fset *token.FileSet, tag ast.Expr, list []ast.Expr) string {
+	exprs := make([]string, 0, len(list))
+	for _, e := range list {
+		exprs = append(exprs, code(fset, e))
+	}
+	joined := strings.Join(exprs, ", ")
+	if tag != nil {
+		return code(fset, tag) + " == " + joined
+	}
+	return joined
+}
+
+func scanSwitchStmt(fset *token.FileSet, sw *ast.SwitchStmt, stack []ast.Node) []string {
+	if sw.Body == nil || insideExemptContainer(stack) {
+		return nil
+	}
+	var defaultBlock *ast.BlockStmt
+	for _, st := range sw.Body.List {
+		cc, ok := st.(*ast.CaseClause)
+		if ok && len(cc.List) == 0 {
+			defaultBlock = &ast.BlockStmt{List: cc.Body}
+			break
+		}
+	}
+	defaultMatches := defaultBlock != nil && hasMatchingFallback(defaultBlock)
+
+	var violations []string
+	for _, st := range sw.Body.List {
+		cc, ok := st.(*ast.CaseClause)
+		if !ok || len(cc.List) == 0 {
+			continue
+		}
+		caseBody := &ast.BlockStmt{List: cc.Body}
+		if hasReturn(caseBody) {
+			continue
+		}
+		cond := switchCaseCond(fset, sw.Tag, cc.List)
+		matchedIndicator := findLoadingIndicator(fset, caseBody, !isLoadingCond(cond))
+		if matchedIndicator == nil {
+			continue
+		}
+		if defaultMatches && len(cc.Body) == 1 {
+			continue
+		}
+		p := fset.Position(cc.Pos())
+		violations = append(violations, filepath.ToSlash(p.Filename)+":"+itoa(p.Line)+": case "+cond)
+	}
+	return violations
+}
+
 func scanFile(fset *token.FileSet, f *ast.File) []string {
 	var violations []string
 	var stack []ast.Node
@@ -306,31 +398,32 @@ func scanFile(fset *token.FileSet, f *ast.File) []string {
 			return true
 		}
 		stack = append(stack, n)
-		s, ok := n.(*ast.IfStmt)
-		if !ok || hasReturn(s.Body) {
-			return true
+		switch s := n.(type) {
+		case *ast.IfStmt:
+			if hasReturn(s.Body) || insideExemptContainer(stack) {
+				return true
+			}
+			cond := code(fset, s.Cond)
+			if !isLoadingCond(cond) {
+				return true
+			}
+			elseIfArm := isElseIfArm(stack, s)
+			matchedIndicator := findLoadingIndicator(fset, s.Body, elseIfArm)
+			if matchedIndicator == nil {
+				return true
+			}
+			// An unconditional else block with a matching flow role replaces the
+			// same slot in-place; only exempt when the loading branch itself does
+			// not also insert extra controls (e.g. a Cancel button).
+			elseBlock := terminalElseBlock(s)
+			if elseBlock != nil && len(s.Body.List) == 1 && hasMatchingFallback(elseBlock) {
+				return true
+			}
+			p := fset.Position(s.Pos())
+			violations = append(violations, filepath.ToSlash(p.Filename)+":"+itoa(p.Line)+": if "+cond)
+		case *ast.SwitchStmt:
+			violations = append(violations, scanSwitchStmt(fset, s, stack)...)
 		}
-		if insideExemptContainer(stack) {
-			return true
-		}
-		cond := code(fset, s.Cond)
-		if !isLoadingCond(cond) {
-			return true
-		}
-		elseIfArm := isElseIfArm(stack, s)
-		matchedIndicator := findLoadingIndicator(fset, s.Body, elseIfArm)
-		if matchedIndicator == nil {
-			return true
-		}
-		// An unconditional else block with a matching flow role replaces the
-		// same slot in-place; only exempt when the loading branch itself does
-		// not also insert extra controls (e.g. a Cancel button).
-		elseBlock := terminalElseBlock(s)
-		if elseBlock != nil && len(s.Body.List) == 1 && hasMatchingFallback(elseBlock) {
-			return true
-		}
-		p := fset.Position(s.Pos())
-		violations = append(violations, filepath.ToSlash(p.Filename)+":"+itoa(p.Line)+": if "+cond)
 		return true
 	})
 	return violations

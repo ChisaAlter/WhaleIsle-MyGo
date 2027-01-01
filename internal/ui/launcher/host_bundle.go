@@ -17,10 +17,12 @@ func hostBundleCard(c *ui.Context, pal launcherPalette, m Model, row components.
 		if row.InstalledVersion != "" {
 			title += " · v" + row.InstalledVersion
 		}
-		ui.Text(c, title).FontSize(theme.InterfaceSize(15)).FontWeight(600).TextColor(pal.primary)
-		if pending != "" {
-			ui.Text(c, componentPendingLabel(pending)).FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary)
-		}
+		ui.Row(c).FillWidth().Height(theme.InterfaceSize(22)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, title).FontSize(theme.InterfaceSize(15)).FontWeight(600).TextColor(pal.primary).Grow(1).MinWidth(0)
+			if pending != "" {
+				ui.Text(c, componentPendingLabel(pending)).FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary).Shrink(0)
+			}
+		})
 		ui.Text(c, releaseText("先安装离线包，再选择版本。Host 和 Node 一起切换；启动使用现有内核生命周期。", "Install the offline bundle, then select a version. Host and Node switch together and use the existing runtime lifecycle.")).FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary)
 		if row.Message != "" {
 			ui.Text(c, row.Message).FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary)
