@@ -39,6 +39,52 @@ func TestInstallANSIReplayPrecedesLineFolding(t *testing.T) {
 	}
 }
 
+func TestInstallANSISGR5713ContrastOnLightAndDark(t *testing.T) {
+	compositeOver := func(fg, under ui.Color) ui.Color {
+		if fg.A == 255 {
+			return fg
+		}
+		alpha := float64(fg.A) / 255
+		blend := func(a, b uint8) uint8 {
+			return uint8(float64(a)*alpha + float64(b)*(1-alpha) + 0.5)
+		}
+		return design.OpaqueRGB(blend(fg.R, under.R), blend(fg.G, under.G), blend(fg.B, under.B))
+	}
+	for _, tc := range []struct {
+		name   string
+		scheme design.Scheme
+	}{
+		{name: "light", scheme: design.Light},
+		{name: "dark", scheme: design.Dark},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tokens := design.Lookup(tc.scheme, ui.Transparent, ui.Transparent)
+			effBG := compositeOver(tokens.Muted, tokens.Background)
+			for _, seq := range []struct {
+				name string
+				raw  string
+			}{
+				{name: "sgr5_magenta", raw: "\x1b[35mmagenta\x1b[0m"},
+				{name: "sgr7_white", raw: "\x1b[37mwhite\x1b[0m"},
+				{name: "sgr13_bright_magenta", raw: "\x1b[95mbright-magenta\x1b[0m"},
+			} {
+				lines := installANSI(seq.raw, tokens)
+				if len(lines) != 1 || len(lines[0]) != 1 {
+					t.Fatalf("%s on %s: unexpected spans %+v", seq.name, tc.name, lines)
+				}
+				fg := lines[0][0].Color
+				if seq.name == "sgr7_white" && fg != tokens.Foreground {
+					t.Fatalf("%s on %s: got fg=%+v want %+v", seq.name, tc.name, fg, tokens.Foreground)
+				}
+				ratio := design.Contrast(fg, effBG)
+				if ratio < 4.5 {
+					t.Fatalf("%s on %s muted bg %+v (eff=%+v): fg=%+v contrast=%.2f < 4.5", seq.name, tc.name, tokens.Muted, effBG, fg, ratio)
+				}
+			}
+		})
+	}
+}
+
 func TestInstallTerminalFoldsParsedLinesButCopiesRawOutput(t *testing.T) {
 	i18n.SetLocale("en")
 	defer i18n.SetLocale(i18n.DefaultLocale)

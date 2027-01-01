@@ -23,6 +23,7 @@ type Palette struct {
 	Warning, WarningSecondary              ui.Color
 	Business                               ui.Color
 	BrightBlue, Cyan, BrightCyan           ui.Color
+	Magenta, BrightMagenta                 ui.Color
 }
 
 type sgr struct {
@@ -278,7 +279,7 @@ func styledSpan(state sgr, p Palette) ui.Span {
 	}
 	if bg.A == 0 {
 		switch fg {
-		case color256(0), color256(15):
+		case color256(0), color256(7), color256(15):
 			fg = p.Primary
 		case color256(8):
 			fg = p.Tertiary
@@ -296,8 +297,12 @@ func styledSpan(state sgr, p Palette) ui.Span {
 			fg = p.WarningSecondary
 		case color256(4):
 			fg = p.Business
+		case color256(5):
+			fg = contrastSafeANSI(p.Background, p.Primary, p.Magenta, design.TW.Fuchsia700, design.TW.Fuchsia800, design.TW.Fuchsia400, design.TW.Fuchsia300, p.Primary)
 		case color256(12):
 			fg = contrastSafeANSI(p.Background, p.Primary, p.BrightBlue, p.Business, p.Primary)
+		case color256(13):
+			fg = contrastSafeANSI(p.Background, p.Primary, p.BrightMagenta, p.Magenta, design.TW.Fuchsia800, design.TW.Fuchsia700, design.TW.Fuchsia300, design.TW.Fuchsia400, p.Primary)
 		case color256(6):
 			fg = contrastSafeANSI(p.Background, p.Primary, p.Cyan, p.Business, p.Primary)
 		case color256(14):
