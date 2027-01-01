@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -255,5 +256,121 @@ func TestMarkdownCardsExpandAt24DIPWithoutClipping(t *testing.T) {
 		if r.Y < bigSearchCard.Y || r.Y+r.H > bigSearchCard.Y+bigSearchBannerH+0.5 {
 			t.Fatalf("ToolSearchBlock banner %s clipped: rect=%+v card=%+v bannerH=%g", name, r, bigSearchCard, bigSearchBannerH)
 		}
+	}
+}
+
+func TestLinkActionsScalingAndFlexibleHeight(t *testing.T) {
+	old := theme.CurrentPreferences()
+	t.Cleanup(func() { theme.SetPreferences(old) })
+
+	links := []Link{{Label: "Release Notes", URL: "https://example.com/releases"}}
+	caption := "↗ Release Notes"
+
+	measure := func(ifaceSize, chatSize, fontSize float32) (host, btn, refText ui.Rect) {
+		p := theme.Defaults()
+		p.Interface.Size = ifaceSize
+		p.Chat.Size = chatSize
+		theme.SetPreferences(p)
+
+		expectedSize := fontSize
+		if expectedSize <= 0 {
+			expectedSize = chatSize
+		}
+		expectedLinkSize := max(float32(8), expectedSize-1)
+
+		tt := ui.NewTester(func(c *ui.Context) {
+			theme.ApplyInterface(c)
+			ui.Column(c).FillWidth().AlignItems(ui.Start).Gap(8).Children(func() {
+				ui.Column(c).Label("link-host").Children(func() {
+					LinkActions(c, links, Style{FontSize: fontSize, Accent: ui.Hex("#2563eb")}, func(string) {})
+				})
+				ui.Text(c, caption).SingleLine().FontSize(expectedLinkSize).Label("ref-text")
+			})
+		}, 900, 300)
+		tt.Frame()
+		host, _ = tt.Find("link-host")
+		btn, _ = tt.Find(caption)
+		refText, _ = tt.Find("ref-text")
+		return host, btn, refText
+	}
+
+	// Default preferences (Interface=16, Chat=14): button keeps 24 DIP height.
+	defHost, defBtn, defRef := measure(16, 14, 14)
+	if math.Abs(float64(defHost.H-24)) > 0.5 {
+		t.Fatalf("default LinkActions height = %g, want 24", defHost.H)
+	}
+	if defHost.H+0.5 < defRef.H {
+		t.Fatalf("default LinkActions clipped text: host.H=%g ref.H=%g", defHost.H, defRef.H)
+	}
+
+	// 24 DIP preference: expands beyond 24 DIP, matches single-scaled 23 DIP text, no double scaling when Interface.Size rises.
+	host24At16, btn24At16, ref24 := measure(16, 24, 24)
+	host24At24, btn24At24, _ := measure(24, 24, 24)
+	if host24At24.H <= 24 {
+		t.Fatalf("24 DIP LinkActions did not expand past 24 DIP: host.H=%g", host24At24.H)
+	}
+	if host24At24.H+0.5 < ref24.H {
+		t.Fatalf("24 DIP LinkActions clipped text: host.H=%g ref.H=%g", host24At24.H, ref24.H)
+	}
+	if math.Abs(float64(btn24At24.W-btn24At16.W)) > 0.5 || math.Abs(float64(host24At24.H-host24At16.H)) > 0.5 {
+		t.Fatalf("24 DIP LinkActions double-scaled with Interface.Size: iface16=(%g,%g) iface24=(%g,%g)",
+			btn24At16.W, host24At16.H, btn24At24.W, host24At24.H)
+	}
+	if math.Abs(float64(btn24At24.W-ref24.W)) > 4 {
+		t.Fatalf("24 DIP LinkActions width = %g, want ~%g (single-scaled 23 DIP)", btn24At24.W, ref24.W)
+	}
+
+	// 32 DIP preference: expands further, matches single-scaled 31 DIP text, no double scaling when Interface.Size rises.
+	host32At16, btn32At16, ref32 := measure(16, 32, 32)
+	host32At32, btn32At32, _ := measure(32, 32, 32)
+	if host32At32.H <= host24At24.H {
+		t.Fatalf("32 DIP LinkActions did not expand beyond 24 DIP: h32=%g h24=%g", host32At32.H, host24At24.H)
+	}
+	if host32At32.H+0.5 < ref32.H {
+		t.Fatalf("32 DIP LinkActions clipped text: host.H=%g ref.H=%g", host32At32.H, ref32.H)
+	}
+	if math.Abs(float64(btn32At32.W-btn32At16.W)) > 0.5 || math.Abs(float64(host32At32.H-host32At16.H)) > 0.5 {
+		t.Fatalf("32 DIP LinkActions double-scaled with Interface.Size: iface16=(%g,%g) iface32=(%g,%g)",
+			btn32At16.W, host32At16.H, btn32At32.W, host32At32.H)
+	}
+	if math.Abs(float64(btn32At32.W-ref32.W)) > 4 {
+		t.Fatalf("32 DIP LinkActions width = %g, want ~%g (single-scaled 31 DIP)", btn32At32.W, ref32.W)
+	}
+	if defBtn.W >= btn24At24.W || btn24At24.W >= btn32At32.W {
+		t.Fatalf("LinkActions width did not grow monotonically: def=%g 24=%g 32=%g", defBtn.W, btn24At24.W, btn32At32.W)
+	}
+
+	// 48 DIP upper-bound preference: expands cleanly without vertical clipping or horizontal overflow.
+	p := theme.Defaults()
+	p.Interface.Size = 48
+	p.Chat.Size = 48
+	theme.SetPreferences(p)
+	var clicked string
+	const maxContainerW float32 = 320
+	tt := ui.NewTester(func(c *ui.Context) {
+		theme.ApplyInterface(c)
+		ui.Column(c).Width(maxContainerW).Children(func() {
+			ui.Column(c).FillWidth().Label("link-host-48").Children(func() {
+				LinkActions(c, links, Style{FontSize: 48, Accent: ui.Hex("#2563eb")}, func(u string) { clicked = u })
+			})
+		})
+	}, 400, 200)
+	tt.Frame()
+	host48, _ := tt.Find("link-host-48")
+	btn48, ok := tt.Find(caption)
+	if !ok {
+		t.Fatalf("48 DIP LinkActions button not found")
+	}
+	if host48.H <= host32At32.H {
+		t.Fatalf("48 DIP LinkActions did not expand beyond 32 DIP: h48=%g h32=%g", host48.H, host32At32.H)
+	}
+	if btn48.W > maxContainerW+0.5 {
+		t.Fatalf("48 DIP LinkActions overflowed container: btn.W=%g maxW=%g", btn48.W, maxContainerW)
+	}
+	if err := tt.Click(caption); err != nil {
+		t.Fatalf("click 48 DIP LinkActions button: %v", err)
+	}
+	if clicked != "https://example.com/releases" {
+		t.Fatalf("48 DIP LinkActions clicked = %q, want %q", clicked, "https://example.com/releases")
 	}
 }
