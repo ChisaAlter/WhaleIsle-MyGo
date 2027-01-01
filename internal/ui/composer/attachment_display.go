@@ -252,7 +252,7 @@ func paintAttachmentRail(c *ui.Context, m Model, fg, muted ui.Color) {
 							}
 						}
 						body.Children(func() {
-							ui.Text(c, label).FontSize(design.TextSM.Size).FixedLineHeight(22).TextColor(fg).MaxLines(1)
+							ui.Text(c, label).FontSize(design.TextSM.Size).FixedLineHeight(design.TextSM.LineHeight).TextColor(fg).MaxLines(1)
 							meta := i18n.T(i18n.KeyComposerAttachmentPending)
 							if d.AttachmentPreparing(i) {
 								meta = attachmentDisplayStatus(d, i)

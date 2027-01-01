@@ -495,7 +495,7 @@ func paintNativeCommandPopup(c *ui.Context, m *Model, card ui.Element) {
 									if p.name == "model" && row.CatalogLabel != "" {
 										ModelLabel(c, m.Snapshot, row.CatalogLabel, ModelLabelOption, row.Active, rowFg, design.TextXS.Size).Grow(1).MinWidth(0)
 									} else {
-										ui.Text(c, nativeOptionLabel(row)).TextColor(rowFg).FontSize(design.TextXS.Size).FixedLineHeight(18).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+										ui.Text(c, nativeOptionLabel(row)).TextColor(rowFg).FontSize(design.TextXS.Size).FixedLineHeight(design.TextXS.LineHeight).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 									}
 									if row.ID == session.PermissionAutoReview {
 										coss.Badge(c, "EXP", coss.BadgeOptions{Variant: coss.BadgeOutline, Size: coss.BadgeSM}).Shrink(0)

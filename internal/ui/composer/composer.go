@@ -442,7 +442,7 @@ func ViewPtr(c *ui.Context, m *Model) {
 					chrome.ApplyMenuSurface(editRow, t, design.RadiusMD)
 				}
 				editRow.Children(func() {
-					ui.Text(c, i18n.T(i18n.KeyChatEditHint)).MinWidth(0).SingleLine().FontSize(design.TextXS.Size).FixedLineHeight(18).TextColor(muted)
+					ui.Text(c, i18n.T(i18n.KeyChatEditHint)).MinWidth(0).SingleLine().FontSize(design.TextXS.Size).FixedLineHeight(design.TextXS.LineHeight).TextColor(muted)
 					if coss.Button(c, "", coss.ButtonOptions{
 						Variant:  coss.ButtonGhost,
 						Size:     coss.ButtonIconXS,

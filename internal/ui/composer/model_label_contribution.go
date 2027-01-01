@@ -244,7 +244,7 @@ func ModelLabel(c *ui.Context, s session.ViewState, label string, placement Mode
 		name := modelLabelName(s, label)
 		if placement == ModelLabelTrigger {
 			name = friendlyModelTriggerName(s, label)
-			modelFlipText(c, "trigger-name", name, color, fontSize)
+			modelFlipText(c, "trigger-name", name, color, modelFlipTextStyle(fontSize))
 		} else {
 			ui.Text(c, name).MinWidth(0).SingleLine().Ellipsis("…").
 				FontSize(fontSize).FontWeight(design.WeightNormal).TextColor(color)
