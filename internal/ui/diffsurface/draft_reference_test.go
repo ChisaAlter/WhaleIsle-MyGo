@@ -60,6 +60,9 @@ func TestWorkspaceDiffReferencesAddSingleAndRangeToDraft(t *testing.T) {
 			paintPatchFiles(c, model(), patch, diff.Style{FontSize: 11})
 		})
 	}, 760, 360)
+	tt.Move(0, 0)
+	assertVisibleButtonIcon(t, tt, "Add before line 2 to draft")
+	assertVisibleButtonIcon(t, tt, "Add after line 2 to draft")
 	if err := tt.Click("Add before line 2 to draft"); err != nil {
 		t.Fatal(err)
 	}
@@ -69,6 +72,9 @@ func TestWorkspaceDiffReferencesAddSingleAndRangeToDraft(t *testing.T) {
 
 	w.View.Split, w.View.Wrap = true, true
 	tt.Frame()
+	tt.Move(0, 0)
+	assertVisibleButtonIcon(t, tt, "Add before line 2 to draft")
+	assertVisibleButtonIcon(t, tt, "Add after line 3 to draft")
 	if err := tt.ClickWith(ui.Shift, "Add after line 3 to draft"); err != nil {
 		t.Fatal(err)
 	}
@@ -122,4 +128,33 @@ func TestDiffReferenceKeepsRenameSidesAndMarkdownFences(t *testing.T) {
 	if !strings.Contains(fragment, "\x60\x60a\x60b.txt\x60\x60") || !strings.HasSuffix(fragment, "\x60\x60\x60\x60diff\n+\x60\x60\x60 code\n\x60\x60\x60\x60") {
 		t.Fatalf("input escaped the reference fences: %q", fragment)
 	}
+}
+
+func assertVisibleButtonIcon(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	rect, ok := tt.Find(label)
+	if !ok {
+		t.Fatalf("button %q not found", label)
+	}
+	if rect.W <= 0 || rect.H <= 0 {
+		t.Fatalf("button %q has empty bounds %+v", label, rect)
+	}
+	img := tt.Image()
+	bounds := img.Bounds()
+	x0 := max(bounds.Min.X, int(rect.X))
+	y0 := max(bounds.Min.Y, int(rect.Y))
+	x1 := min(bounds.Max.X, int(rect.X+rect.W))
+	y1 := min(bounds.Max.Y, int(rect.Y+rect.H))
+	if x0 >= x1 || y0 >= y1 {
+		t.Fatalf("button %q rect %+v is outside image bounds %v", label, rect, bounds)
+	}
+	bg := img.RGBAAt(x0, y0)
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			if img.RGBAAt(x, y) != bg {
+				return
+			}
+		}
+	}
+	t.Fatalf("button %q rendered no visible foreground pixels in %+v (uniform %v)", label, rect, bg)
 }
