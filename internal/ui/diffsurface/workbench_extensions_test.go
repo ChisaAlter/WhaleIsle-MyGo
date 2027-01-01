@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/git"
 	"whaleisle/internal/ui/i18n"
+	"whaleisle/internal/ui/theme"
 )
 
 func initDiffsurfaceTestRepo(t *testing.T) string {
@@ -662,5 +663,191 @@ func TestWorkbenchExtensionsCancelOnClosePaneAndRootSwitch(t *testing.T) {
 	w2.resetStateForRoot("/repo-b", nil)
 	if w2.Root != "/repo-b" || w2.CommitRef != "" || w2.StashRef != "" || len(w2.HistoryCommits) != 0 || len(w2.Stashes) != 0 {
 		t.Fatalf("resetStateForRoot leaked prior repository state: %+v", w2)
+	}
+}
+
+func TestNarrow300DIPStashAndCommitHistoryResponsiveLayout(t *testing.T) {
+	old := theme.CurrentPreferences()
+	t.Cleanup(func() { theme.SetPreferences(old) })
+	i18n.SetLocale("en")
+	t.Cleanup(func() { i18n.SetLocale(i18n.DefaultLocale) })
+
+	longSummary := "stash@{0} · feat/responsive-diff-layout · tighten narrow sidebar wrapping and metadata width caps"
+	longAuthor := "Alexandria Bartholomew-Montgomery-Chatterjee-ExtraordinaryName"
+	longSubject := "Refactor diffsurface headers and history cards for narrow sidebars"
+	commit := git.CommitEntry{
+		Hash:         "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+		ShortHash:    "a1b2c3d",
+		Subject:      longSubject,
+		Author:       longAuthor,
+		RelativeTime: "2 hours ago",
+	}
+
+	// Verify full tooltip formatting includes full hash, subject, author, and relative time.
+	tip := commitHistoryTooltip(commit)
+	for _, want := range []string{commit.Hash, commit.Subject, commit.Author, commit.RelativeTime} {
+		if !strings.Contains(tip, want) {
+			t.Fatalf("commitHistoryTooltip missing %q: %q", want, tip)
+		}
+	}
+
+	for _, tc := range []struct {
+		name              string
+		iface, chat, code float32
+	}{
+		{name: "default-font", iface: 16, chat: 14, code: 13},
+		{name: "24dip-font", iface: 24, chat: 24, code: 24},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := theme.Defaults()
+			p.Interface.Size = tc.iface
+			p.Chat.Size = tc.chat
+			p.Code.Size = tc.code
+			theme.SetPreferences(p)
+
+			w := &Workbench{
+				Root:          "/repo",
+				Loaded:        true,
+				Repository:    true,
+				StashLoaded:   true,
+				HistoryOpen:   true,
+				HistoryLoaded: true,
+				Stashes: []git.StashEntry{
+					{
+						Ref:     "stash@{0}",
+						Branch:  "feat/responsive-diff-layout",
+						Message: "tighten narrow sidebar wrapping and metadata width caps",
+					},
+				},
+				HistoryCommits: []git.CommitEntry{commit},
+			}
+			var text, errMsg, pathFilter string
+			m := Model{
+				Workbench:     w,
+				WorkspaceRoot: "/repo",
+				ThemeID:       theme.IDSystem,
+				Text:          &text,
+				ErrMsg:        &errMsg,
+				PathFilter:    &pathFilter,
+			}
+
+			const narrowW = 300
+			tt := ui.NewTester(func(c *ui.Context) {
+				theme.ApplyInterface(c)
+				ui.Column(c).Fill().MinWidth(0).Gap(8).Padding(8).Children(func() {
+					paintStashSection(c, m, c.Theme().Text, c.Theme().TextMuted)
+					paintCommitHistory(c, m, c.Theme().Text, c.Theme().TextMuted)
+				})
+			}, narrowW, 680)
+			tt.Frame()
+
+			// 1. Stash entry: summary occupies top row with readable width; 4 action buttons sit below and stay inside 300 DIP.
+			summaryRect, ok := tt.Find(longSummary)
+			if !ok {
+				t.Fatalf("stash summary not found; texts=%v", tt.Texts())
+			}
+			if summaryRect.W < 180 {
+				t.Fatalf("stash summary squashed on 300 DIP: rect=%+v", summaryRect)
+			}
+			if summaryRect.X+summaryRect.W > float32(narrowW)+0.5 {
+				t.Fatalf("stash summary overflowed 300 DIP: rect=%+v", summaryRect)
+			}
+			stashButtons := make([]struct {
+				name string
+				rect ui.Rect
+			}, 0, 4)
+			for _, label := range []string{"View diff", "Apply", "Pop", "Drop"} {
+				r, found := tt.Find(label)
+				if !found {
+					t.Fatalf("stash action button %q not found", label)
+				}
+				if r.X+r.W > float32(narrowW)+0.5 {
+					t.Fatalf("stash action button %q overflowed 300 DIP: rect=%+v", label, r)
+				}
+				if r.Y < summaryRect.Y+summaryRect.H-0.5 {
+					t.Fatalf("stash action button %q overlapped summary row: btn=%+v summary=%+v", label, r, summaryRect)
+				}
+				stashButtons = append(stashButtons, struct {
+					name string
+					rect ui.Rect
+				}{label, r})
+			}
+			for i := range stashButtons {
+				for j := i + 1; j < len(stashButtons); j++ {
+					if rectsOverlap2D(stashButtons[i].rect, stashButtons[j].rect) {
+						t.Fatalf("stash buttons %q and %q overlapped: a=%+v b=%+v",
+							stashButtons[i].name, stashButtons[j].name, stashButtons[i].rect, stashButtons[j].rect)
+					}
+				}
+			}
+
+			// 2. Commit history top filter bar: filter input has usable width and Refresh stays inside 300 DIP.
+			filterRect, ok := tt.Find("Filter commits…")
+			if !ok {
+				t.Fatalf("commit history filter input not found; texts=%v", tt.Texts())
+			}
+			if filterRect.W < 90 {
+				t.Fatalf("commit history filter input too narrow at 300 DIP: rect=%+v", filterRect)
+			}
+			if filterRect.X+filterRect.W > float32(narrowW)+0.5 {
+				t.Fatalf("commit history filter input overflowed 300 DIP: rect=%+v", filterRect)
+			}
+			refreshRects := tt.FindAll("Refresh")
+			if len(refreshRects) < 2 {
+				t.Fatalf("expected Refresh buttons in both stash and commit history, got %d", len(refreshRects))
+			}
+			for idx, rr := range refreshRects {
+				if rr.X+rr.W > float32(narrowW)+0.5 {
+					t.Fatalf("Refresh button #%d overflowed 300 DIP: rect=%+v", idx, rr)
+				}
+			}
+
+			// 3. Commit history row: Subject is not squashed by long Author; Author is capped; RelativeTime stays inside 300 DIP.
+			hashRect, ok := tt.Find(commit.ShortHash)
+			if !ok {
+				t.Fatal("commit short hash not found")
+			}
+			subjectRect, ok := tt.Find(commit.Subject)
+			if !ok {
+				t.Fatal("commit subject not found")
+			}
+			authorRect, ok := tt.Find(commit.Author)
+			if !ok {
+				t.Fatal("commit author not found")
+			}
+			timeRect, ok := tt.Find(commit.RelativeTime)
+			if !ok {
+				t.Fatal("commit relative time not found")
+			}
+			if subjectRect.W < 110 {
+				t.Fatalf("commit subject squashed by author on 300 DIP: subject=%+v hash=%+v", subjectRect, hashRect)
+			}
+			if authorRect.W > 160.5 {
+				t.Fatalf("commit author exceeded MaxWidth(160): author=%+v", authorRect)
+			}
+			if authorRect.Y < subjectRect.Y+subjectRect.H-0.5 {
+				t.Fatalf("commit author should be on second tier below subject: subject=%+v author=%+v", subjectRect, authorRect)
+			}
+			commitParts := []struct {
+				name string
+				rect ui.Rect
+			}{
+				{"hash", hashRect},
+				{"subject", subjectRect},
+				{"author", authorRect},
+				{"time", timeRect},
+			}
+			for i, a := range commitParts {
+				if a.rect.X+a.rect.W > float32(narrowW)+0.5 {
+					t.Fatalf("commit part %q overflowed 300 DIP: rect=%+v", a.name, a.rect)
+				}
+				for j := i + 1; j < len(commitParts); j++ {
+					b := commitParts[j]
+					if rectsOverlap2D(a.rect, b.rect) {
+						t.Fatalf("commit parts %q and %q overlapped: a=%+v b=%+v", a.name, b.name, a.rect, b.rect)
+					}
+				}
+			}
+		})
 	}
 }
