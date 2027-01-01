@@ -136,6 +136,15 @@ const (
 	KeyCmdSharedShortcutsUnavailable       = "cmd.inline.shared_shortcuts_unavailable"
 	KeyCmdReloadShortcutsRetry             = "cmd.inline.reload_shortcuts_retry"
 	KeyCmdShortcutConflicts                = "cmd.inline.shortcut_conflicts"
+	KeyCmdShortcutConflictListSep          = "cmd.inline.shortcut_conflict_list_sep"
+	KeyCmdShortcutConflictGeneric          = "cmd.inline.shortcut_conflict_generic"
+	KeyCmdShortcutIssueUnsupportedKey      = "cmd.inline.shortcut_issue_unsupported_key"
+	KeyCmdShortcutIssueReserved            = "cmd.inline.shortcut_issue_reserved"
+	KeyCmdShortcutIssueModifierRequired    = "cmd.inline.shortcut_issue_modifier_required"
+	KeyCmdShortcutIssueUnsupportedBrowser  = "cmd.inline.shortcut_issue_unsupported_browser"
+	KeyCmdShortcutIssueNotReady            = "cmd.inline.shortcut_issue_not_ready"
+	KeyCmdShortcutStatusStale              = "cmd.inline.shortcut_status_stale"
+	KeyCmdShortcutStatusWriteFailed        = "cmd.inline.shortcut_status_write_failed"
 	KeyCmdShortcutPersistenceUnavailable   = "cmd.inline.shortcut_persistence_unavailable"
 	KeyCmdInvalidHTTPURL                   = "cmd.inline.invalid_h_t_t_p_u_r_l"
 	KeyCmdTerminalPathUnavailable          = "cmd.inline.terminal_path_unavailable"
@@ -248,7 +257,16 @@ func init() {
 	Register(KeyCmdRoomMemberBindingExpired, "原 Host 或会话绑定在跳转前已失效", "original Host/session binding expired before navigation")
 	Register(KeyCmdSharedShortcutsUnavailable, "共享快捷键设置不可用", "shared shortcut preferences unavailable")
 	Register(KeyCmdReloadShortcutsRetry, "%s；请重新加载快捷键后再试", "%s; reload shortcuts before retrying")
-	Register(KeyCmdShortcutConflicts, "与 %v 冲突", "Conflicts with %v")
+	Register(KeyCmdShortcutConflicts, "已被「%s」占用", "Already used by “%s”")
+	Register(KeyCmdShortcutConflictListSep, "、", ", ")
+	Register(KeyCmdShortcutConflictGeneric, "该快捷键与其他命令冲突，请调整后再试。", "This shortcut conflicts with another command. Adjust it and try again.")
+	Register(KeyCmdShortcutIssueUnsupportedKey, "暂不支持这个按键。", "This key is not supported.")
+	Register(KeyCmdShortcutIssueReserved, "此组合由系统或文本编辑操作保留。", "This combination is reserved for system or text editing actions.")
+	Register(KeyCmdShortcutIssueModifierRequired, "请同时按下 Command、Ctrl 或 Alt 修饰键。", "Include Command, Ctrl, or Alt in the combination.")
+	Register(KeyCmdShortcutIssueUnsupportedBrowser, "此浏览器暂不支持该组合。", "This browser does not support this combination yet.")
+	Register(KeyCmdShortcutIssueNotReady, "快捷键尚未准备好，请稍后重试。", "Shortcuts are not ready. Please try again.")
+	Register(KeyCmdShortcutStatusStale, "快捷键配置或可用命令已更新。请核对最新键位后再保存。", "Shortcut configuration or available commands changed. Review the latest bindings before saving.")
+	Register(KeyCmdShortcutStatusWriteFailed, "保存失败。原快捷键和当前草稿已保留，请重试。", "Could not save. Your previous shortcuts and current draft are preserved. Please retry.")
 	Register(KeyCmdShortcutPersistenceUnavailable, "快捷键持久化存储不可用", "shortcut persistence unavailable")
 	Register(KeyCmdInvalidHTTPURL, "HTTP(S) 地址无效", "Invalid HTTP(S) URL")
 	Register(KeyCmdTerminalPathUnavailable, "路径不可用或位于此终端的本地工作区之外", "Path is unavailable or outside this terminal's local workspace")

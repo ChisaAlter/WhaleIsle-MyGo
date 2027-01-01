@@ -373,6 +373,10 @@ type Editor struct {
 	reset                  func() error
 	reload                 func() (map[string]string, error)
 	describe               func(string, string) string
+	describeReset          func(string) string
+	errKind                ErrorKind
+	errVal                 error
+	errText                string
 }
 
 func NewEditor(saved map[string]string, loadErr error, persist func(map[string]string) error) *Editor {
@@ -410,6 +414,14 @@ func (e *Editor) Issues() map[string]string {
 	}
 	issues := map[string]string{}
 	for id, v := range e.Values() {
+		if e.resetDrafts[id] && v == e.Default(id) {
+			if e.describeReset != nil {
+				if issue := e.describeReset(id); issue != "" {
+					issues[id] = issue
+				}
+			}
+			continue
+		}
 		if v != e.active[id] {
 			if _, err := Parse(v); err != nil {
 				issues[id] = err.Error()
@@ -466,7 +478,7 @@ func (e *Editor) Discard() {
 		*p = e.active[id]
 	}
 	clear(e.resetDrafts)
-	e.Err = ""
+	e.ClearError()
 	e.Recording = ""
 }
 func (e *Editor) DiscardRow(id string) {
@@ -474,14 +486,70 @@ func (e *Editor) DiscardRow(id string) {
 		*p = e.active[id]
 	}
 	delete(e.resetDrafts, id)
-	e.Err = ""
+	e.ClearError()
 	if e.Recording == id {
 		e.Recording = ""
 	}
 }
 
+func (e *Editor) setError(kind ErrorKind, text string, err error) {
+	e.Err = text
+	e.errKind = kind
+	e.errVal = err
+	e.errText = text
+}
+
+// ClearError resets the latest error message and its structured classification.
+func (e *Editor) ClearError() {
+	e.Err = ""
+	e.errKind = ErrorNone
+	e.errVal = nil
+	e.errText = ""
+}
+
+// SetValidationError records a local validation error without persistence-retry semantics.
+func (e *Editor) SetValidationError(msg string) {
+	if msg == "" {
+		e.ClearError()
+		return
+	}
+	e.setError(ErrorValidation, msg, nil)
+}
+
+// ErrorKind returns the structured category of the current e.Err.
+func (e *Editor) ErrorKind() ErrorKind {
+	if e.Err == "" {
+		return ErrorNone
+	}
+	if e.errText == e.Err && e.errKind != ErrorNone {
+		return e.errKind
+	}
+	return ErrorValidation
+}
+
+// IsPersistenceError reports whether the current error represents a storage,
+// revision, or reload failure that warrants draft retention and retry controls.
+func (e *Editor) IsPersistenceError() bool {
+	return e.ErrorKind() == ErrorPersistence
+}
+
+// IsConflictError reports whether the current error represents a shortcut
+// conflict or policy rejection.
+func (e *Editor) IsConflictError() bool {
+	return e.ErrorKind() == ErrorConflict
+}
+
+// LastError returns the underlying typed error associated with the current e.Err, if any.
+func (e *Editor) LastError() error {
+	if e.Err == "" || e.errText != e.Err {
+		return nil
+	}
+	return e.errVal
+}
+
 func (e *Editor) SetReload(reload func() (map[string]string, error)) { e.reload = reload }
 func (e *Editor) SetDescribe(describe func(string, string) string)   { e.describe = describe }
+func (e *Editor) SetDescribeReset(describeReset func(string) string) { e.describeReset = describeReset }
 
 // Reload is the explicit discard gesture. A failed read retains the accepted
 // bindings; a repaired source clears the previous read error.
@@ -495,10 +563,11 @@ func (e *Editor) Reload() bool {
 	values, err := e.reload()
 	if err != nil {
 		e.ReadError = "Cannot reload shortcut settings: " + err.Error()
-		e.Err = e.ReadError
+		e.setError(ErrorPersistence, e.ReadError, err)
 		return false
 	}
-	e.ReadError, e.Err = "", ""
+	e.ReadError = ""
+	e.ClearError()
 	e.Reconcile(values)
 	return true
 }
@@ -511,11 +580,12 @@ func (e *Editor) Review() bool {
 	}
 	values, err := e.reload()
 	if err != nil {
-		e.Err = "Cannot review shortcut settings: " + err.Error()
+		e.setError(ErrorPersistence, "Cannot review shortcut settings: "+err.Error(), err)
 		return false
 	}
 	e.active = values
-	e.ReadError, e.Err = "", ""
+	e.ReadError = ""
+	e.ClearError()
 	e.Status = "Reviewed current shortcuts; retry to save the retained candidate"
 	return true
 }
@@ -548,17 +618,17 @@ func (e *Editor) Search(query string) []Command {
 }
 func (e *Editor) Save() bool {
 	e.Status = ""
-	e.Err = ""
+	e.ClearError()
 	if e.ReadError != "" {
-		e.Err = e.ReadError
+		e.setError(ErrorPersistence, e.ReadError, nil)
 		return false
 	}
 	if len(e.Issues()) > 0 {
-		e.Err = "请先修复无效按键或冲突 / Fix invalid or conflicting bindings before saving"
+		e.setError(ErrorValidation, "请先修复无效按键或冲突 / Fix invalid or conflicting bindings before saving", nil)
 		return false
 	}
 	if e.persist == nil {
-		e.Err = "快捷键尚未准备好，请稍后重试 / Shortcuts are not ready. Please try again"
+		e.setError(ErrorPersistence, "快捷键尚未准备好，请稍后重试 / Shortcuts are not ready. Please try again", nil)
 		return false
 	}
 	values := e.Values()
@@ -579,7 +649,12 @@ func (e *Editor) Save() bool {
 		patch = values
 	}
 	if err := e.persist(patch); err != nil {
-		e.Err = "保存失败。原快捷键和当前草稿已保留，请重试 / Could not save. Your previous shortcuts and current draft are preserved. Please retry: " + err.Error()
+		var conflictErr *ConflictError
+		if errors.As(err, &conflictErr) {
+			e.setError(ErrorConflict, conflictErr.Error(), err)
+			return false
+		}
+		e.setError(ErrorPersistence, "保存失败。原快捷键和当前草稿已保留，请重试 / Could not save. Your previous shortcuts and current draft are preserved. Please retry: "+err.Error(), err)
 		return false
 	}
 	clear(e.resetDrafts)
@@ -592,14 +667,19 @@ func (e *Editor) Save() bool {
 	return true
 }
 func (e *Editor) RequestReset() { e.CancelRecording(); e.ResetPending = true }
-func (e *Editor) CancelReset()  { e.ResetPending = false }
+func (e *Editor) CancelReset()  { e.ResetPending = false; e.ClearError() }
 func (e *Editor) ConfirmReset() bool {
 	if !e.ResetPending {
 		return false
 	}
 	if e.shared && e.reset != nil {
 		if err := e.reset(); err != nil {
-			e.Err = err.Error()
+			var conflictErr *ConflictError
+			if errors.As(err, &conflictErr) {
+				e.setError(ErrorConflict, conflictErr.Error(), err)
+			} else {
+				e.setError(ErrorPersistence, err.Error(), err)
+			}
 			return false
 		}
 		for id, p := range e.drafts {
@@ -607,7 +687,7 @@ func (e *Editor) ConfirmReset() bool {
 		}
 		clear(e.resetDrafts)
 		e.ResetPending = false
-		e.Err = ""
+		e.ClearError()
 		e.Status = "已恢复默认快捷键 / Default shortcuts restored"
 		return true
 	}

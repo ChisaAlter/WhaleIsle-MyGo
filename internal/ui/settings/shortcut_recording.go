@@ -90,7 +90,7 @@ func shortcutRecorder(c *ui.Context, e *shortcuts.Editor, id string, onSaved fun
 		}
 		if ev.Code == "" {
 			reset()
-			e.Err = providerCopy("暂不支持这个按键。", "This key is not supported.")
+			e.SetValidationError(providerCopy("暂不支持这个按键。", "This key is not supported."))
 			return true
 		}
 		if state.held == nil {
@@ -103,7 +103,7 @@ func shortcutRecorder(c *ui.Context, e *shortcuts.Editor, id string, onSaved fun
 		if len(state.held) > 2 {
 			state.pending = nil
 			state.blocked = true
-			e.Err = providerCopy("最多同时按下两个非修饰键。请松开后重试。", "Hold at most two non-modifier keys. Release the keys to try again.")
+			e.SetValidationError(providerCopy("最多同时按下两个非修饰键。请松开后重试。", "Hold at most two non-modifier keys. Release the keys to try again."))
 			return true
 		}
 		mods := []string{}
@@ -129,13 +129,13 @@ func shortcutRecorder(c *ui.Context, e *shortcuts.Editor, id string, onSaved fun
 		}
 		state.pending = &chord
 		state.mods = ev.Mods
-		e.Err = ""
+		e.ClearError()
 		return true
 	})
 	if !anchor.Focused() {
 		reset()
 	}
-	if e.Err != "" && isShortcutPersistenceError(e.Err) {
+	if e.IsPersistenceError() {
 		ui.Row(c).Gap(design.Sp(2)).Children(func() {
 			if kButton(c, providerCopy("审阅当前配置，保留录制", "Review current settings; keep recording")).Label("review-shortcuts").Clicked() {
 				reset()

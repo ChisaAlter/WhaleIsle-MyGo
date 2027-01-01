@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"time"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/i18n"
@@ -164,6 +165,62 @@ func sharedNativeValues(prefs *shortcutprefs.Store) map[string]string {
 	}
 	return values
 }
+func localizedShortcutCommandName(id string) string {
+	if cmd, ok := shortcuts.LookupCommand(id); ok {
+		return i18n.Pick(cmd.ZH, cmd.EN)
+	}
+	return id
+}
+
+func formatShortcutConflictMessage(issue string, conflicts []string) string {
+	if issue != "" {
+		switch issue {
+		case "unsupported-key":
+			return i18n.T(i18n.KeyCmdShortcutIssueUnsupportedKey)
+		case "reserved":
+			return i18n.T(i18n.KeyCmdShortcutIssueReserved)
+		case "modifier-required":
+			return i18n.T(i18n.KeyCmdShortcutIssueModifierRequired)
+		case "unsupported-browser":
+			return i18n.T(i18n.KeyCmdShortcutIssueUnsupportedBrowser)
+		case "not-ready":
+			return i18n.T(i18n.KeyCmdShortcutIssueNotReady)
+		default:
+			return errcopy.SentenceText(issue)
+		}
+	}
+	if len(conflicts) > 0 {
+		names := make([]string, 0, len(conflicts))
+		for _, id := range conflicts {
+			names = append(names, localizedShortcutCommandName(id))
+		}
+		return fmt.Sprintf(i18n.T(i18n.KeyCmdShortcutConflicts), strings.Join(names, i18n.T(i18n.KeyCmdShortcutConflictListSep)))
+	}
+	return i18n.T(i18n.KeyCmdShortcutConflictGeneric)
+}
+
+func shortcutApplyError(result shortcutprefs.Result) error {
+	if result.Status == "conflict" {
+		return &shortcuts.ConflictError{
+			Issue:     result.Issue,
+			Conflicts: append([]string(nil), result.Conflicts...),
+			Message:   formatShortcutConflictMessage(result.Issue, result.Conflicts),
+		}
+	}
+	switch result.Status {
+	case "stale":
+		return errors.New(i18n.T(i18n.KeyCmdShortcutStatusStale))
+	case "write-failed":
+		return errors.New(i18n.T(i18n.KeyCmdShortcutStatusWriteFailed))
+	case "unreadable":
+		return errors.New(i18n.T(i18n.KeyCmdSharedShortcutsUnavailable))
+	case "not-ready":
+		return errors.New(i18n.T(i18n.KeyCmdShortcutIssueNotReady))
+	default:
+		return errors.New(i18n.T(i18n.KeyCmdShortcutStatusWriteFailed))
+	}
+}
+
 func (s *mainState) pageShortcutEditor() *shortcuts.Editor {
 	prefs := s.pageShortcutPreferences()
 	s.mu.Lock()
@@ -195,7 +252,7 @@ func (s *mainState) pageShortcutEditor() *shortcuts.Editor {
 			s.mu.Unlock()
 			result := prefs.Apply("native", rev, edits)
 			if result.Status != "saved" {
-				return fmt.Errorf(i18n.T(i18n.KeyCmdReloadShortcutsRetry), result.Status)
+				return shortcutApplyError(result)
 			}
 			s.mu.Lock()
 			s.shortcutRevision = result.Snapshot.Revision
@@ -218,7 +275,7 @@ func (s *mainState) pageShortcutEditor() *shortcuts.Editor {
 			s.mu.Unlock()
 			result := prefs.Apply("native", rev, edits)
 			if result.Status != "saved" {
-				return fmt.Errorf(i18n.T(i18n.KeyCmdReloadShortcutsRetry), result.Status)
+				return shortcutApplyError(result)
 			}
 			s.mu.Lock()
 			s.shortcutRevision = result.Snapshot.Revision
@@ -231,11 +288,15 @@ func (s *mainState) pageShortcutEditor() *shortcuts.Editor {
 				return errcopy.Sentence(err)
 			}
 			issue, conflicts := prefs.Describe("native", shortcuts.CanonicalID(id), binding)
-			if issue != "" {
-				return issue
+			if issue != "" || len(conflicts) > 0 {
+				return formatShortcutConflictMessage(issue, conflicts)
 			}
-			if len(conflicts) > 0 {
-				return fmt.Sprintf(i18n.T(i18n.KeyCmdShortcutConflicts), conflicts)
+			return ""
+		})
+		s.shortcutEditor.SetDescribeReset(func(id string) string {
+			issue, conflicts := prefs.DescribeReset("native", shortcuts.CanonicalID(id))
+			if issue != "" || len(conflicts) > 0 {
+				return formatShortcutConflictMessage(issue, conflicts)
 			}
 			return ""
 		})

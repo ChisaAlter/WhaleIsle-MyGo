@@ -24,6 +24,22 @@ func CanonicalID(id string) string {
 	return "mygo." + id
 }
 
+// LookupCommand resolves a native command ID, canonical shared ID, or fixed
+// command ID to its Command metadata.
+func LookupCommand(id string) (Command, bool) {
+	for _, c := range platformCommands {
+		if c.ID == id || CanonicalID(c.ID) == id {
+			return c, true
+		}
+	}
+	for _, c := range FixedCommands() {
+		if c.ID == id || CanonicalID(c.ID) == id {
+			return c, true
+		}
+	}
+	return Command{}, false
+}
+
 var (
 	platformSharedDefaultsOnce sync.Once
 	platformSharedDefaults     map[string]string

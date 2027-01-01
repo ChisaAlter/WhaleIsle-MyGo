@@ -477,7 +477,7 @@ func shortcutInlineEditor(c *ui.Context, e *shortcuts.Editor, command shortcuts.
 						}
 						if e.SaveRow(command.ID, false) {
 							*target = ""
-						} else if !isShortcutPersistenceError(e.Err) {
+						} else if !e.IsPersistenceError() {
 							if draft := e.Draft(command.ID); draft != nil {
 								*draft = prev
 							}
@@ -486,7 +486,7 @@ func shortcutInlineEditor(c *ui.Context, e *shortcuts.Editor, command shortcuts.
 				}
 				shortcutRecorder(c, e, command.ID, func() { *target = "" })
 			})
-			persistenceErr := e.Err != "" && isShortcutPersistenceError(e.Err)
+			persistenceErr := e.IsPersistenceError()
 			validationErr := issue
 			if validationErr == "" && e.Err != "" && !persistenceErr {
 				validationErr = e.Err
@@ -499,13 +499,6 @@ func shortcutInlineEditor(c *ui.Context, e *shortcuts.Editor, command shortcuts.
 			}
 		})
 	})
-}
-
-func isShortcutPersistenceError(errText string) bool {
-	return strings.HasPrefix(errText, "Save failed; draft retained:") ||
-		strings.HasPrefix(errText, "Cannot review shortcut settings:") ||
-		strings.HasPrefix(errText, "Cannot reload shortcut settings:") ||
-		strings.HasPrefix(errText, "保存失败。")
 }
 
 func shortcutTextAction(c *ui.Context, text, label string, color ui.Color, disabled bool) bool {
@@ -583,7 +576,11 @@ func shortcutResetConfirmation(c *ui.Context, e *shortcuts.Editor, p shortcutPal
 			kBody(c, providerCopy("将恢复当前平台的默认快捷键。你修改或移除的快捷键都会恢复，其他平台不受影响。", "Restore the default shortcuts for this platform. All modified or removed shortcuts will be restored. Other platforms are unaffected.")).TextColor(p.muted)
 			ui.Box(c).FillWidth().MinHeight(36).Children(func() {
 				if e.Err != "" {
-					settingsFailureLine(c, "shortcut:restore", providerCopy("没能恢复默认快捷键，请重试。", "The default shortcuts could not be restored. Try again."), e.Err)
+					if e.IsConflictError() || e.ErrorKind() == shortcuts.ErrorValidation {
+						kError(c, e.Err)
+					} else {
+						settingsFailureLine(c, "shortcut:restore", providerCopy("没能恢复默认快捷键，请重试。", "The default shortcuts could not be restored. Try again."), e.Err)
+					}
 				}
 			})
 			ui.Row(c).Gap(design.Sp(2)).Children(func() {

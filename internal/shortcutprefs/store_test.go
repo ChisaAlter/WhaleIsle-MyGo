@@ -268,6 +268,53 @@ func TestDescribeReportsUnmodifiedDefaultConflicts(t *testing.T) {
 	}
 }
 
+func TestDescribeResetDetectsCustomAndFixedConflicts(t *testing.T) {
+	s, _ := memoryStore("")
+	snap := s.SetDefinitions("native", []Definition{
+		definition("app.one", "KeyO"),
+		definition("app.two", "KeyP"),
+		definition("app.three", "KeyL"),
+		{ID: "fixed.escape", Defaults: map[string]Binding{}, Fixed: []Binding{*binding("Escape")}},
+	})
+	// Customize app.one away from its default and bind app.two to app.one's default (KeyO).
+	res := s.Apply("native", snap.Revision, []Edit{
+		{Type: "set", ID: "app.one", Binding: binding("KeyK", "primary")},
+		{Type: "set", ID: "app.two", Binding: binding("KeyO", "primary")},
+		{Type: "set", ID: "app.three", Binding: binding("KeyU", "primary")},
+	})
+	if res.Status != "saved" {
+		t.Fatalf("setup apply failed: %+v", res)
+	}
+
+	issue, conflicts := s.DescribeReset("native", "app.one")
+	if issue != "" || !reflect.DeepEqual(conflicts, []string{"app.two"}) {
+		t.Fatalf("DescribeReset missed custom conflict: issue=%q conflicts=%v", issue, conflicts)
+	}
+
+	// Clean reset reports no issue and no conflicts.
+	issue, conflicts = s.DescribeReset("native", "app.three")
+	if issue != "" || len(conflicts) != 0 {
+		t.Fatalf("DescribeReset reported unexpected conflict: issue=%q conflicts=%v", issue, conflicts)
+	}
+
+	// Another owner reserving app.two's default as fixed must block resetting app.two.
+	s.SetDefinitions("product", []Definition{
+		{ID: "product.fixed", Defaults: map[string]Binding{}, Fixed: []Binding{*binding("KeyP", "primary")}},
+	})
+	issue, conflicts = s.DescribeReset("native", "app.two")
+	if issue != "" || !reflect.DeepEqual(conflicts, []string{"product.fixed"}) {
+		t.Fatalf("DescribeReset missed cross-owner fixed conflict: issue=%q conflicts=%v", issue, conflicts)
+	}
+
+	// Fixed or unknown IDs are not resettable by this owner.
+	if issue, conflicts := s.DescribeReset("native", "fixed.escape"); issue != "not-ready" || len(conflicts) != 0 {
+		t.Fatalf("DescribeReset on fixed ID = (%q, %v), want not-ready", issue, conflicts)
+	}
+	if issue, conflicts := s.DescribeReset("native", "unknown.cmd"); issue != "not-ready" || len(conflicts) != 0 {
+		t.Fatalf("DescribeReset on unknown ID = (%q, %v), want not-ready", issue, conflicts)
+	}
+}
+
 func TestBindingIssueRejectsBareTabOnDesktopAndAllowsModifiedTab(t *testing.T) {
 	for _, profile := range []string{"desktop:windows", "desktop:macos", "desktop:linux"} {
 		if got := bindingIssue(*binding("Tab"), profile); got != "reserved" {
