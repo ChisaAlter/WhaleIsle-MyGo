@@ -677,6 +677,170 @@ func TestNativePopupFlipsBelowCardInShortViewport(t *testing.T) {
 	}
 }
 
+func TestNativePopupShortViewportClampsBelow120AndReservesBanners(t *testing.T) {
+	findPopupPane := func(tt *ui.Tester, card ui.Rect) (ui.Rect, bool) {
+		var best ui.Rect
+		found := false
+		for _, n := range tt.FlowSnapshot() {
+			r := n.Rect
+			if r.W >= card.W-1 && r.W <= card.W+1 && r.X >= card.X-1 && r.X <= card.X+1 && r.Y >= card.Y+card.H-0.5 && r.H > 0 {
+				if !found || r.H > best.H {
+					best = r
+					found = true
+				}
+			}
+		}
+		return best, found
+	}
+
+	t.Run("avail_below_120_clamps_within_root_height", func(t *testing.T) {
+		modelRows := make([]NativeCommandOption, 15)
+		for i := range modelRows {
+			modelRows[i] = testModelRow(fmt.Sprintf("Model %02d", i), i == 0)
+		}
+		const rootH = float32(210)
+		d, m, tt, changed := nativePopupFixtureAt(t, "/model", modelRows, 520, int(rootH), 12)
+		openNativePopup(t, d, m, tt, changed)
+		tt.Frame()
+
+		card, ok := tt.Find(composerText("输入卡片", "Composer card"))
+		if !ok {
+			t.Fatal("composer card absent")
+		}
+		if card.Y >= 160 {
+			t.Fatalf("expected card near top (Y < 160), got %+v", card)
+		}
+		if avail := rootH - (card.Y + card.H); avail >= 120 {
+			t.Fatalf("test setup must exercise avail < 120, got avail=%g (card=%+v rootH=%g)", avail, card, rootH)
+		}
+
+		pane, ok := findPopupPane(tt, card)
+		if !ok {
+			t.Fatal("native command popup pane absent")
+		}
+		if pane.Y+pane.H > rootH+0.5 {
+			t.Fatalf("native command popup overflowed short viewport when avail < 120: pane=%+v rootH=%g", pane, rootH)
+		}
+
+		search, ok := tt.Find(composerText("搜索命令选项", "Search command options"))
+		if !ok {
+			t.Fatal("popup search absent")
+		}
+		if search.H < 24 {
+			t.Fatalf("popup search input was squashed in short viewport: search=%+v", search)
+		}
+		if search.Y+search.H > pane.Y+pane.H+0.5 {
+			t.Fatalf("popup search overflowed pane: search=%+v pane=%+v", search, pane)
+		}
+	})
+
+	t.Run("error_banner_and_retry_button_preserve_layout_and_scroll", func(t *testing.T) {
+		// Case 1: load failure shows error banner + Retry button without squashing or overflowing rootH.
+		const errRootH = float32(250)
+		dErr, mErr, ttErr, changedErr := nativePopupFixtureAt(t, "/model", nil, 520, int(errRootH), 12)
+		mErr.OnLoadNativeCommandOptions = func(context.Context, NativeCommandOwner, string) ([]NativeCommandOption, error) {
+			return nil, errors.New("network timeout while loading models")
+		}
+		openNativePopup(t, dErr, mErr, ttErr, changedErr)
+		ttErr.Frame()
+
+		cardErr, ok := ttErr.Find(composerText("输入卡片", "Composer card"))
+		if !ok {
+			t.Fatal("composer card absent")
+		}
+		paneErr, ok := findPopupPane(ttErr, cardErr)
+		if !ok {
+			t.Fatal("error popup pane absent")
+		}
+		if paneErr.Y+paneErr.H > errRootH+0.5 {
+			t.Fatalf("error popup overflowed viewport: pane=%+v rootH=%g", paneErr, errRootH)
+		}
+		searchErr, ok := ttErr.Find(composerText("搜索命令选项", "Search command options"))
+		if !ok || searchErr.H < 24 {
+			t.Fatalf("search input missing or squashed with error banner: ok=%v rect=%+v", ok, searchErr)
+		}
+		retryBtn, ok := ttErr.Find(composerText("重试", "Retry"))
+		if !ok || retryBtn.H < design.TextXS.LineHeight-0.5 {
+			t.Fatalf("retry button missing or squashed with error banner: ok=%v rect=%+v", ok, retryBtn)
+		}
+		if retryBtn.Y+retryBtn.H > paneErr.Y+paneErr.H+0.5 {
+			t.Fatalf("retry button clipped by popup pane: retry=%+v pane=%+v", retryBtn, paneErr)
+		}
+
+		// Case 2: loaded options + apply error banner keeps scroll area within pane and scrollable.
+		modelRows := make([]NativeCommandOption, 15)
+		for i := range modelRows {
+			modelRows[i] = testModelRow(fmt.Sprintf("Model %02d", i), i == 0)
+		}
+		const listRootH = float32(300)
+		dList, mList, ttList, changedList := nativePopupFixtureAt(t, "/model", modelRows, 520, int(listRootH), 12)
+		mList.OnSelectNativeCommandModel = func(context.Context, NativeCommandOwner, session.ModelSelection) error {
+			return errors.New("failed to apply model selection")
+		}
+		openNativePopup(t, dList, mList, ttList, changedList)
+		ttList.Key(0, ui.KeyEnter)
+		nativeChanged(t, changedList)
+		ttList.Frame()
+		ttList.Frame()
+
+		cardList, ok := ttList.Find(composerText("输入卡片", "Composer card"))
+		if !ok {
+			t.Fatal("composer card absent")
+		}
+		paneList, ok := findPopupPane(ttList, cardList)
+		if !ok {
+			t.Fatal("list popup pane absent")
+		}
+		if paneList.Y+paneList.H > listRootH+0.5 {
+			t.Fatalf("list popup with error banner overflowed viewport: pane=%+v rootH=%g", paneList, listRootH)
+		}
+		firstBefore, ok := ttList.Find("Model 00")
+		if !ok || firstBefore.H <= 0 || firstBefore.Y+firstBefore.H > paneList.Y+paneList.H+0.5 {
+			t.Fatalf("first option missing or clipped with error banner: ok=%v rect=%+v pane=%+v", ok, firstBefore, paneList)
+		}
+		ttList.Scroll(firstBefore.X+firstBefore.W/2, firstBefore.Y+firstBefore.H/2, 0, 120)
+		ttList.Frame()
+		firstAfter, ok := ttList.Find("Model 00")
+		if !ok {
+			t.Fatal("first option missing after scroll")
+		}
+		scrolled := firstAfter.Y < firstBefore.Y || (firstAfter.W == 0 && firstAfter.H == 0)
+		if !scrolled {
+			t.Fatalf("native command scroll area did not scroll with error banner: before=%+v after=%+v card=%+v pane=%+v", firstBefore, firstAfter, cardList, paneList)
+		}
+		fourthAfter, ok := ttList.Find("Model 03")
+		if !ok || fourthAfter.W <= 0 || fourthAfter.H <= 0 || fourthAfter.Y+fourthAfter.H > paneList.Y+paneList.H+0.5 {
+			t.Fatalf("scrolled option Model 03 not visible within pane: ok=%v rect=%+v pane=%+v", ok, fourthAfter, paneList)
+		}
+	})
+
+	t.Run("extreme_short_viewport_clamps_scroll_height_to_zero_without_squashing_search", func(t *testing.T) {
+		const tinyRootH = float32(170)
+		d, m, tt, changed := nativePopupFixtureAt(t, "/model", nil, 520, int(tinyRootH), 8)
+		m.OnLoadNativeCommandOptions = func(context.Context, NativeCommandOwner, string) ([]NativeCommandOption, error) {
+			return nil, errors.New("load failed")
+		}
+		openNativePopup(t, d, m, tt, changed)
+		tt.Frame()
+
+		search, ok := tt.Find(composerText("搜索命令选项", "Search command options"))
+		if !ok || search.H < 24 {
+			t.Fatalf("search input missing or squashed when height <= reserved: ok=%v rect=%+v", ok, search)
+		}
+		card, ok := tt.Find(composerText("输入卡片", "Composer card"))
+		if !ok {
+			t.Fatal("composer card absent")
+		}
+		pane, ok := findPopupPane(tt, card)
+		if !ok {
+			t.Fatal("popup pane absent")
+		}
+		if pane.Y+pane.H > tinyRootH+0.5 {
+			t.Fatalf("extreme short viewport popup overflowed rootH: pane=%+v rootH=%g", pane, tinyRootH)
+		}
+	})
+}
+
 func TestNativePopupTruncatesLongOptionAndKeepsBadgeAndCheckVisible(t *testing.T) {
 	longLabel := "Auto Review without Sandbox — Experimental Same-Model Tool Review Preset"
 	rows := []NativeCommandOption{
